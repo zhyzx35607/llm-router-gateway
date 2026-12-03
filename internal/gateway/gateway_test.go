@@ -12,6 +12,7 @@ import (
 	"time"
 
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
 
@@ -24,13 +25,19 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 			t.Errorf("authorization header = %q", r.Header.Get("Authorization"))
 		}
 		var request struct {
-			Model string `json:"model"`
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode upstream request: %v", err)
 		}
 		if request.Model != "upstream-model" {
 			t.Errorf("upstream model = %q", request.Model)
+		}
+		if len(request.Messages) != 1 || request.Messages[0].Content != "hello" {
+			t.Errorf("text-only message changed: %+v", request.Messages)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"hello"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`)
@@ -85,6 +92,79 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	}
 	if strings.Contains(history.Requests[0].Upstream, "test-key") {
 		t.Fatalf("upstream metadata exposed a credential: %q", history.Requests[0].Upstream)
+	}
+}
+
+func TestVisionImageContentPassesThroughAndStreamsText(t *testing.T) {
+	var forwarded map[string]json.RawMessage
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&forwarded); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"A red mug is beside a note.\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "")
+	config.Providers[0].Models[0].Capabilities.Vision = true
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	const requestBody = `{"model":"local","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"What is in this picture?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8=","detail":"auto"}}]}]}`
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(requestBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseBody, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(responseBody), "A red mug is beside a note.") {
+		t.Fatalf("vision stream response = %d %s", response.StatusCode, responseBody)
+	}
+
+	var forwardedMessages []struct {
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			ImageURL struct {
+				URL    string `json:"url"`
+				Detail string `json:"detail"`
+			} `json:"image_url"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(forwarded["messages"], &forwardedMessages); err != nil {
+		t.Fatal(err)
+	}
+	if len(forwardedMessages) != 1 || len(forwardedMessages[0].Content) != 2 {
+		t.Fatalf("forwarded multimodal message = %+v", forwardedMessages)
+	}
+	image := forwardedMessages[0].Content[1]
+	if image.Type != "image_url" || image.ImageURL.URL != "data:image/png;base64,aGVsbG8=" || image.ImageURL.Detail != "auto" {
+		t.Fatalf("forwarded image content changed: %+v", image)
+	}
+	var model string
+	if err := json.Unmarshal(forwarded["model"], &model); err != nil || model != "upstream-model" {
+		t.Fatalf("upstream model = %q, error %v", model, err)
+	}
+
+	modelsResponse, err := http.Get(server.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer modelsResponse.Body.Close()
+	var models struct {
+		Data []struct {
+			ID           string                       `json:"id"`
+			Capabilities provider_health.Capabilities `json:"capabilities"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(modelsResponse.Body).Decode(&models); err != nil {
+		t.Fatal(err)
+	}
+	if len(models.Data) != 1 || models.Data[0].ID != "local" || !models.Data[0].Capabilities.Vision {
+		t.Fatalf("configured model capabilities = %+v", models.Data)
 	}
 }
 
