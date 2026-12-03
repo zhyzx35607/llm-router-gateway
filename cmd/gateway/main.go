@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/terminal_chat"
 	"github.com/zhyzx35607/llm-router-gateway/internal/gateway"
 )
 
@@ -31,6 +32,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runProviderCheck(args[2:], stdout, stderr)
 	case "route-preview":
 		return runRoutePreview(args[1:], stdout, stderr)
+	case "chat":
+		return runChat(args[1:], os.Stdin, stdout, stderr)
 	default:
 		printUsage(stderr)
 		return 2
@@ -41,6 +44,46 @@ func printUsage(output io.Writer) {
 	fmt.Fprintln(output, "usage:")
 	fmt.Fprintln(output, "  gateway providers check --config <file>")
 	fmt.Fprintln(output, "  gateway route-preview --config <file> --model <alias> [--profile <name>] [--message <text>]")
+	fmt.Fprintln(output, "  gateway chat --config <file> [--model <alias>] [--session <name>] [--export <file>] [--base-url <url>] [--api-key <key>]")
+}
+
+func runChat(args []string, input io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("chat", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "examples/config.json", "path to gateway YAML or JSON configuration")
+	modelName := flags.String("model", "", "configured model alias or shipped preset name")
+	sessionName := flags.String("session", "", "name for a local conversation to save or resume")
+	exportPath := flags.String("export", "", "write the conversation as a Markdown transcript on exit")
+	sessionsDir := flags.String("sessions-dir", "", "directory for local session files")
+	baseURL := flags.String("base-url", "", "running gateway URL, defaulting to the configured server address")
+	apiKey := flags.String("api-key", "", "API key for the running gateway, if required")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "unexpected argument %q\n", flags.Arg(0))
+		printUsage(stderr)
+		return 2
+	}
+
+	config, err := gateway.LoadConfig(*configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load config: %v\n", err)
+		return 1
+	}
+	options := terminal_chat.Options{
+		Session:     *sessionName,
+		Export:      *exportPath,
+		SessionsDir: *sessionsDir,
+		BaseURL:     *baseURL,
+		APIKey:      *apiKey,
+		Model:       *modelName,
+	}
+	if err := terminal_chat.Run(context.Background(), config, input, stdout, stderr, options); err != nil {
+		fmt.Fprintf(stderr, "chat: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runProviderCheck(args []string, stdout, stderr io.Writer) int {

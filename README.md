@@ -39,6 +39,10 @@ OPENAI_API_KEY=your-key go run ./cmd/llm-router --config examples/openai.yaml
 
 Aliases are the model names clients see through `/v1/models` and pass in chat-completion requests. Each alias points to the provider and upstream model configured in YAML.
 
+## Chat from the terminal
+
+Start the gateway with an existing provider configuration, then run `gateway chat --config ... --session ...` in another terminal to stream a conversation through its `/v1/chat/completions` endpoint. Blank lines submit multiline prompts. `/model` changes the requested model for the next turn, `/new` switches to another named session, and `/export` writes a Markdown transcript. See the [terminal chat walkthrough](examples/terminal_chat/README.md) for a complete session and resume example.
+
 ## Build and verify
 
 Build an installable local binary with:
