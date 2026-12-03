@@ -88,6 +88,10 @@ curl 'http://127.0.0.1:8080/api/requests?range=all'
 
 The complete two-provider configuration is in `examples/demo.yaml`, with profiles in `examples/profiles.json`.
 
+## Model presets
+
+Create named model presets in the dashboard to select an existing provider/model and set default generation settings without changing your app. A preset name works in the normal request `model` field; explicit request settings take precedence. See the [model presets quickstart](docs/model-presets-quickstart.md) for setup and a live-backend smoke command.
+
 ## Provider health and model availability
 
 Run an on-demand check from the same configuration used by the gateway. The included demo provider advertises text-only and vision/tool-capable models:

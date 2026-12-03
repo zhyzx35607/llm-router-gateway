@@ -18,8 +18,22 @@ const streamMode = document.querySelector('#stream-mode');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
 const healthRefresh = document.querySelector('#refresh-provider-health');
+const presetForm = document.querySelector('#preset-form');
+const presetNameInput = document.querySelector('#preset-name');
+const presetProviderSelect = document.querySelector('#preset-provider');
+const presetModelSelect = document.querySelector('#preset-model');
+const presetTemperatureInput = document.querySelector('#preset-temperature');
+const presetMaxTokensInput = document.querySelector('#preset-max-tokens');
+const presetFormTitle = document.querySelector('#preset-form-title');
+const presetSaveButton = document.querySelector('#preset-save');
+const presetCancelButton = document.querySelector('#preset-cancel');
+const presetList = document.querySelector('#preset-list');
+const presetCount = document.querySelector('#preset-count');
+const presetMessage = document.querySelector('#preset-message');
 
 let modelIds = [];
+let configuredModels = [];
+let editingPreset = null;
 let expandedRequest = null;
 let providerHealth = null;
 const healthFilters = { status: 'all', capability: 'all' };
@@ -327,6 +341,7 @@ function renderModels(models) {
     modelSelect.add(new Option('No configured models', ''));
     modelSelect.disabled = true;
     modelList.replaceChildren(element('p', 'empty-state', 'No model aliases are configured yet.'));
+    renderPresetModelChoices();
     updateCopyRequestButton();
     return;
   }
@@ -344,18 +359,240 @@ function renderModels(models) {
     row.append(main, element('span', 'model-provider', modelProvider(model)));
     modelList.append(row);
   }
+  renderPresetModelChoices();
   updateCopyRequestButton();
+}
+
+function renderPresetModelChoices(selectedProvider = presetProviderSelect.value, selectedModel = presetModelSelect.value) {
+  const providers = [...new Set(configuredModels.map(modelProvider))];
+  presetProviderSelect.replaceChildren();
+  if (!providers.length) {
+    presetProviderSelect.add(new Option('No configured providers', ''));
+    presetProviderSelect.disabled = true;
+    presetModelSelect.replaceChildren(new Option('No configured models', ''));
+    presetModelSelect.disabled = true;
+    presetSaveButton.disabled = true;
+    return;
+  }
+
+  presetProviderSelect.disabled = false;
+  for (const provider of providers) presetProviderSelect.add(new Option(provider, provider));
+  const provider = providers.includes(selectedProvider) ? selectedProvider : providers[0];
+  presetProviderSelect.value = provider;
+  const models = configuredModels.filter((model) => modelProvider(model) === provider);
+  presetModelSelect.replaceChildren();
+  for (const model of models) presetModelSelect.add(new Option(model.id, model.id));
+  presetModelSelect.disabled = models.length === 0;
+  presetSaveButton.disabled = presetModelSelect.disabled;
+  if (models.some((model) => model.id === selectedModel)) presetModelSelect.value = selectedModel;
+  else if (models.length) presetModelSelect.selectedIndex = 0;
+}
+
+function presetRequestExample(name) {
+  return curlCommand({
+    model: name,
+    messages: [{ role: 'user', content: 'Hello!' }],
+  });
+}
+
+function setPresetMessage(message, isError = false) {
+  presetMessage.textContent = message;
+  presetMessage.classList.toggle('error', isError);
+}
+
+function presetButton(label, className, onClick) {
+  const button = element('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+async function copyPresetExample(preset, button) {
+  const copied = await copyText(presetRequestExample(preset.name));
+  if (copied) {
+    button.textContent = 'Copied';
+    window.setTimeout(() => { button.textContent = 'Copy request'; }, 1400);
+    setPresetMessage(`Request example for “${preset.name}” copied.`);
+  } else {
+    setPresetMessage('Could not copy the request. Check browser clipboard permissions.', true);
+  }
+}
+
+function renderPresets(presets) {
+  presets = Array.isArray(presets) ? presets : [];
+  presetCount.textContent = String(presets.length);
+  presetList.replaceChildren();
+  if (!presets.length) {
+    presetList.append(element('p', 'empty-state', 'No presets yet. Create one from a configured provider and model.'));
+    return;
+  }
+
+  for (const preset of presets) {
+    const card = element('article', 'preset-card');
+    const heading = element('div', 'preset-card-heading');
+    const identity = element('div', 'preset-identity');
+    identity.append(element('h4', 'preset-name', preset.name));
+    identity.append(element('span', 'model-provider', preset.provider || 'configured'));
+    heading.append(identity);
+
+    const routed = element('div', 'preset-routing');
+    routed.append(element('span', 'preset-detail-label', 'Configured model'));
+    routed.append(element('code', 'preset-configured-model', preset.model || '—'));
+    routed.append(element('span', 'preset-detail-label', 'Resolved upstream'));
+    routed.append(element('code', 'preset-upstream-model', preset.upstream_model || '—'));
+    const defaults = element('div', 'preset-defaults-summary');
+    defaults.append(element('span', '', `Temperature ${preset.temperature}`));
+    defaults.append(element('span', '', `Max tokens ${preset.max_tokens}`));
+
+    const example = element('div', 'preset-example');
+    const exampleHeading = element('div', 'preset-example-heading');
+    exampleHeading.append(element('span', '', 'Use as the request model'));
+    const copy = presetButton('Copy request', 'health-copy', () => copyPresetExample(preset, copy));
+    exampleHeading.append(copy);
+    const code = element('pre', 'preset-example-code');
+    code.textContent = presetRequestExample(preset.name);
+    example.append(exampleHeading, code);
+
+    const actions = element('div', 'preset-actions');
+    actions.append(
+      presetButton('Edit', 'text-button', () => editPreset(preset)),
+      presetButton('Duplicate', 'text-button', () => duplicatePreset(preset)),
+      presetButton('Delete', 'text-button preset-delete', () => deletePreset(preset)),
+    );
+    card.append(heading, routed, defaults, example, actions);
+    presetList.append(card);
+  }
+}
+
+async function loadPresets() {
+  try {
+    const result = await fetch('/dashboard/api/model-presets', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not load model presets'));
+    const payload = await result.json();
+    renderPresets(payload.presets);
+  } catch (error) {
+    presetList.replaceChildren(element('p', 'empty-state', 'Could not load model presets. Check the gateway and refresh.'));
+    presetCount.textContent = '—';
+    setPresetMessage(error.message || 'Could not load model presets.', true);
+  }
+}
+
+async function responseError(result, fallback) {
+  const text = await result.text();
+  if (!text) return `${fallback} (${result.status})`;
+  try {
+    const payload = JSON.parse(text);
+    return payload.error || payload.message || text;
+  } catch (_) {
+    return text;
+  }
+}
+
+function resetPresetForm() {
+  editingPreset = null;
+  presetForm.reset();
+  presetFormTitle.textContent = 'Create a preset';
+  presetSaveButton.querySelector('span').textContent = 'Create preset';
+  presetCancelButton.hidden = true;
+  renderPresetModelChoices();
+}
+
+function editPreset(preset) {
+  editingPreset = preset.name;
+  presetNameInput.value = preset.name;
+  renderPresetModelChoices(preset.provider, preset.model);
+  presetTemperatureInput.value = preset.temperature;
+  presetMaxTokensInput.value = preset.max_tokens;
+  presetFormTitle.textContent = `Edit ${preset.name}`;
+  presetSaveButton.querySelector('span').textContent = 'Save changes';
+  presetCancelButton.hidden = false;
+  presetNameInput.focus();
+  setPresetMessage(`Editing “${preset.name}”.`);
+}
+
+async function savePreset(event) {
+  event.preventDefault();
+  if (!presetForm.reportValidity()) return;
+  const preset = {
+    name: presetNameInput.value.trim(),
+    provider: presetProviderSelect.value,
+    model: presetModelSelect.value,
+    temperature: Number(presetTemperatureInput.value),
+    max_tokens: Number(presetMaxTokensInput.value),
+  };
+  const editing = editingPreset !== null;
+  const path = editing
+    ? `/dashboard/api/model-presets/${encodeURIComponent(editingPreset)}`
+    : '/dashboard/api/model-presets';
+  presetSaveButton.disabled = true;
+  try {
+    const result = await fetch(path, {
+      method: editing ? 'PUT' : 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(preset),
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not save model preset'));
+    resetPresetForm();
+    await loadPresets();
+    setPresetMessage(`Preset “${preset.name}” ${editing ? 'updated' : 'created'}.`);
+  } catch (error) {
+    setPresetMessage(error.message || 'Could not save model preset.', true);
+  } finally {
+    presetSaveButton.disabled = presetModelSelect.disabled;
+  }
+}
+
+async function duplicatePreset(preset) {
+  const name = window.prompt(`Name the copy of “${preset.name}”:`, `${preset.name}-copy`);
+  if (!name || !name.trim()) return;
+  try {
+    const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}/duplicate`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not duplicate model preset'));
+    await loadPresets();
+    setPresetMessage(`Preset “${preset.name}” duplicated as “${name.trim()}”.`);
+  } catch (error) {
+    setPresetMessage(error.message || 'Could not duplicate model preset.', true);
+  }
+}
+
+async function deletePreset(preset) {
+  if (!window.confirm(`Delete model preset “${preset.name}”?`)) return;
+  try {
+    const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not delete model preset'));
+    if (editingPreset === preset.name) resetPresetForm();
+    await loadPresets();
+    setPresetMessage(`Preset “${preset.name}” deleted.`);
+  } catch (error) {
+    setPresetMessage(error.message || 'Could not delete model preset.', true);
+  }
 }
 
 async function loadModels() {
   modelSelect.disabled = true;
   try {
-    const result = await fetch('/v1/models', { headers: { Accept: 'application/json' } });
+    const [result, presetModelsResult] = await Promise.all([
+      fetch('/v1/models', { headers: { Accept: 'application/json' } }),
+      fetch('/dashboard/api/model-presets/models', { headers: { Accept: 'application/json' } }),
+    ]);
     if (!result.ok) throw new Error(`Model list returned ${result.status}`);
+    if (!presetModelsResult.ok) throw new Error(`Configured provider models returned ${presetModelsResult.status}`);
     const payload = await result.json();
+    const presetModels = await presetModelsResult.json();
+    configuredModels = Array.isArray(presetModels.models) ? presetModels.models : [];
     renderModels(Array.isArray(payload.data) ? payload.data : []);
+    renderPresetModelChoices();
     setConnection('connected', 'Gateway connected');
   } catch (error) {
+    configuredModels = [];
+    renderPresetModelChoices();
     modelSelect.replaceChildren(new Option('Unable to load models', ''));
     updateCopyRequestButton();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
@@ -563,6 +800,9 @@ streamMode.addEventListener('change', updateCopyRequestButton);
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
 healthRefresh.addEventListener('click', checkProviders);
+presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
+presetForm.addEventListener('submit', savePreset);
+presetCancelButton.addEventListener('click', resetPresetForm);
 document.querySelectorAll('.health-filter').forEach((button) => button.addEventListener('click', () => {
   const group = button.dataset.filter;
   healthFilters[group] = button.dataset.value;
@@ -575,6 +815,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadPresets();
 loadRequests();
 loadProviderHealth().catch((error) => {
   healthMessage.classList.add('error');

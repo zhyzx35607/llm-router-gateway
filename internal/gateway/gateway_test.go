@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
 
@@ -84,6 +85,87 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	}
 	if strings.Contains(history.Requests[0].Upstream, "test-key") {
 		t.Fatalf("upstream metadata exposed a credential: %q", history.Requests[0].Upstream)
+	}
+}
+
+func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
+	var forwarded []map[string]json.RawMessage
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+		}
+		var model string
+		_ = json.Unmarshal(input["model"], &model)
+		if model != "upstream-model" {
+			t.Errorf("upstream model = %q", model)
+		}
+		forwarded = append(forwarded, input)
+		writeTestCompletion(w, "preset")
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "")
+	config.PresetStore = model_presets.NewMemory()
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	created, err := http.Post(server.URL+"/dashboard/api/model-presets", "application/json", strings.NewReader(`{"name":"writing-fast","provider":"test-upstream","model":"local","temperature":0.7,"max_tokens":80}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(created.Body)
+		created.Body.Close()
+		t.Fatalf("create preset returned %d: %s", created.StatusCode, body)
+	}
+	created.Body.Close()
+
+	post := func(body string) {
+		t.Helper()
+		response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("completion returned %d", response.StatusCode)
+		}
+	}
+	post(`{"model":"writing-fast","messages":[]}`)
+	post(`{"model":"writing-fast","messages":[],"temperature":0.2,"max_completion_tokens":12}`)
+	post(`{"model":"local","messages":[]}`)
+
+	if len(forwarded) != 3 {
+		t.Fatalf("upstream calls = %d, want 3", len(forwarded))
+	}
+	if got := forwarded[0]; string(got["temperature"]) != "0.7" || string(got["max_tokens"]) != "80" {
+		t.Fatalf("preset defaults = temperature %s, max_tokens %s", got["temperature"], got["max_tokens"])
+	}
+	if got := forwarded[1]; string(got["temperature"]) != "0.2" || string(got["max_completion_tokens"]) != "12" {
+		t.Fatalf("explicit preset overrides = %#v", got)
+	}
+	if _, exists := forwarded[1]["max_tokens"]; exists {
+		t.Fatal("preset default max_tokens replaced explicit max_completion_tokens")
+	}
+	if got := forwarded[2]; string(got["model"]) != `"upstream-model"` {
+		t.Fatalf("direct alias route changed: %s", got["model"])
+	}
+
+	response, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 3 || history.Requests[0].RequestedModel != "local" || history.Requests[2].RequestedModel != "writing-fast" || history.Requests[2].UpstreamModel != "upstream-model" {
+		t.Fatalf("request records = %+v", history.Requests)
 	}
 }
 
@@ -185,6 +267,33 @@ func TestRoutingProfilesRecordProviderCostAndFallback(t *testing.T) {
 	}
 	server := httptest.NewServer(New(config))
 	defer server.Close()
+
+	modelResponse, err := http.Get(server.URL + "/dashboard/api/model-presets/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modelPayload struct {
+		Models []struct {
+			ID       string `json:"id"`
+			Provider string `json:"provider"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(modelResponse.Body).Decode(&modelPayload); err != nil {
+		t.Fatal(err)
+	}
+	modelResponse.Body.Close()
+	if len(modelPayload.Models) != 3 {
+		t.Fatalf("dashboard configured model choices = %+v", modelPayload.Models)
+	}
+	providersForBudget := map[string]bool{}
+	for _, model := range modelPayload.Models {
+		if model.ID == "budget" {
+			providersForBudget[model.Provider] = true
+		}
+	}
+	if !providersForBudget["public"] || !providersForBudget["private"] {
+		t.Fatalf("dashboard lost provider choices for a shared alias: %+v", modelPayload.Models)
+	}
 
 	postProfileRequest(t, server.URL, `{"model":"budget","router_profile":"fast"}`, "cheap")
 	postProfileRequest(t, server.URL, `{"model":"budget","router_profile":"fast"}`, "")

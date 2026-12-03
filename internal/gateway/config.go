@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,7 @@ type Config struct {
 	Address         string
 	Providers       []Provider
 	RoutingProfiles []routingpolicies.Profile
+	PresetStore     *model_presets.Store
 }
 
 type Provider struct {
@@ -39,6 +41,7 @@ type fileConfig struct {
 	} `yaml:"server"`
 	Providers       []Provider `yaml:"providers"`
 	RoutingProfiles string     `yaml:"routing_profiles"`
+	ModelPresets    string     `yaml:"model_presets"`
 }
 
 type Model struct {
@@ -114,7 +117,18 @@ func LoadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("close routing profiles: %w", closeErr)
 		}
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles}, nil
+	presetsPath := raw.ModelPresets
+	if presetsPath == "" {
+		presetsPath = "model-presets.json"
+	}
+	if !filepath.IsAbs(presetsPath) {
+		presetsPath = filepath.Join(filepath.Dir(path), presetsPath)
+	}
+	presets, err := model_presets.Open(presetsPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open model presets: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets}, nil
 }
 
 func (c Config) Models() []Model {

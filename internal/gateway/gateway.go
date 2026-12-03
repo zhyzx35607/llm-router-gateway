@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
@@ -35,6 +37,7 @@ type RequestRecord struct {
 	Model            string   `json:"model"`
 	Provider         string   `json:"provider"`
 	Upstream         string   `json:"upstream"`
+	UpstreamModel    string   `json:"upstream_model"`
 	LatencyMS        int64    `json:"latency_ms"`
 	EstimatedCostUSD *float64 `json:"estimated_cost_usd"`
 	Fallback         bool     `json:"fallback"`
@@ -48,6 +51,7 @@ type Gateway struct {
 	models           map[string]Model
 	modelByProvider  map[string]map[string]Model
 	modelList        []Model
+	presets          *model_presets.Store
 	routingProviders []routingpolicies.Provider
 	routingProfiles  []routingpolicies.Profile
 	client           *http.Client
@@ -60,6 +64,9 @@ type Gateway struct {
 }
 
 func New(config Config) *Gateway {
+	if config.PresetStore == nil {
+		config.PresetStore = model_presets.NewMemory()
+	}
 	models := config.Models()
 	byAlias := make(map[string]Model, len(models))
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
@@ -95,6 +102,7 @@ func New(config Config) *Gateway {
 		models:           byAlias,
 		modelByProvider:  byProvider,
 		modelList:        models,
+		presets:          config.PresetStore,
 		routingProviders: routingProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
@@ -109,6 +117,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
 		g.checkProviderHealth(r.Context())
 		g.handleProviderHealth(w, r)
+	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
+		g.handleModelPresets(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 		g.handleModels(w)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
@@ -163,6 +173,185 @@ func (g *Gateway) handleModels(w http.ResponseWriter) {
 		data = append(data, item{ID: model.Alias, Object: "model", OwnedBy: model.Provider.Name})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+type modelPresetView struct {
+	Name          string  `json:"name"`
+	Provider      string  `json:"provider"`
+	Model         string  `json:"model"`
+	UpstreamModel string  `json:"upstream_model"`
+	Temperature   float64 `json:"temperature"`
+	MaxTokens     int     `json:"max_tokens"`
+}
+
+func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
+	const base = "/dashboard/api/model-presets"
+	path := strings.TrimPrefix(r.URL.Path, base)
+	if path == "/models" && r.Method == http.MethodGet {
+		models := make([]modelPresetModel, 0, len(g.modelList))
+		for _, model := range g.modelList {
+			models = append(models, modelPresetModel{ID: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"models": models})
+		return
+	}
+	if path == "" {
+		switch r.Method {
+		case http.MethodGet:
+			presets := g.presets.List()
+			views := make([]modelPresetView, 0, len(presets))
+			for _, preset := range presets {
+				views = append(views, g.modelPresetView(preset))
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"presets": views})
+		case http.MethodPost:
+			preset, err := g.decodeModelPreset(w, r)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if err := g.validatePresetTarget(preset); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if g.hasConfiguredAlias(preset.Name) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+				return
+			}
+			if err := g.presets.Create(preset); err != nil {
+				g.writePresetError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, g.modelPresetView(preset))
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+
+	name := strings.TrimPrefix(path, "/")
+	if name == path || name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasSuffix(name, "/duplicate") && r.Method == http.MethodPost {
+		name = strings.TrimSuffix(name, "/duplicate")
+		if name == "" || strings.Contains(name, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+		if g.hasConfiguredAlias(input.Name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+			return
+		}
+		if err := g.presets.Duplicate(name, input.Name); err != nil {
+			g.writePresetError(w, err)
+			return
+		}
+		preset, _ := g.presets.Get(input.Name)
+		writeJSON(w, http.StatusCreated, g.modelPresetView(preset))
+		return
+	}
+	if strings.Contains(name, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		preset, err := g.decodeModelPreset(w, r)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := g.validatePresetTarget(preset); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if g.hasConfiguredAlias(preset.Name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+			return
+		}
+		if err := g.presets.Update(name, preset); err != nil {
+			g.writePresetError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, g.modelPresetView(preset))
+	case http.MethodDelete:
+		if err := g.presets.Delete(name); err != nil {
+			g.writePresetError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Allow", "PUT, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+type modelPresetModel struct {
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+}
+
+func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (model_presets.Preset, error) {
+	var input struct {
+		Name            string  `json:"name"`
+		Provider        string  `json:"provider"`
+		Model           string  `json:"model"`
+		ModelAlias      string  `json:"model_alias"`
+		Temperature     float64 `json:"temperature"`
+		MaxTokens       int     `json:"max_tokens"`
+		MaxOutputTokens int     `json:"max_output_tokens"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+		return model_presets.Preset{}, fmt.Errorf("invalid request body")
+	}
+	if input.Model == "" {
+		input.Model = input.ModelAlias
+	}
+	if input.MaxTokens == 0 {
+		input.MaxTokens = input.MaxOutputTokens
+	}
+	return model_presets.Preset{Name: input.Name, Provider: input.Provider, ModelAlias: input.Model, Temperature: input.Temperature, MaxOutputTokens: input.MaxTokens}, nil
+}
+
+func (g *Gateway) validatePresetTarget(preset model_presets.Preset) error {
+	if _, exists := g.modelByProvider[preset.Provider][preset.ModelAlias]; !exists {
+		return fmt.Errorf("model alias %q is not configured for provider %q", preset.ModelAlias, preset.Provider)
+	}
+	return nil
+}
+
+func (g *Gateway) hasConfiguredAlias(alias string) bool {
+	alias = strings.TrimSpace(alias)
+	for _, model := range g.modelList {
+		if strings.EqualFold(alias, model.Alias) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *Gateway) modelPresetView(preset model_presets.Preset) modelPresetView {
+	model := g.modelByProvider[preset.Provider][preset.ModelAlias]
+	return modelPresetView{Name: preset.Name, Provider: preset.Provider, Model: preset.ModelAlias, UpstreamModel: model.Model, Temperature: preset.Temperature, MaxTokens: preset.MaxOutputTokens}
+}
+
+func (g *Gateway) writePresetError(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, model_presets.ErrNotFound) {
+		status = http.StatusNotFound
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
 func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
@@ -256,10 +445,36 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delete(input, "router_profile")
-	routes, err := g.routesForRequest(profileName, strings.TrimSpace(alias))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	requestedModel := strings.TrimSpace(alias)
+	var routes []Model
+	if !g.hasConfiguredAlias(requestedModel) {
+		if preset, ok := g.presets.Get(requestedModel); ok {
+			model, configured := g.modelByProvider[preset.Provider][preset.ModelAlias]
+			if !configured {
+				http.Error(w, fmt.Sprintf("model preset %q refers to a model that is no longer configured", preset.Name), http.StatusBadRequest)
+				return
+			}
+			if err := model_presets.ApplyDefaults(input, preset); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			routes = []Model{model}
+			profileName = ""
+		} else {
+			var err error
+			routes, err = g.routesForRequest(profileName, requestedModel)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+	} else {
+		var err error
+		routes, err = g.routesForRequest(profileName, requestedModel)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	var stream bool
 	_ = json.Unmarshal(input["stream"], &stream)
@@ -479,6 +694,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		Model:            model.Alias,
 		Provider:         model.Provider.Name,
 		Upstream:         displayUpstream(model.Provider),
+		UpstreamModel:    model.Model,
 		LatencyMS:        latency.Milliseconds(),
 		EstimatedCostUSD: estimatedCost,
 		Fallback:         route.Fallback,

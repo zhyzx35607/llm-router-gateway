@@ -16,6 +16,7 @@
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <div class="topbar-tools">
+          <a class="health-link" href="#model-presets">Model presets</a>
           <a class="health-link" href="#provider-health">Provider health</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
         </div>
@@ -95,6 +96,56 @@
             <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
           </section>
         </aside>
+      </section>
+
+      <section class="model-presets panel" id="model-presets" aria-label="Model presets">
+        <div class="panel-heading presets-heading">
+          <div>
+            <p class="eyebrow">Reusable defaults</p>
+            <h2>Model presets</h2>
+            <p class="presets-intro">Give a configured model a name your app can use, with temperature and output-token defaults.</p>
+          </div>
+        </div>
+        <p id="preset-message" class="preset-message" role="status" aria-live="polite"></p>
+        <div class="presets-layout">
+          <form id="preset-form" class="preset-form">
+            <div class="preset-form-heading">
+              <h3 id="preset-form-title">Create a preset</h3>
+              <button id="preset-cancel" class="text-button" type="button" hidden>Cancel edit</button>
+            </div>
+            <label class="field-label" for="preset-name">Preset name</label>
+            <input id="preset-name" name="name" type="text" placeholder="writing-fast" autocomplete="off" required>
+
+            <label class="field-label" for="preset-provider">Provider</label>
+            <select id="preset-provider" name="provider" required disabled>
+              <option value="">Loading configured models…</option>
+            </select>
+
+            <label class="field-label" for="preset-model">Configured model alias</label>
+            <select id="preset-model" name="model" required disabled>
+              <option value="">Choose a provider first</option>
+            </select>
+
+            <div class="preset-defaults">
+              <div>
+                <label class="field-label" for="preset-temperature">Temperature</label>
+                <input id="preset-temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
+              </div>
+              <div>
+                <label class="field-label" for="preset-max-tokens">Max output tokens</label>
+                <input id="preset-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
+              </div>
+            </div>
+            <button id="preset-save" class="send-button preset-save" type="submit" disabled><span>Create preset</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="preset-list-wrap">
+            <div class="preset-list-heading">
+              <h3>Saved presets</h3>
+              <span id="preset-count" class="count-pill">—</span>
+            </div>
+            <div id="preset-list" class="preset-list"><p class="empty-state">Loading saved presets…</p></div>
+          </div>
+        </div>
       </section>
 
       <section class="provider-health panel" id="provider-health" aria-label="Provider health board">
