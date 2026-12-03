@@ -31,8 +31,13 @@ model = os.environ["MODEL"]
 image_path = os.environ["SAMPLE_IMAGE"]
 expected_terms = [term.strip() for term in os.environ["EXPECTED_TERMS"].split(",") if term.strip()]
 
+if not image_path.lower().endswith(".png"):
+    sys.exit("sample image must be a PNG file")
 with open(image_path, "rb") as image_file:
-    image_data = base64.b64encode(image_file.read()).decode("ascii")
+    image_bytes = image_file.read()
+if not image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+    sys.exit("sample image is not a valid PNG file")
+image_data = base64.b64encode(image_bytes).decode("ascii")
 
 payload = {
     "model": model,
@@ -89,7 +94,7 @@ try:
 except urllib.error.HTTPError as error:
     raise SystemExit(f"gateway returned HTTP {error.code}") from None
 except urllib.error.URLError:
-    raise SystemExit(f"could not connect to gateway at {base_url}") from None
+    raise SystemExit("could not connect to the configured gateway") from None
 except TimeoutError:
     raise SystemExit("timed out waiting for the vision model") from None
 except RuntimeError as error:
