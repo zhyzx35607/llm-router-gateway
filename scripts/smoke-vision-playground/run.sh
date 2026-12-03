@@ -5,7 +5,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sample_image="${SAMPLE_IMAGE:-$script_dir/sample.png}"
 base_url="${BASE_URL:-http://127.0.0.1:8080}"
 model="${MODEL:-}"
-expected_terms="${EXPECTED_TERMS:-orange cat,red mug,vision test}"
+expected_terms="${EXPECTED_TERMS:-orange cat,red bowl,vision test}"
 
 if [[ -z "$model" ]]; then
   echo 'Set MODEL to the configured vision model alias.' >&2

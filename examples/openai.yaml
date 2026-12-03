@@ -8,3 +8,6 @@ providers:
     models:
       - alias: cloud
         model: gpt-4o-mini
+        capabilities:
+          text: true
+          vision: true
