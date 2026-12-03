@@ -82,7 +82,10 @@ func New(config Config) *Gateway {
 			healthProvider.Models = append(healthProvider.Models, provider_health.Model{
 				Alias: modelConfig.Alias, ID: modelConfig.Model, Capabilities: modelConfig.Capabilities,
 			})
-			model := Model{Alias: modelConfig.Alias, Model: modelConfig.Model, Provider: provider}
+			model := Model{
+				Alias: modelConfig.Alias, Model: modelConfig.Model, Provider: provider,
+				Capabilities: modelConfig.Capabilities,
+			}
 			byProvider[provider.Name][modelConfig.Alias] = model
 			previewProvider.Models = append(previewProvider.Models, route_preview.Model{Alias: modelConfig.Alias, UpstreamModel: modelConfig.Model})
 		}
@@ -203,10 +206,11 @@ func (g *Gateway) checkProviderHealth(ctx context.Context) *provider_health.Repo
 
 func (g *Gateway) handleModels(w http.ResponseWriter) {
 	type item struct {
-		ID      string `json:"id"`
-		Object  string `json:"object"`
-		Created int64  `json:"created"`
-		OwnedBy string `json:"owned_by"`
+		ID           string                       `json:"id"`
+		Object       string                       `json:"object"`
+		Created      int64                        `json:"created"`
+		OwnedBy      string                       `json:"owned_by"`
+		Capabilities provider_health.Capabilities `json:"capabilities"`
 	}
 	data := make([]item, 0, len(g.modelList))
 	seen := make(map[string]bool)
@@ -215,7 +219,9 @@ func (g *Gateway) handleModels(w http.ResponseWriter) {
 			continue
 		}
 		seen[model.Alias] = true
-		data = append(data, item{ID: model.Alias, Object: "model", OwnedBy: model.Provider.Name})
+		data = append(data, item{
+			ID: model.Alias, Object: "model", OwnedBy: model.Provider.Name, Capabilities: model.Capabilities,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
@@ -235,7 +241,10 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 	if path == "/models" && r.Method == http.MethodGet {
 		models := make([]modelPresetModel, 0, len(g.modelList))
 		for _, model := range g.modelList {
-			models = append(models, modelPresetModel{ID: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model})
+			models = append(models, modelPresetModel{
+				ID: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model,
+				Capabilities: model.Capabilities,
+			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"models": models})
 		return
@@ -342,9 +351,10 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 }
 
 type modelPresetModel struct {
-	ID            string `json:"id"`
-	Provider      string `json:"provider"`
-	UpstreamModel string `json:"upstream_model"`
+	ID            string                       `json:"id"`
+	Provider      string                       `json:"provider"`
+	UpstreamModel string                       `json:"upstream_model"`
+	Capabilities  provider_health.Capabilities `json:"capabilities"`
 }
 
 func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (model_presets.Preset, error) {

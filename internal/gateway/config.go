@@ -45,9 +45,10 @@ type fileConfig struct {
 }
 
 type Model struct {
-	Alias    string
-	Model    string
-	Provider Provider
+	Alias        string
+	Model        string
+	Provider     Provider
+	Capabilities provider_health.Capabilities
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -135,7 +136,9 @@ func (c Config) Models() []Model {
 	var models []Model
 	for _, provider := range c.Providers {
 		for _, model := range provider.Models {
-			models = append(models, Model{Alias: model.Alias, Model: model.Model, Provider: provider})
+			models = append(models, Model{
+				Alias: model.Alias, Model: model.Model, Provider: provider, Capabilities: model.Capabilities,
+			})
 		}
 	}
 	return models
