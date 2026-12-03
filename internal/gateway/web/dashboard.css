@@ -96,6 +96,8 @@ textarea::placeholder { color: #66717c; }
 .activity-heading { align-items: center; }
 .activity-tools { display: flex; align-items: center; gap: 16px; }
 .activity-count { color: #75808b; font: 10px var(--mono); }
+.range-filter { color: #87929c; font: 9px var(--mono); }
+#request-range { width: auto; min-width: 94px; height: 30px; padding: 0 8px; color: #c4cbd1; font: 10px var(--mono); }
 .text-button { padding: 6px 8px; color: #aab3bc; border: 1px solid #303740; border-radius: 5px; background: #171c22; font-size: 10px; }
 .requests-table-wrap { margin-top: 19px; overflow-x: auto; }
 .requests-table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
@@ -106,7 +108,8 @@ textarea::placeholder { color: #66717c; }
 .table-empty { padding: 20px 0 !important; color: #75808b !important; text-align: center; }
 .request-model { color: #dce4e9; font: 10px var(--mono); }
 .request-sub { margin-top: 4px; color: #73808a; font: 9px var(--mono); }
-.request-latency, .request-tokens { font: 10px var(--mono); }
+.request-time, .request-profile, .request-provider, .request-routed-model, .request-latency, .request-tokens, .request-cost, .request-fallback { font: 10px var(--mono); }
+.request-profile, .request-provider, .request-routed-model { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid #35432d; border-radius: 20px; color: #b9d9a0; background: #172016; font-size: 9px; }
 .status-pill::before { width: 5px; height: 5px; border-radius: 50%; background: #9bd676; content: ''; }
 .status-pill.failed { color: #e5a397; border-color: #49322e; background: #211513; }

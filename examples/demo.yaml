@@ -1,0 +1,22 @@
+server:
+  address: ":8080"
+
+routing_profiles: profiles.json
+
+providers:
+  - name: public
+    base_url: http://127.0.0.1:9011/v1
+    api_key: ""
+    models:
+      - alias: budget
+        model: demo-budget-model
+        input_cost_per_1k_tokens: 0.00015
+        output_cost_per_1k_tokens: 0.0006
+  - name: private
+    base_url: http://127.0.0.1:9012/v1
+    api_key: ""
+    models:
+      - alias: rapid
+        model: demo-fast-model
+        input_cost_per_1k_tokens: 0.001
+        output_cost_per_1k_tokens: 0.002

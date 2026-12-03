@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
 
 //go:embed web/*
@@ -24,34 +26,63 @@ type Usage struct {
 }
 
 type RequestRecord struct {
-	ID        string `json:"id"`
-	CreatedAt string `json:"created_at"`
-	Model     string `json:"model"`
-	Upstream  string `json:"upstream"`
-	LatencyMS int64  `json:"latency_ms"`
-	Usage     *Usage `json:"usage"`
-	Content   string `json:"content"`
-	Status    string `json:"status"`
+	ID               string   `json:"id"`
+	CreatedAt        string   `json:"created_at"`
+	RequestedModel   string   `json:"requested_model,omitempty"`
+	Profile          string   `json:"profile,omitempty"`
+	Model            string   `json:"model"`
+	Provider         string   `json:"provider"`
+	Upstream         string   `json:"upstream"`
+	LatencyMS        int64    `json:"latency_ms"`
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd"`
+	Fallback         bool     `json:"fallback"`
+	StatusCode       int      `json:"status_code"`
+	Usage            *Usage   `json:"usage"`
+	Content          string   `json:"content"`
+	Status           string   `json:"status"`
 }
 
 type Gateway struct {
-	models    map[string]Model
-	modelList []Model
-	client    *http.Client
-	mu        sync.RWMutex
-	recent    []RequestRecord
+	models           map[string]Model
+	modelByProvider  map[string]map[string]Model
+	modelList        []Model
+	routingProviders []routingpolicies.Provider
+	routingProfiles  []routingpolicies.Profile
+	client           *http.Client
+	mu               sync.RWMutex
+	recent           []RequestRecord
 }
 
 func New(config Config) *Gateway {
 	models := config.Models()
 	byAlias := make(map[string]Model, len(models))
+	byProvider := make(map[string]map[string]Model, len(config.Providers))
+	routingProviders := make([]routingpolicies.Provider, 0, len(config.Providers))
+	for _, provider := range config.Providers {
+		policyProvider := routingpolicies.Provider{
+			Name: provider.Name, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
+			Models: make([]string, 0, len(provider.Models)),
+		}
+		byProvider[provider.Name] = make(map[string]Model, len(provider.Models))
+		for _, modelConfig := range provider.Models {
+			model := Model{Alias: modelConfig.Alias, Model: modelConfig.Model, Provider: provider}
+			byProvider[provider.Name][modelConfig.Alias] = model
+			policyProvider.Models = append(policyProvider.Models, modelConfig.Alias)
+		}
+		routingProviders = append(routingProviders, policyProvider)
+	}
 	for _, model := range models {
-		byAlias[model.Alias] = model
+		if _, exists := byAlias[model.Alias]; !exists {
+			byAlias[model.Alias] = model
+		}
 	}
 	return &Gateway{
-		models:    byAlias,
-		modelList: models,
-		client:    &http.Client{},
+		models:           byAlias,
+		modelByProvider:  byProvider,
+		modelList:        models,
+		routingProviders: routingProviders,
+		routingProfiles:  config.RoutingProfiles,
+		client:           &http.Client{},
 	}
 }
 
@@ -62,9 +93,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
 		g.handleChat(w, r)
 	case r.URL.Path == "/api/requests" && r.Method == http.MethodGet:
-		g.handleRequests(w)
+		g.handleRequests(w, r)
 	case strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/api/"):
 		http.NotFound(w, r)
+	case r.URL.Path == "/dashboard" || r.URL.Path == "/dashboard/":
+		dashboardRequest := r.Clone(r.Context())
+		dashboardRequest.URL.Path = "/"
+		g.handleDashboard(w, dashboardRequest)
 	default:
 		g.handleDashboard(w, r)
 	}
@@ -78,17 +113,48 @@ func (g *Gateway) handleModels(w http.ResponseWriter) {
 		OwnedBy string `json:"owned_by"`
 	}
 	data := make([]item, 0, len(g.modelList))
+	seen := make(map[string]bool)
 	for _, model := range g.modelList {
+		if seen[model.Alias] {
+			continue
+		}
+		seen[model.Alias] = true
 		data = append(data, item{ID: model.Alias, Object: "model", OwnedBy: model.Provider.Name})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
-func (g *Gateway) handleRequests(w http.ResponseWriter) {
+func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
+	cutoff, err := requestCutoff(r.URL.Query().Get("range"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	g.mu.RLock()
-	requests := append([]RequestRecord{}, g.recent...)
+	requests := make([]RequestRecord, 0, len(g.recent))
+	for _, request := range g.recent {
+		createdAt, parseErr := time.Parse(time.RFC3339Nano, request.CreatedAt)
+		if parseErr == nil && (cutoff.IsZero() || !createdAt.Before(cutoff)) {
+			requests = append(requests, request)
+		}
+	}
 	g.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
+}
+
+func requestCutoff(timeRange string) (time.Time, error) {
+	switch timeRange {
+	case "", "all":
+		return time.Time{}, nil
+	case "1h":
+		return time.Now().Add(-time.Hour), nil
+	case "24h":
+		return time.Now().Add(-24 * time.Hour), nil
+	case "7d":
+		return time.Now().Add(-7 * 24 * time.Hour), nil
+	default:
+		return time.Time{}, fmt.Errorf("unsupported request time range %q", timeRange)
+	}
 }
 
 func (g *Gateway) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -132,13 +198,26 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var alias string
-	if err := json.Unmarshal(input["model"], &alias); err != nil || alias == "" {
-		http.Error(w, "model must name a configured alias", http.StatusBadRequest)
-		return
+	if modelData, exists := input["model"]; exists {
+		if err := json.Unmarshal(modelData, &alias); err != nil {
+			http.Error(w, "model must be a string", http.StatusBadRequest)
+			return
+		}
 	}
-	model, ok := g.models[alias]
-	if !ok {
-		http.Error(w, "unknown model alias", http.StatusBadRequest)
+	profileName := strings.TrimSpace(r.Header.Get("X-Router-Profile"))
+	if profileName == "" {
+		if profileData, exists := input["router_profile"]; exists {
+			if err := json.Unmarshal(profileData, &profileName); err != nil {
+				http.Error(w, "router_profile must be a string", http.StatusBadRequest)
+				return
+			}
+			profileName = strings.TrimSpace(profileName)
+		}
+	}
+	delete(input, "router_profile")
+	routes, err := g.routesForRequest(profileName, strings.TrimSpace(alias))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	var stream bool
@@ -154,50 +233,106 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		input["stream_options"], _ = json.Marshal(options)
 	}
-	upstreamURL, err := completionURL(model.Provider.BaseURL)
-	if err != nil {
-		http.Error(w, "invalid upstream URL", http.StatusBadGateway)
-		return
-	}
-	input["model"], _ = json.Marshal(model.Model)
-	upstreamBody, err := json.Marshal(input)
-	if err != nil {
-		http.Error(w, "could not encode upstream request", http.StatusBadRequest)
-		return
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(upstreamBody))
-	if err != nil {
-		http.Error(w, "could not create upstream request", http.StatusBadGateway)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if stream {
-		req.Header.Set("Accept", "text/event-stream")
-	}
-	if model.Provider.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
-	}
 	started := time.Now()
-	response, err := g.client.Do(req)
-	if err != nil {
-		record := g.newRecord(model, "failed", nil, "", time.Since(started))
-		g.addRecord(record)
-		http.Error(w, "upstream request failed", http.StatusBadGateway)
+	for index, model := range routes {
+		upstreamURL, err := completionURL(model.Provider.BaseURL)
+		if err != nil {
+			http.Error(w, "invalid upstream URL", http.StatusBadGateway)
+			return
+		}
+		input["model"], _ = json.Marshal(model.Model)
+		upstreamBody, err := json.Marshal(input)
+		if err != nil {
+			http.Error(w, "could not encode upstream request", http.StatusBadRequest)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(upstreamBody))
+		if err != nil {
+			http.Error(w, "could not create upstream request", http.StatusBadGateway)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		if stream {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		if model.Provider.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
+		}
+		route := requestRoute{Model: model, Profile: profileName, RequestedModel: alias, Fallback: index > 0}
+		response, err := g.client.Do(req)
+		if err != nil {
+			if index < len(routes)-1 {
+				continue
+			}
+			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+			http.Error(w, "upstream request failed", http.StatusBadGateway)
+			return
+		}
+		if index < len(routes)-1 && (response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+			_ = response.Body.Close()
+			continue
+		}
+		if stream && response.StatusCode < 300 {
+			g.forwardStream(w, response, route, started)
+			_ = response.Body.Close()
+			return
+		}
+		g.forwardResponse(w, response, route, started)
+		_ = response.Body.Close()
 		return
 	}
-	defer response.Body.Close()
-	if stream && response.StatusCode < 300 {
-		g.forwardStream(w, response, model, started)
-		return
-	}
-	g.forwardResponse(w, response, model, started)
 }
 
-func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, model Model, started time.Time) {
+type requestRoute struct {
+	Model          Model
+	Profile        string
+	RequestedModel string
+	Fallback       bool
+}
+
+func (g *Gateway) routesForRequest(profileName, requestedModel string) ([]Model, error) {
+	if profileName == "" {
+		model, ok := g.models[requestedModel]
+		if requestedModel == "" {
+			return nil, fmt.Errorf("model must name a configured alias")
+		}
+		if !ok {
+			return nil, fmt.Errorf("unknown model alias %q", requestedModel)
+		}
+		return []Model{model}, nil
+	}
+
+	remaining := append([]routingpolicies.Provider(nil), g.routingProviders...)
+	routes := make([]Model, 0, len(remaining))
+	for len(remaining) > 0 {
+		selected, err := routingpolicies.Select(profileName, requestedModel, g.routingProfiles, remaining)
+		if err != nil {
+			if len(routes) == 0 {
+				return nil, err
+			}
+			break
+		}
+		model, ok := g.modelByProvider[selected.Provider.Name][selected.Model]
+		if !ok {
+			return nil, fmt.Errorf("routing profile %q selected an unknown model", profileName)
+		}
+		routes = append(routes, model)
+		for index, provider := range remaining {
+			if provider.Name == selected.Provider.Name {
+				remaining = append(remaining[:index], remaining[index+1:]...)
+				break
+			}
+		}
+	}
+	return routes, nil
+}
+
+func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) {
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		g.addRecord(g.newRecord(model, "failed", nil, "", time.Since(started)))
+		g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 		http.Error(w, "could not read upstream response", http.StatusBadGateway)
 		return
 	}
@@ -218,13 +353,13 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	if response.StatusCode >= 300 {
 		status = "failed"
 	}
-	g.addRecord(g.newRecord(model, status, result.Usage, content, time.Since(started)))
+	g.addRecord(g.newRecord(route, status, response.StatusCode, result.Usage, content, time.Since(started)))
 	copyResponseHeaders(w.Header(), response.Header)
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)
 }
 
-func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, model Model, started time.Time) {
+func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) {
 	copyResponseHeaders(w.Header(), response.Header)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -255,7 +390,7 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			break
 		}
 	}
-	g.addRecord(g.newRecord(model, status, usage, content.String(), time.Since(started)))
+	g.addRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)))
 }
 
 func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
@@ -283,20 +418,43 @@ func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
 	}
 }
 
-func (g *Gateway) newRecord(model Model, status string, usage *Usage, content string, latency time.Duration) RequestRecord {
+func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, usage *Usage, content string, latency time.Duration) RequestRecord {
 	if len([]rune(content)) > 12000 {
 		content = string([]rune(content)[:12000])
 	}
-	return RequestRecord{
-		ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Model:     model.Alias,
-		Upstream:  displayUpstream(model.Provider),
-		LatencyMS: latency.Milliseconds(),
-		Usage:     usage,
-		Content:   content,
-		Status:    status,
+	model := route.Model
+	var estimatedCost *float64
+	if usage != nil {
+		if inputRate, outputRate, configured := modelCosts(model); configured {
+			cost := (float64(usage.PromptTokens)*inputRate + float64(usage.CompletionTokens)*outputRate) / 1000
+			estimatedCost = &cost
+		}
 	}
+	return RequestRecord{
+		ID:               fmt.Sprintf("%d", time.Now().UnixNano()),
+		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+		RequestedModel:   route.RequestedModel,
+		Profile:          route.Profile,
+		Model:            model.Alias,
+		Provider:         model.Provider.Name,
+		Upstream:         displayUpstream(model.Provider),
+		LatencyMS:        latency.Milliseconds(),
+		EstimatedCostUSD: estimatedCost,
+		Fallback:         route.Fallback,
+		StatusCode:       statusCode,
+		Usage:            usage,
+		Content:          content,
+		Status:           status,
+	}
+}
+
+func modelCosts(model Model) (inputRate, outputRate float64, configured bool) {
+	for _, modelConfig := range model.Provider.Models {
+		if modelConfig.Alias == model.Alias && modelConfig.InputCostPer1KTokens != nil && modelConfig.OutputCostPer1KTokens != nil {
+			return *modelConfig.InputCostPer1KTokens, *modelConfig.OutputCostPer1KTokens, true
+		}
+	}
+	return 0, 0, false
 }
 
 func (g *Gateway) addRecord(record RequestRecord) {

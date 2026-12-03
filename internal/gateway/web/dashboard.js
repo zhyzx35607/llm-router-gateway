@@ -3,6 +3,7 @@ const modelList = document.querySelector('#model-list');
 const modelCount = document.querySelector('#model-count');
 const requestsBody = document.querySelector('#requests-body');
 const requestCount = document.querySelector('#request-count');
+const requestRange = document.querySelector('#request-range');
 const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
 const response = document.querySelector('#response');
@@ -38,6 +39,18 @@ function formatTokens(usage) {
     return `${Number.isFinite(prompt) ? prompt : 0} in · ${Number.isFinite(completion) ? completion : 0} out`;
   }
   return '—';
+}
+
+function formatCost(value) {
+  if (value === null || value === undefined) return '—';
+  const cost = Number(value);
+  if (!Number.isFinite(cost)) return '—';
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 6,
+    maximumFractionDigits: 6,
+  }).format(cost);
 }
 
 function modelProvider(model) {
@@ -100,7 +113,7 @@ function requestCell(model, subtitle = '') {
 function requestDetail(request) {
   const row = element('tr', 'request-detail-row');
   const cell = element('td');
-  cell.colSpan = 6;
+  cell.colSpan = 11;
   const detail = element('div', 'request-detail');
   detail.append(element('div', 'request-detail-label', 'Response content'));
   const content = typeof request.content === 'string' && request.content.length
@@ -114,26 +127,38 @@ function requestDetail(request) {
 
 function renderRequests(items) {
   requestsBody.replaceChildren();
-  requestCount.textContent = `${items.length} recent ${items.length === 1 ? 'request' : 'requests'}`;
+  const totalCost = items.reduce((total, request) => {
+    const cost = request.estimated_cost_usd;
+    return total + (typeof cost === 'number' && Number.isFinite(cost) ? cost : 0);
+  }, 0);
+  const fallbacks = items.filter((request) => request.fallback === true || request.fallback_event === true).length;
+  requestCount.textContent = `${items.length} ${items.length === 1 ? 'request' : 'requests'} · ${formatCost(totalCost)} estimated · ${fallbacks} ${fallbacks === 1 ? 'fallback' : 'fallbacks'}`;
 
   if (!items.length) {
     const row = element('tr');
-    row.append(element('td', 'table-empty', 'No requests yet. Send a message to get started.'));
-    row.firstChild.colSpan = 6;
+    row.append(element('td', 'table-empty', 'No requests in this time range.'));
+    row.firstChild.colSpan = 11;
     requestsBody.append(row);
     return;
   }
 
   for (const request of items) {
     const row = element('tr');
-    const upstream = request.upstream || '—';
-    row.append(requestCell(request.model, request.created_at ? new Date(request.created_at).toLocaleTimeString() : ''));
-    row.append(requestCell(upstream));
+    const createdAt = request.created_at || request.time;
+    const date = createdAt ? new Date(createdAt) : null;
+    row.append(element('td', 'request-time', date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—'));
+    row.append(element('td', 'request-profile', request.profile || 'default'));
+    row.append(requestCell(request.requested_model || request.model || '—'));
+    row.append(element('td', 'request-provider', request.provider || request.upstream || '—'));
+    row.append(element('td', 'request-routed-model', request.routed_model || request.selected_model || request.model || '—'));
     const latency = Number(request.latency_ms);
     row.append(element('td', 'request-latency', Number.isFinite(latency) ? `${latency.toLocaleString()} ms` : '—'));
     row.append(element('td', 'request-tokens', formatTokens(request.usage)));
+    row.append(element('td', 'request-cost', formatCost(request.estimated_cost_usd)));
+    row.append(element('td', 'request-fallback', request.fallback === true || request.fallback_event === true ? 'Yes' : 'No'));
 
-    const status = request.status === 'failed' ? 'failed' : 'completed';
+    const statusCode = Number(request.status_code);
+    const status = request.status === 'failed' || (Number.isFinite(statusCode) && statusCode >= 400) ? 'failed' : 'completed';
     const statusCell = element('td');
     statusCell.append(element('span', `status-pill${status === 'failed' ? ' failed' : ''}`, status));
     row.append(statusCell);
@@ -155,7 +180,8 @@ function renderRequests(items) {
 
 async function loadRequests() {
   try {
-    const result = await fetch('/api/requests', { headers: { Accept: 'application/json' } });
+    const query = new URLSearchParams({ range: requestRange.value });
+    const result = await fetch(`/api/requests?${query}`, { headers: { Accept: 'application/json' } });
     if (!result.ok) throw new Error(`Request history returned ${result.status}`);
     const payload = await result.json();
     renderRequests(Array.isArray(payload.requests) ? payload.requests : []);
@@ -264,6 +290,7 @@ async function sendMessage(event) {
 
 document.querySelector('#refresh-models').addEventListener('click', loadModels);
 document.querySelector('#refresh-requests').addEventListener('click', loadRequests);
+requestRange.addEventListener('change', loadRequests);
 chatForm.addEventListener('submit', sendMessage);
 
 loadModels();
