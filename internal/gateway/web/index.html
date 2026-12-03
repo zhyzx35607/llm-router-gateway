@@ -15,7 +15,10 @@
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
-        <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+        <div class="topbar-tools">
+          <a class="health-link" href="#provider-health">Provider health</a>
+          <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+        </div>
       </header>
 
       <section class="intro">
@@ -88,6 +91,38 @@
             <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
           </section>
         </aside>
+      </section>
+
+      <section class="provider-health panel" id="provider-health" aria-label="Provider health board">
+        <div class="panel-heading health-heading">
+          <div><p class="eyebrow">Live checks</p><h2>Provider health</h2><p class="health-intro">Reachability, response time, and capabilities for configured models.</p></div>
+          <button id="refresh-provider-health" class="text-button health-refresh" type="button">Run checks <span aria-hidden="true">↻</span></button>
+        </div>
+        <div class="health-summary" aria-label="Model availability summary">
+          <div><strong id="health-provider-count">—</strong><span>Providers</span></div>
+          <div><strong id="health-healthy-count">—</strong><span>Healthy</span></div>
+          <div><strong id="health-degraded-count">—</strong><span>Degraded</span></div>
+          <div><strong id="health-unavailable-count">—</strong><span>Unavailable</span></div>
+        </div>
+        <div class="health-toolbar">
+          <div class="health-filters" aria-label="Filter models by status">
+            <span>Status</span>
+            <button class="health-filter active" type="button" data-filter="status" data-value="all" aria-pressed="true">All</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="healthy" aria-pressed="false">Healthy</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="degraded" aria-pressed="false">Degraded</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="unavailable" aria-pressed="false">Unavailable</button>
+          </div>
+          <div class="health-filters" aria-label="Filter models by capability">
+            <span>Capability</span>
+            <button class="health-filter active" type="button" data-filter="capability" data-value="all" aria-pressed="true">All</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="text" aria-pressed="false">Text</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="vision" aria-pressed="false">Vision</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="tools" aria-pressed="false">Tools</button>
+          </div>
+          <span id="health-last-checked" class="health-last-checked">Last checked: never</span>
+        </div>
+        <p id="health-message" class="health-message" role="status" aria-live="polite"></p>
+        <div id="provider-health-list" class="provider-health-list"></div>
       </section>
 
       <section class="activity panel" aria-label="Recent requests">

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
 
@@ -51,6 +53,10 @@ type Gateway struct {
 	client           *http.Client
 	mu               sync.RWMutex
 	recent           []RequestRecord
+	healthProviders  []provider_health.Provider
+	healthCheckMu    sync.Mutex
+	healthMu         sync.RWMutex
+	healthReport     *provider_health.Report
 }
 
 func New(config Config) *Gateway {
@@ -58,17 +64,26 @@ func New(config Config) *Gateway {
 	byAlias := make(map[string]Model, len(models))
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
 	routingProviders := make([]routingpolicies.Provider, 0, len(config.Providers))
+	healthProviders := make([]provider_health.Provider, 0, len(config.Providers))
 	for _, provider := range config.Providers {
+		healthProvider := provider_health.Provider{
+			Name: provider.Name, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
+			Models: make([]provider_health.Model, 0, len(provider.Models)),
+		}
 		policyProvider := routingpolicies.Provider{
 			Name: provider.Name, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
 			Models: make([]string, 0, len(provider.Models)),
 		}
 		byProvider[provider.Name] = make(map[string]Model, len(provider.Models))
 		for _, modelConfig := range provider.Models {
+			healthProvider.Models = append(healthProvider.Models, provider_health.Model{
+				Alias: modelConfig.Alias, ID: modelConfig.Model, Capabilities: modelConfig.Capabilities,
+			})
 			model := Model{Alias: modelConfig.Alias, Model: modelConfig.Model, Provider: provider}
 			byProvider[provider.Name][modelConfig.Alias] = model
 			policyProvider.Models = append(policyProvider.Models, modelConfig.Alias)
 		}
+		healthProviders = append(healthProviders, healthProvider)
 		routingProviders = append(routingProviders, policyProvider)
 	}
 	for _, model := range models {
@@ -83,11 +98,17 @@ func New(config Config) *Gateway {
 		routingProviders: routingProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
+		healthProviders:  healthProviders,
 	}
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
+		g.handleProviderHealth(w, r)
+	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
+		g.checkProviderHealth(r.Context())
+		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 		g.handleModels(w)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
@@ -103,6 +124,26 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.handleDashboard(w, r)
 	}
+}
+
+func (g *Gateway) handleProviderHealth(w http.ResponseWriter, r *http.Request) {
+	g.healthMu.RLock()
+	report := g.healthReport
+	g.healthMu.RUnlock()
+	if report == nil {
+		report = g.checkProviderHealth(r.Context())
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (g *Gateway) checkProviderHealth(ctx context.Context) *provider_health.Report {
+	g.healthCheckMu.Lock()
+	defer g.healthCheckMu.Unlock()
+	report := provider_health.Check(ctx, g.healthProviders)
+	g.healthMu.Lock()
+	g.healthReport = &report
+	g.healthMu.Unlock()
+	return &report
 }
 
 func (g *Gateway) handleModels(w http.ResponseWriter) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	"gopkg.in/yaml.v3"
 )
@@ -25,10 +26,11 @@ type Provider struct {
 }
 
 type ModelConfig struct {
-	Alias                 string   `yaml:"alias"`
-	Model                 string   `yaml:"model"`
-	InputCostPer1KTokens  *float64 `yaml:"input_cost_per_1k_tokens"`
-	OutputCostPer1KTokens *float64 `yaml:"output_cost_per_1k_tokens"`
+	Alias                 string                       `yaml:"alias"`
+	Model                 string                       `yaml:"model"`
+	Capabilities          provider_health.Capabilities `yaml:"capabilities"`
+	InputCostPer1KTokens  *float64                     `yaml:"input_cost_per_1k_tokens"`
+	OutputCostPer1KTokens *float64                     `yaml:"output_cost_per_1k_tokens"`
 }
 
 type fileConfig struct {

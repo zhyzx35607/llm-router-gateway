@@ -12,9 +12,14 @@ const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
 const chatForm = document.querySelector('#chat-form');
 const streamMode = document.querySelector('#stream-mode');
+const healthList = document.querySelector('#provider-health-list');
+const healthMessage = document.querySelector('#health-message');
+const healthRefresh = document.querySelector('#refresh-provider-health');
 
 let modelIds = [];
 let expandedRequest = null;
+let providerHealth = null;
+const healthFilters = { status: 'all', capability: 'all' };
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -27,6 +32,186 @@ function setConnection(state, label) {
   connection.classList.toggle('is-connected', state === 'connected');
   connection.classList.toggle('is-error', state === 'error');
   connectionLabel.textContent = label;
+}
+
+function healthStatus(value) {
+  return ['healthy', 'degraded', 'unavailable'].includes(value) ? value : 'unavailable';
+}
+
+function healthTime(value) {
+  if (!value) return 'Never checked';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : String(value);
+}
+
+function healthLatency(value) {
+  const latency = Number(value);
+  return value === null || value === undefined || value === '' || !Number.isFinite(latency)
+    ? '—'
+    : `${Math.round(latency)} ms`;
+}
+
+function healthCapabilities(model) {
+  const capabilities = model.capabilities || {};
+  return {
+    text: Boolean(capabilities.text),
+    vision: Boolean(capabilities.vision),
+    tools: Boolean(capabilities.tools ?? capabilities.tool_calling ?? capabilities.tool_call),
+  };
+}
+
+function filteredHealthModels(provider) {
+  return (provider.models || []).filter((model) => {
+    const status = healthStatus(model.status || provider.status);
+    if (healthFilters.status !== 'all' && healthFilters.status !== status) return false;
+    if (healthFilters.capability !== 'all' && !healthCapabilities(model)[healthFilters.capability]) return false;
+    return true;
+  });
+}
+
+function requestExample(model) {
+  const body = JSON.stringify({
+    model: model.alias || model.id,
+    messages: [{ role: 'user', content: 'Hello!' }],
+  }, null, 2);
+  const quotedBody = `'${body.replaceAll("'", "'\\''")}'`;
+  const continuation = String.fromCharCode(92);
+  return [
+    `curl '${window.location.origin}/v1/chat/completions' ${continuation}`,
+    `  -H 'Content-Type: application/json' ${continuation}`,
+    `  -d ${quotedBody}`,
+  ].join('\n');
+}
+
+async function copyHealthRequest(model, button) {
+  const snippet = requestExample(model);
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(snippet);
+    copied = true;
+  } catch (_) {
+    const input = element('textarea');
+    input.value = snippet;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    document.body.append(input);
+    input.select();
+    copied = document.execCommand('copy');
+    input.remove();
+  }
+  if (copied) {
+    button.textContent = 'Copied';
+    window.setTimeout(() => { button.textContent = 'Copy request'; }, 1400);
+  } else {
+    healthMessage.classList.add('error');
+    healthMessage.textContent = 'Could not copy the request. Check browser clipboard permissions.';
+  }
+}
+
+function renderProviderHealth(payload) {
+  providerHealth = payload || { providers: [] };
+  const providers = Array.isArray(providerHealth.providers) ? providerHealth.providers : [];
+  const counts = { healthy: 0, degraded: 0, unavailable: 0 };
+  for (const provider of providers) {
+    for (const model of provider.models || []) counts[healthStatus(model.status || provider.status)]++;
+  }
+  document.querySelector('#health-provider-count').textContent = String(providers.length);
+  document.querySelector('#health-healthy-count').textContent = String(counts.healthy);
+  document.querySelector('#health-degraded-count').textContent = String(counts.degraded);
+  document.querySelector('#health-unavailable-count').textContent = String(counts.unavailable);
+  document.querySelector('#health-last-checked').textContent = `Last checked: ${healthTime(providerHealth.checked_at)}`;
+  healthList.replaceChildren();
+
+  let rendered = 0;
+  for (const provider of providers) {
+    const models = filteredHealthModels(provider);
+    if ((provider.models || []).length && !models.length) continue;
+    rendered++;
+    const card = element('article', 'health-provider-card');
+    const head = element('div', 'health-provider-head');
+    const info = element('div');
+    info.append(element('div', 'health-provider-name', provider.name || 'Provider'));
+    const meta = element('div', 'health-provider-meta');
+    meta.append(
+      element('span', '', `Checked ${healthTime(provider.checked_at || providerHealth.checked_at)}`),
+      element('span', '', `Probe ${healthLatency(provider.latency_ms)}`),
+    );
+    info.append(meta);
+    if (provider.error) info.append(element('p', 'health-failure', provider.error));
+    const status = healthStatus(provider.status);
+    head.append(info, element('span', `health-badge ${status}`, status));
+    card.append(head);
+
+    const modelList = element('div', 'health-model-list');
+    for (const model of models) {
+      const modelStatus = healthStatus(model.status || provider.status);
+      const row = element('div', 'health-model');
+      const modelInfo = element('div', 'health-model-info');
+      modelInfo.append(element('div', 'health-model-name', model.alias || model.id || 'Unknown model'));
+      const detail = element('div', 'health-model-detail', `${modelStatus} · ${healthLatency(model.latency_ms)}`);
+      if (model.error) {
+        detail.textContent += ` · ${model.error}`;
+        detail.title = model.error;
+      }
+      modelInfo.append(detail);
+
+      const capabilityList = element('div', 'health-capabilities');
+      const capabilities = healthCapabilities(model);
+      for (const [key, label] of [['text', 'Text'], ['vision', 'Vision'], ['tools', 'Tools']]) {
+        if (capabilities[key]) capabilityList.append(element('span', 'health-capability', label));
+      }
+
+      const copy = element('button', 'health-copy', 'Copy request');
+      copy.type = 'button';
+      copy.disabled = modelStatus === 'unavailable';
+      copy.title = copy.disabled ? 'This model is unavailable' : 'Copy an OpenAI-compatible request';
+      copy.addEventListener('click', () => copyHealthRequest(model, copy));
+      row.append(modelInfo, capabilityList, copy);
+      modelList.append(row);
+    }
+    if (!(provider.models || []).length) {
+      modelList.append(element('p', 'health-empty', provider.error || 'No models were returned by this provider.'));
+    }
+    card.append(modelList);
+    healthList.append(card);
+  }
+
+  if (!rendered) {
+    const empty = element('div', 'health-empty');
+    const title = element('strong', '', providers.length ? 'No models match these filters' : 'No provider checks yet');
+    const hint = element('span', '', providers.length ? 'Choose another status or capability filter.' : 'Run checks to inspect configured providers and models.');
+    empty.append(title, hint);
+    healthList.append(empty);
+  }
+}
+
+async function loadProviderHealth() {
+  const result = await fetch('/dashboard/api/provider-health', { headers: { Accept: 'application/json' } });
+  if (!result.ok) throw new Error(`Provider health returned ${result.status}`);
+  renderProviderHealth(await result.json());
+}
+
+async function checkProviders() {
+  healthRefresh.disabled = true;
+  healthRefresh.textContent = 'Checking…';
+  healthMessage.classList.remove('error');
+  healthMessage.textContent = 'Probing configured providers…';
+  try {
+    const result = await fetch('/dashboard/api/provider-health/check', {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    });
+    if (!result.ok) throw new Error(`Provider check returned ${result.status}`);
+    renderProviderHealth(await result.json());
+    healthMessage.textContent = 'Provider checks completed.';
+  } catch (error) {
+    healthMessage.classList.add('error');
+    healthMessage.textContent = error.message || 'Provider checks failed.';
+  } finally {
+    healthRefresh.disabled = false;
+    healthRefresh.innerHTML = 'Run checks <span aria-hidden="true">↻</span>';
+  }
 }
 
 function formatTokens(usage) {
@@ -292,7 +477,23 @@ document.querySelector('#refresh-models').addEventListener('click', loadModels);
 document.querySelector('#refresh-requests').addEventListener('click', loadRequests);
 requestRange.addEventListener('change', loadRequests);
 chatForm.addEventListener('submit', sendMessage);
+healthRefresh.addEventListener('click', checkProviders);
+document.querySelectorAll('.health-filter').forEach((button) => button.addEventListener('click', () => {
+  const group = button.dataset.filter;
+  healthFilters[group] = button.dataset.value;
+  document.querySelectorAll(`.health-filter[data-filter="${group}"]`).forEach((sibling) => {
+    const active = sibling === button;
+    sibling.classList.toggle('active', active);
+    sibling.setAttribute('aria-pressed', String(active));
+  });
+  if (providerHealth) renderProviderHealth(providerHealth);
+}));
 
 loadModels();
 loadRequests();
+loadProviderHealth().catch((error) => {
+  healthMessage.classList.add('error');
+  healthMessage.textContent = error.message || 'Could not load provider health.';
+  renderProviderHealth({ providers: [] });
+});
 window.setInterval(loadRequests, 5000);

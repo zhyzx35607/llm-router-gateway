@@ -87,3 +87,22 @@ curl 'http://127.0.0.1:8080/api/requests?range=all'
 ```
 
 The complete two-provider configuration is in `examples/demo.yaml`, with profiles in `examples/profiles.json`.
+
+## Provider health and model availability
+
+Run an on-demand check from the same configuration used by the gateway. The included demo provider advertises text-only and vision/tool-capable models:
+
+```sh
+python3 scripts/demo_provider.py --name public --port 9011
+go run ./cmd/gateway providers check --config examples/config.json
+```
+
+The gateway probes each provider's OpenAI-compatible `GET /models` endpoint, matches configured model IDs, and prints status, response time, capabilities, and failure details. Responses over one second are marked degraded. Providers can return capability metadata on each model as `{"capabilities":{"text":true,"vision":false,"tools":false}}`; configured `capabilities` are used when the provider omits it.
+
+Start the dashboard with the same demo configuration in another terminal:
+
+```sh
+go run ./cmd/llm-router --config examples/config.json
+```
+
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/), use the Provider health link to filter by status or capability, and select **Run checks** to update the board without restarting. Each available model has a **Copy request** button with a ready-to-run OpenAI-compatible curl example using the gateway alias.

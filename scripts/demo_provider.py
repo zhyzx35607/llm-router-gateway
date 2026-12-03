@@ -10,14 +10,31 @@ import time
 def make_handler(name, latency_ms):
     class DemoProvider(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/health":
+            if self.path == "/health":
+                body = b"ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/v1/models":
+                time.sleep(latency_ms / 1000)
+                body = json.dumps({
+                    "object": "list",
+                    "data": [
+                        {"id": "demo-budget-model", "object": "model", "capabilities": {"text": True, "vision": False, "tools": False}},
+                        {"id": "demo-vision-tools-model", "object": "model", "capabilities": {"text": True, "vision": True, "tools": True}},
+                    ],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            else:
                 self.send_error(404)
                 return
-            body = b"ok"
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
 
         def do_POST(self):
             if self.path != "/v1/chat/completions":
