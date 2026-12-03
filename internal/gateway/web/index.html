@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Model gateway</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script src="/dashboard.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Model gateway home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
+        </a>
+        <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">OpenAI-compatible router</p>
+          <h1>One endpoint.<br><span>Every model.</span></h1>
+          <p class="intro-copy">Try a configured model and see what the gateway sends upstream.</p>
+        </div>
+        <div class="endpoint-card">
+          <span class="endpoint-label">API endpoint</span>
+          <code>POST <b>/v1/chat/completions</b></code>
+          <span class="endpoint-note">Use the alias as your model name</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="Model playground">
+        <div class="playground panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Playground</p>
+              <h2>Start a conversation</h2>
+            </div>
+            <label class="stream-toggle" for="stream-mode">
+              <input id="stream-mode" type="checkbox" checked>
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>Stream</span>
+            </label>
+          </div>
+
+          <form id="chat-form">
+            <label class="field-label" for="model-select">Model alias</label>
+            <div class="model-row">
+              <select id="model-select" name="model" required disabled>
+                <option value="">Loading models…</option>
+              </select>
+              <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="Refresh model list" title="Refresh models">↻</button>
+            </div>
+
+            <label class="field-label prompt-label" for="prompt">Your message</label>
+            <textarea id="prompt" name="prompt" rows="4" placeholder="Ask a question…" required></textarea>
+            <div class="composer-footer">
+              <span id="chat-status" class="chat-status">Ready when you are</span>
+              <button class="send-button" id="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+
+          <section class="response-wrap" aria-live="polite" aria-label="Model response">
+            <div class="response-heading">
+              <span class="response-dot" aria-hidden="true"></span>
+              <span>Response</span>
+              <span id="response-meta" class="response-meta"></span>
+            </div>
+            <div id="response" class="response-content"><span class="response-placeholder">Your response will appear here.</span></div>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="panel models-panel">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">Configuration</p><h2>Available models</h2></div>
+              <span class="count-pill" id="model-count">—</span>
+            </div>
+            <div id="model-list" class="model-list"><p class="empty-state">Loading configured aliases…</p></div>
+          </section>
+
+          <section class="panel info-panel">
+            <span class="info-glyph" aria-hidden="true">↗</span>
+            <h2>Bring your own client</h2>
+            <p>Point any OpenAI-compatible app to this gateway and choose a configured alias in the <code>model</code> field.</p>
+            <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="activity panel" aria-label="Recent requests">
+        <div class="panel-heading activity-heading">
+          <div><p class="eyebrow">Gateway activity</p><h2>Recent requests</h2></div>
+          <div class="activity-tools"><span id="request-count" class="activity-count">Waiting for requests</span><button id="refresh-requests" class="text-button" type="button">Refresh <span aria-hidden="true">↻</span></button></div>
+        </div>
+        <div class="requests-table-wrap">
+          <table class="requests-table">
+            <thead><tr><th>Model</th><th>Upstream</th><th>Latency</th><th>Tokens</th><th>Status</th><th></th></tr></thead>
+            <tbody id="requests-body"><tr><td colspan="6" class="table-empty">No requests yet. Send a message to get started.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="footer"><span>Local and cloud models, through one OpenAI-compatible API.</span><span id="last-updated"> </span></footer>
+    </main>
+  </body>
+</html>
