@@ -59,12 +59,28 @@
               <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="Refresh model list" title="Refresh models">↻</button>
             </div>
 
+            <div class="image-attachment">
+              <div class="image-picker-row">
+                <input id="image-file" type="file" accept="image/*" hidden>
+                <button id="attach-image" class="image-picker" type="button">Attach image</button>
+                <span class="image-hint">Choose a vision model · up to 5 MB</span>
+              </div>
+              <div id="image-preview" class="image-preview" hidden>
+                <img id="image-preview-img" alt="Selected image preview">
+                <div class="image-preview-details">
+                  <span id="image-name" class="image-name"></span>
+                  <button id="remove-image" class="text-button" type="button">Remove</button>
+                </div>
+              </div>
+            </div>
+
             <label class="field-label prompt-label" for="prompt">Your message</label>
             <textarea id="prompt" name="prompt" rows="4" placeholder="Ask a question…" required></textarea>
             <div class="composer-footer">
               <span id="chat-status" class="chat-status" role="status" aria-live="polite">Ready when you are</span>
               <div class="composer-actions">
                 <button class="copy-request-button" id="copy-request" type="button" disabled>Copy curl</button>
+                <button class="copy-request-button" id="export-request" type="button" disabled>Export payload</button>
                 <button class="send-button" id="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
               </div>
             </div>

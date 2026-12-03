@@ -12,9 +12,16 @@ const responseTime = document.querySelector('#response-time');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
 const copyRequestButton = document.querySelector('#copy-request');
+const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
 const promptInput = document.querySelector('#prompt');
 const streamMode = document.querySelector('#stream-mode');
+const imageFileInput = document.querySelector('#image-file');
+const attachImageButton = document.querySelector('#attach-image');
+const imagePreview = document.querySelector('#image-preview');
+const imagePreviewImg = document.querySelector('#image-preview-img');
+const imageName = document.querySelector('#image-name');
+const removeImageButton = document.querySelector('#remove-image');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
 const healthRefresh = document.querySelector('#refresh-provider-health');
@@ -40,7 +47,9 @@ const routePreviewButton = document.querySelector('#preview-route-button');
 const copyRoutePreviewButton = document.querySelector('#copy-route-preview-request');
 const routePreviewCurl = document.querySelector('#route-preview-curl');
 
-let modelIds = [];
+let chatModels = [];
+let attachedImage = null;
+let imageReadVersion = 0;
 let configuredModels = [];
 let editingPreset = null;
 let expandedRequest = null;
@@ -63,15 +72,89 @@ function setConnection(state, label) {
 function currentChatRequest() {
   const prompt = promptInput.value.trim();
   if (!modelSelect.value || !prompt) return null;
+  if (attachedImage && !selectedModelSupportsVision()) return null;
+  const content = attachedImage
+    ? [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: attachedImage.dataURL } },
+    ]
+    : prompt;
   return {
     model: modelSelect.value,
-    messages: [{ role: 'user', content: prompt }],
+    messages: [{ role: 'user', content }],
     stream: streamMode.checked,
   };
 }
 
 function updateCopyRequestButton() {
-  copyRequestButton.disabled = currentChatRequest() === null;
+  const available = currentChatRequest() !== null;
+  copyRequestButton.disabled = !available;
+  exportRequestButton.disabled = !available;
+}
+
+function selectedModelSupportsVision() {
+  return chatModels.some((model) => model.id === modelSelect.value && healthCapabilities(model).vision);
+}
+
+function renderChatModelOptions(selectedModel = modelSelect.value) {
+  const models = attachedImage
+    ? chatModels.filter((model) => healthCapabilities(model).vision)
+    : chatModels;
+  modelSelect.replaceChildren();
+
+  if (!models.length) {
+    modelSelect.add(new Option(attachedImage ? 'No vision-capable models' : 'No configured models', ''));
+    modelSelect.disabled = true;
+    return;
+  }
+
+  modelSelect.disabled = false;
+  for (const model of models) modelSelect.add(new Option(model.id, model.id));
+  if (models.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
+  else modelSelect.selectedIndex = 0;
+}
+
+function updateImagePreview() {
+  if (attachedImage) {
+    imagePreviewImg.src = attachedImage.dataURL;
+    imageName.textContent = attachedImage.name;
+    imagePreview.hidden = false;
+  } else {
+    imagePreviewImg.removeAttribute('src');
+    imageName.textContent = '';
+    imagePreview.hidden = true;
+  }
+  attachImageButton.textContent = attachedImage ? 'Replace image' : 'Attach image';
+  renderChatModelOptions();
+  updateCopyRequestButton();
+}
+
+function setAttachedImage(file) {
+  if (!file) return;
+  const readVersion = ++imageReadVersion;
+  if (!file.type.startsWith('image/')) {
+    setChatStatus('Choose an image file', true);
+    imageFileInput.value = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    setChatStatus('Image must be 5 MB or smaller', true);
+    imageFileInput.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.addEventListener('load', () => {
+    if (readVersion !== imageReadVersion) return;
+    attachedImage = { name: file.name, dataURL: reader.result };
+    imageFileInput.value = '';
+    updateImagePreview();
+    setChatStatus(modelSelect.disabled ? 'No vision-capable model is configured' : `Attached ${file.name}`, modelSelect.disabled);
+  });
+  reader.addEventListener('error', () => {
+    if (readVersion === imageReadVersion) setChatStatus('Could not read this image', true);
+  });
+  reader.readAsDataURL(file);
 }
 
 function healthStatus(value) {
@@ -274,16 +357,19 @@ function formatElapsed(milliseconds) {
   return elapsed < 1000 ? `${Math.round(elapsed).toLocaleString()} ms` : `${(elapsed / 1000).toFixed(2)} s`;
 }
 
-function curlCommand(request) {
+function curlCommand(request, payloadFile = '') {
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
   const accept = request.stream ? 'text/event-stream' : 'application/json';
   const continuation = String.fromCharCode(92);
+  const bodyArgument = payloadFile
+    ? `--data-binary @${payloadFile}`
+    : `-d ${quote(JSON.stringify(request))}`;
   return [
     `curl ${request.stream ? '-N ' : ''}${quote(endpoint)}`,
     `-H 'Content-Type: application/json'`,
     `-H ${quote(`Accept: ${accept}`)}`,
-    `-d ${quote(JSON.stringify(request))}`,
+    bodyArgument,
   ].join(` ${continuation}\n  `);
 }
 
@@ -313,14 +399,27 @@ async function copyText(text) {
 async function copyCurrentRequest() {
   const request = currentChatRequest();
   if (!request) return;
-  const copied = await copyText(curlCommand(request));
+  const copied = await copyText(curlCommand(request, 'playground-request.json'));
   if (copied) {
     copyRequestButton.textContent = 'Copied';
-    setChatStatus('Curl request copied');
+    setChatStatus('Curl copied. Export playground-request.json before running it.');
     window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
   } else {
     setChatStatus('Could not copy the request', true);
   }
+}
+
+function exportCurrentRequest() {
+  const request = currentChatRequest();
+  if (!request) return;
+  const payload = new Blob([JSON.stringify(request, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(payload);
+  const link = element('a');
+  link.href = url;
+  link.download = 'playground-request.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setChatStatus('Exported playground-request.json');
 }
 
 function currentRoutePreviewRequest() {
@@ -454,29 +553,25 @@ function modelProvider(model) {
 }
 
 function renderModels(models) {
-  modelIds = models.map((model) => model.id).filter((id) => typeof id === 'string' && id.length > 0);
-  modelCount.textContent = String(modelIds.length);
-  modelSelect.replaceChildren();
+  const selectedModel = modelSelect.value;
+  chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
+  modelCount.textContent = String(chatModels.length);
 
-  if (!modelIds.length) {
-    modelSelect.add(new Option('No configured models', ''));
-    modelSelect.disabled = true;
+  if (!chatModels.length) {
+    renderChatModelOptions();
     modelList.replaceChildren(element('p', 'empty-state', 'No model aliases are configured yet.'));
     renderPresetModelChoices();
     updateCopyRequestButton();
     return;
   }
 
-  modelSelect.disabled = false;
+  renderChatModelOptions(selectedModel);
   modelList.replaceChildren();
-  for (const model of models) {
-    if (!modelIds.includes(model.id)) continue;
-    modelSelect.add(new Option(model.id, model.id));
-
+  for (const model of chatModels) {
     const row = element('div', 'model-row-item');
     const main = element('div', 'model-main');
     main.append(element('div', 'model-name', model.id));
-    main.append(element('div', 'model-description', 'Configured alias'));
+    main.append(element('div', 'model-description', healthCapabilities(model).vision ? 'Vision-capable model' : 'Configured alias'));
     row.append(main, element('span', 'model-provider', modelProvider(model)));
     modelList.append(row);
   }
@@ -713,8 +808,9 @@ async function loadModels() {
     setConnection('connected', 'Gateway connected');
   } catch (error) {
     configuredModels = [];
+    chatModels = [];
     renderPresetModelChoices();
-    modelSelect.replaceChildren(new Option('Unable to load models', ''));
+    renderChatModelOptions();
     updateCopyRequestButton();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
     modelCount.textContent = '—';
@@ -824,6 +920,14 @@ function appendResponse(text) {
   response.scrollTop = response.scrollHeight;
 }
 
+function appendSubmittedImage(image) {
+  if (!image) return;
+  const submittedImage = element('img', 'submitted-image');
+  submittedImage.src = image.dataURL;
+  submittedImage.alt = `Submitted image: ${image.name}`;
+  response.append(submittedImage);
+}
+
 function parseSSEEvent(rawEvent) {
   const data = rawEvent.split('\n')
     .filter((line) => line.startsWith('data:'))
@@ -869,11 +973,14 @@ async function sendMessage(event) {
   event.preventDefault();
   const request = currentChatRequest();
   if (!request) return;
+  const submittedImage = attachedImage;
 
   const startedAt = performance.now();
   sendButton.disabled = true;
   setChatStatus('Waiting for model…');
-  response.replaceChildren(element('span', 'response-placeholder', 'Waiting for response…'));
+  response.replaceChildren();
+  appendSubmittedImage(submittedImage);
+  response.append(element('span', 'response-placeholder', 'Waiting for response…'));
   responseMeta.textContent = '';
   responseTime.textContent = '';
   const stream = request.stream;
@@ -903,7 +1010,9 @@ async function sendMessage(event) {
     await loadRequests();
   } catch (error) {
     responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
-    response.replaceChildren(element('span', 'response-placeholder', error.message || 'The request could not be completed.'));
+    response.replaceChildren();
+    appendSubmittedImage(submittedImage);
+    response.append(element('span', 'response-placeholder', error.message || 'The request could not be completed.'));
     setChatStatus('Request failed', true);
     console.error('Chat request failed:', error);
     await loadRequests();
@@ -918,7 +1027,17 @@ requestRange.addEventListener('change', loadRequests);
 promptInput.addEventListener('input', updateCopyRequestButton);
 modelSelect.addEventListener('change', updateCopyRequestButton);
 streamMode.addEventListener('change', updateCopyRequestButton);
+imageFileInput.addEventListener('change', () => setAttachedImage(imageFileInput.files?.[0]));
+attachImageButton.addEventListener('click', () => imageFileInput.click());
+removeImageButton.addEventListener('click', () => {
+  imageReadVersion++;
+  attachedImage = null;
+  imageFileInput.value = '';
+  updateImagePreview();
+  setChatStatus('Image removed');
+});
 copyRequestButton.addEventListener('click', copyCurrentRequest);
+exportRequestButton.addEventListener('click', exportCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
 routePreviewForm.addEventListener('submit', previewRoute);
 routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
