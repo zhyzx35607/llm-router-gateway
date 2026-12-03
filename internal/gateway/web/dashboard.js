@@ -8,9 +8,12 @@ const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
 const response = document.querySelector('#response');
 const responseMeta = document.querySelector('#response-meta');
+const responseTime = document.querySelector('#response-time');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
+const copyRequestButton = document.querySelector('#copy-request');
 const chatForm = document.querySelector('#chat-form');
+const promptInput = document.querySelector('#prompt');
 const streamMode = document.querySelector('#stream-mode');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
@@ -32,6 +35,20 @@ function setConnection(state, label) {
   connection.classList.toggle('is-connected', state === 'connected');
   connection.classList.toggle('is-error', state === 'error');
   connectionLabel.textContent = label;
+}
+
+function currentChatRequest() {
+  const prompt = promptInput.value.trim();
+  if (!modelSelect.value || !prompt) return null;
+  return {
+    model: modelSelect.value,
+    messages: [{ role: 'user', content: prompt }],
+    stream: streamMode.checked,
+  };
+}
+
+function updateCopyRequestButton() {
+  copyRequestButton.disabled = currentChatRequest() === null;
 }
 
 function healthStatus(value) {
@@ -85,21 +102,7 @@ function requestExample(model) {
 
 async function copyHealthRequest(model, button) {
   const snippet = requestExample(model);
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(snippet);
-    copied = true;
-  } catch (_) {
-    const input = element('textarea');
-    input.value = snippet;
-    input.setAttribute('readonly', '');
-    input.style.position = 'fixed';
-    input.style.left = '-9999px';
-    document.body.append(input);
-    input.select();
-    copied = document.execCommand('copy');
-    input.remove();
-  }
+  const copied = await copyText(snippet);
   if (copied) {
     button.textContent = 'Copied';
     window.setTimeout(() => { button.textContent = 'Copy request'; }, 1400);
@@ -226,6 +229,77 @@ function formatTokens(usage) {
   return '—';
 }
 
+function formatUsage(usage) {
+  if (!usage || typeof usage !== 'object') return '';
+  const fields = [
+    ['prompt_tokens', 'Prompt'],
+    ['completion_tokens', 'Completion'],
+    ['total_tokens', 'Total'],
+  ];
+  const details = fields.flatMap(([key, label]) => {
+    const value = usage[key];
+    const count = Number(value);
+    return value !== null && value !== undefined && value !== '' && Number.isFinite(count)
+      ? [`${label} ${count.toLocaleString()}`]
+      : [];
+  });
+  return details.length ? `${details.join(' · ')} tokens` : '';
+}
+
+function formatElapsed(milliseconds) {
+  const elapsed = Math.max(0, milliseconds);
+  return elapsed < 1000 ? `${Math.round(elapsed).toLocaleString()} ms` : `${(elapsed / 1000).toFixed(2)} s`;
+}
+
+function curlCommand(request) {
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  const endpoint = `${window.location.origin}/v1/chat/completions`;
+  const accept = request.stream ? 'text/event-stream' : 'application/json';
+  const continuation = String.fromCharCode(92);
+  return [
+    `curl ${request.stream ? '-N ' : ''}${quote(endpoint)}`,
+    `-H 'Content-Type: application/json'`,
+    `-H ${quote(`Accept: ${accept}`)}`,
+    `-d ${quote(JSON.stringify(request))}`,
+  ].join(` ${continuation}\n  `);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    const input = element('textarea');
+    input.value = text;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    document.body.append(input);
+    let copied = false;
+    try {
+      input.select();
+      copied = document.execCommand('copy');
+    } catch (_) {
+      copied = false;
+    }
+    input.remove();
+    return copied;
+  }
+}
+
+async function copyCurrentRequest() {
+  const request = currentChatRequest();
+  if (!request) return;
+  const copied = await copyText(curlCommand(request));
+  if (copied) {
+    copyRequestButton.textContent = 'Copied';
+    setChatStatus('Curl request copied');
+    window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
+  } else {
+    setChatStatus('Could not copy the request', true);
+  }
+}
+
 function formatCost(value) {
   if (value === null || value === undefined) return '—';
   const cost = Number(value);
@@ -253,6 +327,7 @@ function renderModels(models) {
     modelSelect.add(new Option('No configured models', ''));
     modelSelect.disabled = true;
     modelList.replaceChildren(element('p', 'empty-state', 'No model aliases are configured yet.'));
+    updateCopyRequestButton();
     return;
   }
 
@@ -269,6 +344,7 @@ function renderModels(models) {
     row.append(main, element('span', 'model-provider', modelProvider(model)));
     modelList.append(row);
   }
+  updateCopyRequestButton();
 }
 
 async function loadModels() {
@@ -281,6 +357,7 @@ async function loadModels() {
     setConnection('connected', 'Gateway connected');
   } catch (error) {
     modelSelect.replaceChildren(new Option('Unable to load models', ''));
+    updateCopyRequestButton();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
     modelCount.textContent = '—';
     setConnection('error', 'Gateway unavailable');
@@ -398,6 +475,18 @@ function parseSSEEvent(rawEvent) {
   return JSON.parse(data);
 }
 
+function renderStreamEvent(rawEvent) {
+  try {
+    const chunk = parseSSEEvent(rawEvent);
+    if (!chunk) return;
+    const delta = chunk.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string') appendResponse(delta);
+    if (chunk.usage) responseMeta.textContent = formatUsage(chunk.usage);
+  } catch (error) {
+    console.error('Could not parse a streamed response chunk:', error);
+  }
+}
+
 async function streamResponse(result) {
   if (!result.body) throw new Error('The upstream returned an empty response stream.');
   const reader = result.body.getReader();
@@ -411,41 +500,31 @@ async function streamResponse(result) {
     while ((boundary = buffer.indexOf('\n\n')) !== -1) {
       const rawEvent = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-      try {
-        const chunk = parseSSEEvent(rawEvent);
-        if (!chunk) continue;
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (typeof delta === 'string') appendResponse(delta);
-        if (chunk.usage) responseMeta.textContent = `${formatTokens(chunk.usage)} tokens`;
-      } catch (error) {
-        console.error('Could not parse a streamed response chunk:', error);
-      }
+      renderStreamEvent(rawEvent);
     }
     if (done) break;
   }
+  if (buffer.trim()) renderStreamEvent(buffer);
 }
 
 async function sendMessage(event) {
   event.preventDefault();
-  const model = modelSelect.value;
-  const prompt = document.querySelector('#prompt').value.trim();
-  if (!model || !prompt) return;
+  const request = currentChatRequest();
+  if (!request) return;
 
+  const startedAt = performance.now();
   sendButton.disabled = true;
   setChatStatus('Waiting for model…');
   response.replaceChildren(element('span', 'response-placeholder', 'Waiting for response…'));
   responseMeta.textContent = '';
-  const stream = streamMode.checked;
+  responseTime.textContent = '';
+  const stream = request.stream;
 
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        stream,
-      }),
+      body: JSON.stringify(request),
     });
     if (!result.ok) {
       const detail = await result.text();
@@ -458,12 +537,14 @@ async function sendMessage(event) {
       const payload = await result.json();
       const content = payload.choices?.[0]?.message?.content;
       if (typeof content === 'string') appendResponse(content);
-      if (payload.usage) responseMeta.textContent = `${formatTokens(payload.usage)} tokens`;
+      if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
     }
+    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
     if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', 'The model returned no text.'));
     setChatStatus('Response complete');
     await loadRequests();
   } catch (error) {
+    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
     response.replaceChildren(element('span', 'response-placeholder', error.message || 'The request could not be completed.'));
     setChatStatus('Request failed', true);
     console.error('Chat request failed:', error);
@@ -476,6 +557,10 @@ async function sendMessage(event) {
 document.querySelector('#refresh-models').addEventListener('click', loadModels);
 document.querySelector('#refresh-requests').addEventListener('click', loadRequests);
 requestRange.addEventListener('change', loadRequests);
+promptInput.addEventListener('input', updateCopyRequestButton);
+modelSelect.addEventListener('change', updateCopyRequestButton);
+streamMode.addEventListener('change', updateCopyRequestButton);
+copyRequestButton.addEventListener('click', copyCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
 healthRefresh.addEventListener('click', checkProviders);
 document.querySelectorAll('.health-filter').forEach((button) => button.addEventListener('click', () => {
