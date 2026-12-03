@@ -132,8 +132,8 @@ function updateImagePreview() {
 function setAttachedImage(file) {
   if (!file) return;
   const readVersion = ++imageReadVersion;
-  if (!file.type.startsWith('image/')) {
-    setChatStatus('Choose an image file', true);
+  if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+    setChatStatus('Choose a PNG, JPEG, GIF, or WebP image', true);
     imageFileInput.value = '';
     return;
   }
@@ -399,10 +399,11 @@ async function copyText(text) {
 async function copyCurrentRequest() {
   const request = currentChatRequest();
   if (!request) return;
-  const copied = await copyText(curlCommand(request, 'playground-request.json'));
+  const hasImage = Boolean(attachedImage);
+  const copied = await copyText(curlCommand(request, hasImage ? 'playground-request.json' : ''));
   if (copied) {
     copyRequestButton.textContent = 'Copied';
-    setChatStatus('Curl copied. Export playground-request.json before running it.');
+    setChatStatus(hasImage ? 'Curl copied. Export playground-request.json before running it.' : 'Curl request copied');
     window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
   } else {
     setChatStatus('Could not copy the request', true);
