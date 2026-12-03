@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -17,19 +18,41 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 || args[0] != "providers" || args[1] != "check" {
-		fmt.Fprintln(stderr, "usage: gateway providers check --config <file>")
+	if len(args) == 0 {
+		printUsage(stderr)
 		return 2
 	}
+	switch args[0] {
+	case "providers":
+		if len(args) < 2 || args[1] != "check" {
+			printUsage(stderr)
+			return 2
+		}
+		return runProviderCheck(args[2:], stdout, stderr)
+	case "route-preview":
+		return runRoutePreview(args[1:], stdout, stderr)
+	default:
+		printUsage(stderr)
+		return 2
+	}
+}
 
+func printUsage(output io.Writer) {
+	fmt.Fprintln(output, "usage:")
+	fmt.Fprintln(output, "  gateway providers check --config <file>")
+	fmt.Fprintln(output, "  gateway route-preview --config <file> --model <alias> [--profile <name>] [--message <text>]")
+}
+
+func runProviderCheck(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("providers check", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "examples/config.json", "path to gateway YAML or JSON configuration")
-	if err := flags.Parse(args[2:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintf(stderr, "unexpected argument %q\nusage: gateway providers check --config <file>\n", flags.Arg(0))
+		fmt.Fprintf(stderr, "unexpected argument %q\n", flags.Arg(0))
+		printUsage(stderr)
 		return 2
 	}
 
@@ -75,6 +98,71 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if failed {
 		return 1
+	}
+	return 0
+}
+
+func runRoutePreview(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("route-preview", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "examples/demo.yaml", "path to gateway YAML configuration")
+	modelName := flags.String("model", "", "requested configured model alias")
+	profileName := flags.String("profile", "", "routing profile to evaluate")
+	message := flags.String("message", "Hello!", "representative user message to include in the request body")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "unexpected argument %q\n", flags.Arg(0))
+		printUsage(stderr)
+		return 2
+	}
+	if strings.TrimSpace(*modelName) == "" {
+		fmt.Fprintln(stderr, "route-preview requires --model <alias>")
+		return 2
+	}
+
+	config, err := gateway.LoadConfig(*configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "load config: %v\n", err)
+		return 1
+	}
+	preview, err := gateway.New(config).PreviewRoute(strings.TrimSpace(*profileName), strings.TrimSpace(*modelName))
+	if err != nil {
+		fmt.Fprintf(stderr, "preview route: %v\n", err)
+		return 1
+	}
+
+	request := struct {
+		Model         string `json:"model"`
+		RouterProfile string `json:"router_profile,omitempty"`
+		Messages      []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}{Model: strings.TrimSpace(*modelName), RouterProfile: strings.TrimSpace(*profileName)}
+	request.Messages = append(request.Messages, struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}{Role: "user", Content: *message})
+
+	fmt.Fprintln(stdout, "Route preview (no provider called)")
+	fmt.Fprintln(stdout, "\nCopyable request body")
+	encoder := json.NewEncoder(stdout)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(request); err != nil {
+		fmt.Fprintf(stderr, "write request body: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Matched rule: %s\n", preview.MatchedRule)
+	fmt.Fprintf(stdout, "Selected: %s / %s (upstream: %s)\n", preview.Selected.Provider, preview.Selected.Model, preview.Selected.UpstreamModel)
+	if len(preview.Fallback) == 0 {
+		fmt.Fprintln(stdout, "Fallback: none")
+	} else {
+		for _, hop := range preview.Fallback {
+			fmt.Fprintf(stdout, "Fallback: %s / %s (upstream: %s)\n", hop.Provider, hop.Model, hop.UpstreamModel)
+		}
 	}
 	return 0
 }

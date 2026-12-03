@@ -17,6 +17,7 @@ import (
 
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 )
 
@@ -48,11 +49,10 @@ type RequestRecord struct {
 }
 
 type Gateway struct {
-	models           map[string]Model
 	modelByProvider  map[string]map[string]Model
 	modelList        []Model
 	presets          *model_presets.Store
-	routingProviders []routingpolicies.Provider
+	previewProviders []route_preview.Provider
 	routingProfiles  []routingpolicies.Profile
 	client           *http.Client
 	mu               sync.RWMutex
@@ -68,19 +68,15 @@ func New(config Config) *Gateway {
 		config.PresetStore = model_presets.NewMemory()
 	}
 	models := config.Models()
-	byAlias := make(map[string]Model, len(models))
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
-	routingProviders := make([]routingpolicies.Provider, 0, len(config.Providers))
+	previewProviders := make([]route_preview.Provider, 0, len(config.Providers))
 	healthProviders := make([]provider_health.Provider, 0, len(config.Providers))
 	for _, provider := range config.Providers {
 		healthProvider := provider_health.Provider{
 			Name: provider.Name, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
 			Models: make([]provider_health.Model, 0, len(provider.Models)),
 		}
-		policyProvider := routingpolicies.Provider{
-			Name: provider.Name, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
-			Models: make([]string, 0, len(provider.Models)),
-		}
+		previewProvider := route_preview.Provider{Name: provider.Name, Models: make([]route_preview.Model, 0, len(provider.Models))}
 		byProvider[provider.Name] = make(map[string]Model, len(provider.Models))
 		for _, modelConfig := range provider.Models {
 			healthProvider.Models = append(healthProvider.Models, provider_health.Model{
@@ -88,22 +84,16 @@ func New(config Config) *Gateway {
 			})
 			model := Model{Alias: modelConfig.Alias, Model: modelConfig.Model, Provider: provider}
 			byProvider[provider.Name][modelConfig.Alias] = model
-			policyProvider.Models = append(policyProvider.Models, modelConfig.Alias)
+			previewProvider.Models = append(previewProvider.Models, route_preview.Model{Alias: modelConfig.Alias, UpstreamModel: modelConfig.Model})
 		}
 		healthProviders = append(healthProviders, healthProvider)
-		routingProviders = append(routingProviders, policyProvider)
-	}
-	for _, model := range models {
-		if _, exists := byAlias[model.Alias]; !exists {
-			byAlias[model.Alias] = model
-		}
+		previewProviders = append(previewProviders, previewProvider)
 	}
 	return &Gateway{
-		models:           byAlias,
 		modelByProvider:  byProvider,
 		modelList:        models,
 		presets:          config.PresetStore,
-		routingProviders: routingProviders,
+		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
 		healthProviders:  healthProviders,
@@ -112,6 +102,8 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/dashboard/api/route-preview":
+		g.handleRoutePreview(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
@@ -134,6 +126,59 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.handleDashboard(w, r)
 	}
+}
+
+func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		type modelOption struct {
+			Alias         string `json:"alias"`
+			Provider      string `json:"provider"`
+			UpstreamModel string `json:"upstream_model"`
+		}
+		models := make([]modelOption, 0, len(g.modelList))
+		for _, model := range g.modelList {
+			models = append(models, modelOption{Alias: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model})
+		}
+		type profileOption struct {
+			Name string `json:"name"`
+		}
+		profiles := make([]profileOption, 0, len(g.routingProfiles))
+		for _, profile := range g.routingProfiles {
+			profiles = append(profiles, profileOption{Name: profile.Name})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"models": models, "profiles": profiles})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	var input struct {
+		Model         string `json:"model"`
+		RouterProfile string `json:"router_profile"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	profileName := strings.TrimSpace(r.Header.Get("X-Router-Profile"))
+	if profileName == "" {
+		profileName = strings.TrimSpace(input.RouterProfile)
+	}
+	result, err := g.PreviewRoute(profileName, input.Model)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// PreviewRoute evaluates a request against the loaded routing configuration.
+func (g *Gateway) PreviewRoute(profileName, requestedModel string) (route_preview.Result, error) {
+	return route_preview.Evaluate(profileName, requestedModel, g.routingProfiles, g.previewProviders)
 }
 
 func (g *Gateway) handleProviderHealth(w http.ResponseWriter, r *http.Request) {
@@ -549,38 +594,18 @@ type requestRoute struct {
 }
 
 func (g *Gateway) routesForRequest(profileName, requestedModel string) ([]Model, error) {
-	if profileName == "" {
-		model, ok := g.models[requestedModel]
-		if requestedModel == "" {
-			return nil, fmt.Errorf("model must name a configured alias")
-		}
-		if !ok {
-			return nil, fmt.Errorf("unknown model alias %q", requestedModel)
-		}
-		return []Model{model}, nil
+	preview, err := g.PreviewRoute(profileName, requestedModel)
+	if err != nil {
+		return nil, err
 	}
-
-	remaining := append([]routingpolicies.Provider(nil), g.routingProviders...)
-	routes := make([]Model, 0, len(remaining))
-	for len(remaining) > 0 {
-		selected, err := routingpolicies.Select(profileName, requestedModel, g.routingProfiles, remaining)
-		if err != nil {
-			if len(routes) == 0 {
-				return nil, err
-			}
-			break
-		}
-		model, ok := g.modelByProvider[selected.Provider.Name][selected.Model]
+	choices := append([]route_preview.Hop{preview.Selected}, preview.Fallback...)
+	routes := make([]Model, 0, len(choices))
+	for _, choice := range choices {
+		model, ok := g.modelByProvider[choice.Provider][choice.Model]
 		if !ok {
-			return nil, fmt.Errorf("routing profile %q selected an unknown model", profileName)
+			return nil, fmt.Errorf("route preview selected an unknown model")
 		}
 		routes = append(routes, model)
-		for index, provider := range remaining {
-			if provider.Name == selected.Provider.Name {
-				remaining = append(remaining[:index], remaining[index+1:]...)
-				break
-			}
-		}
 	}
 	return routes, nil
 }

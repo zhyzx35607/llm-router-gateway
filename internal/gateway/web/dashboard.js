@@ -30,6 +30,15 @@ const presetCancelButton = document.querySelector('#preset-cancel');
 const presetList = document.querySelector('#preset-list');
 const presetCount = document.querySelector('#preset-count');
 const presetMessage = document.querySelector('#preset-message');
+const routePreviewForm = document.querySelector('#route-preview-form');
+const routePreviewModel = document.querySelector('#route-preview-model');
+const routePreviewProfile = document.querySelector('#route-preview-profile');
+const routePreviewMessage = document.querySelector('#route-preview-message');
+const routePreviewStatus = document.querySelector('#route-preview-status');
+const routePreviewResult = document.querySelector('#route-preview-result');
+const routePreviewButton = document.querySelector('#preview-route-button');
+const copyRoutePreviewButton = document.querySelector('#copy-route-preview-request');
+const routePreviewCurl = document.querySelector('#route-preview-curl');
 
 let modelIds = [];
 let configuredModels = [];
@@ -311,6 +320,118 @@ async function copyCurrentRequest() {
     window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
   } else {
     setChatStatus('Could not copy the request', true);
+  }
+}
+
+function currentRoutePreviewRequest() {
+  const model = routePreviewModel.value.trim();
+  const message = routePreviewMessage.value.trim();
+  if (!model || !message) return null;
+
+  const request = {
+    model,
+    messages: [{ role: 'user', content: message }],
+  };
+  if (routePreviewProfile.value) request.router_profile = routePreviewProfile.value;
+  return request;
+}
+
+function updateRoutePreviewRequest() {
+  const request = currentRoutePreviewRequest();
+  copyRoutePreviewButton.disabled = request === null;
+  routePreviewCurl.textContent = request
+    ? curlCommand(request)
+    : 'Enter a model and representative message to prepare a request.';
+}
+
+function setRoutePreviewStatus(message, isError = false) {
+  routePreviewStatus.textContent = message;
+  routePreviewStatus.classList.toggle('error', isError);
+}
+
+function renderRoutePreview(payload) {
+  const selected = payload.selected || {};
+  document.querySelector('#route-preview-rule').textContent = payload.matched_rule || 'Direct model selection';
+  document.querySelector('#route-preview-selected').textContent = `${selected.provider || 'Unknown provider'} / ${selected.model || 'Unknown model'}`;
+  document.querySelector('#route-preview-upstream').textContent = selected.upstream_model
+    ? `Upstream model ${selected.upstream_model}`
+    : '';
+
+  const fallbackList = document.querySelector('#route-preview-fallback');
+  fallbackList.replaceChildren();
+  for (const route of payload.fallback || []) {
+    const item = element('li', '', `${route.provider} / ${route.model}`);
+    if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `Upstream model ${route.upstream_model}`));
+    fallbackList.append(item);
+  }
+  if (!fallbackList.childElementCount) {
+    fallbackList.append(element('li', 'route-preview-no-fallback', 'No fallback route configured'));
+  }
+  routePreviewResult.hidden = false;
+}
+
+async function previewRoute(event) {
+  event.preventDefault();
+  const request = currentRoutePreviewRequest();
+  if (!request) return;
+
+  routePreviewButton.disabled = true;
+  routePreviewResult.hidden = true;
+  setRoutePreviewStatus('Checking the current routing configuration…');
+  try {
+    const result = await fetch('/dashboard/api/route-preview', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not preview route'));
+    renderRoutePreview(await result.json());
+    setRoutePreviewStatus('Route preview completed without sending the request.');
+  } catch (error) {
+    setRoutePreviewStatus(error.message || 'Could not preview route.', true);
+  } finally {
+    routePreviewButton.disabled = false;
+  }
+}
+
+async function copyRoutePreviewRequest() {
+  const request = currentRoutePreviewRequest();
+  if (!request) return;
+  const copied = await copyText(curlCommand(request));
+  if (copied) {
+    copyRoutePreviewButton.textContent = 'Copied';
+    window.setTimeout(() => { copyRoutePreviewButton.textContent = 'Copy curl'; }, 1400);
+  } else {
+    setRoutePreviewStatus('Could not copy the request. Check browser clipboard permissions.', true);
+  }
+}
+
+async function loadRoutePreviewOptions() {
+  try {
+    const result = await fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(`Route preview options returned ${result.status}`);
+    const payload = await result.json();
+    const models = Array.isArray(payload.models) ? payload.models : [];
+    const modelOptions = document.querySelector('#route-preview-models');
+    modelOptions.replaceChildren();
+    for (const model of models) {
+      const option = element('option');
+      option.value = model.alias;
+      option.label = model.provider ? `${model.provider} · ${model.upstream_model || model.alias}` : model.alias;
+      modelOptions.append(option);
+    }
+
+    const previousProfile = routePreviewProfile.value;
+    routePreviewProfile.replaceChildren(new Option('Direct model selection', ''));
+    for (const profile of Array.isArray(payload.profiles) ? payload.profiles : []) {
+      routePreviewProfile.add(new Option(profile.name, profile.name));
+    }
+    if ([...routePreviewProfile.options].some((option) => option.value === previousProfile)) {
+      routePreviewProfile.value = previousProfile;
+    }
+    updateRoutePreviewRequest();
+  } catch (error) {
+    setRoutePreviewStatus(error.message || 'Could not load route preview options.', true);
   }
 }
 
@@ -799,6 +920,11 @@ modelSelect.addEventListener('change', updateCopyRequestButton);
 streamMode.addEventListener('change', updateCopyRequestButton);
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
+routePreviewForm.addEventListener('submit', previewRoute);
+routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
+routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
+routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
+copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 healthRefresh.addEventListener('click', checkProviders);
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
 presetForm.addEventListener('submit', savePreset);
@@ -815,6 +941,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadRoutePreviewOptions();
 loadPresets();
 loadRequests();
 loadProviderHealth().catch((error) => {

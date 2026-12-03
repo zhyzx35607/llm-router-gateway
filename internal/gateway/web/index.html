@@ -16,6 +16,7 @@
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <div class="topbar-tools">
+          <a class="health-link" href="#route-preview">Route preview</a>
           <a class="health-link" href="#model-presets">Model presets</a>
           <a class="health-link" href="#provider-health">Provider health</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
@@ -96,6 +97,61 @@
             <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
           </section>
         </aside>
+      </section>
+
+      <section class="route-preview panel" id="route-preview" aria-label="Route preview">
+        <div class="panel-heading route-preview-heading">
+          <div>
+            <p class="eyebrow">Before you send</p>
+            <h2>Route preview</h2>
+            <p class="route-preview-intro">Check the selected provider and fallback order without contacting a provider.</p>
+          </div>
+        </div>
+        <form id="route-preview-form" class="route-preview-form">
+          <div class="route-preview-fields">
+            <div>
+              <label class="field-label" for="route-preview-model">Requested model</label>
+              <input id="route-preview-model" name="model" list="route-preview-models" placeholder="budget" autocomplete="off" required>
+              <datalist id="route-preview-models"></datalist>
+            </div>
+            <div>
+              <label class="field-label" for="route-preview-profile">Routing profile</label>
+              <select id="route-preview-profile" name="router_profile">
+                <option value="">Direct model selection</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label route-preview-message-label" for="route-preview-message">Representative message</label>
+          <textarea id="route-preview-message" name="message" rows="3" required>Hello!</textarea>
+          <div class="route-preview-actions">
+            <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">Preview uses the current routing configuration.</span>
+            <div class="route-preview-buttons">
+              <button class="copy-request-button" id="copy-route-preview-request" type="button" disabled>Copy curl</button>
+              <button class="send-button" id="preview-route-button" type="submit"><span>Preview route</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+        </form>
+        <section id="route-preview-result" class="route-preview-result" aria-live="polite" hidden>
+          <div class="route-preview-outcome">
+            <div>
+              <span class="route-preview-label">Matched rule</span>
+              <strong id="route-preview-rule">—</strong>
+            </div>
+            <div>
+              <span class="route-preview-label">Selected route</span>
+              <strong id="route-preview-selected">—</strong>
+              <span id="route-preview-upstream" class="route-preview-upstream"></span>
+            </div>
+          </div>
+          <div class="route-preview-fallback-wrap">
+            <span class="route-preview-label">Fallback path</span>
+            <ol id="route-preview-fallback" class="route-preview-fallback"></ol>
+          </div>
+          <div class="route-preview-request-wrap">
+            <span class="route-preview-label">Request details</span>
+            <pre id="route-preview-curl" class="route-preview-curl"></pre>
+          </div>
+        </section>
       </section>
 
       <section class="model-presets panel" id="model-presets" aria-label="Model presets">

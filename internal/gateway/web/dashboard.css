@@ -232,6 +232,7 @@ textarea::placeholder { color: #66717c; }
 .preset-delete { color: #d99b91; }
 .preset-delete:hover { color: #f0a293; border-color: #694039; }
 @media (max-width: 640px) {
+  .topbar { height: auto; min-height: 62px; padding: 10px 0; flex-wrap: wrap; }
   .topbar-tools { gap: 10px; }
   .health-link { font-size: 9px; }
   .provider-health { padding: 18px 15px; }
@@ -245,4 +246,39 @@ textarea::placeholder { color: #66717c; }
   .health-model { grid-template-columns: 1fr auto; gap: 7px; }
   .health-capabilities { grid-column: 1 / -1; grid-row: 2; }
   .health-copy { grid-column: 2; grid-row: 1; }
+}
+
+.route-preview { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.route-preview-heading { align-items: center; }
+.route-preview-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
+.route-preview-form { margin-top: 19px; }
+.route-preview-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 13px; }
+.route-preview-form input, .route-preview-form select { width: 100%; height: 39px; padding: 0 11px; color: #e3e8ec; border: 1px solid #303740; border-radius: 6px; background: #0c1014; font-size: 12px; }
+.route-preview-form input::placeholder { color: #66717c; }
+.route-preview-form select:disabled, .route-preview-form input:disabled { color: #747d87; cursor: wait; }
+.route-preview-message-label { margin-top: 16px; }
+.route-preview-form textarea { min-height: 68px; }
+.route-preview-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 11px; }
+.route-preview-status { color: #808b96; font-size: 10px; }
+.route-preview-status.error { color: #ef9785; }
+.route-preview-buttons { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.route-preview-result { margin-top: 20px; padding-top: 17px; border-top: 1px solid #252b33; }
+.route-preview-outcome { display: grid; grid-template-columns: minmax(180px, .7fr) minmax(0, 1.3fr); gap: 12px; }
+.route-preview-outcome > div { min-width: 0; padding: 12px; border: 1px solid #252c33; border-radius: 6px; background: #0c1014; }
+.route-preview-label { display: block; color: #77828d; font: 9px var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.route-preview-outcome strong { display: block; margin-top: 7px; color: #dfe7eb; font: 12px var(--mono); overflow-wrap: anywhere; }
+.route-preview-outcome > div:last-child strong { color: var(--accent); }
+.route-preview-upstream { display: block; margin-top: 5px; color: #78848e; font: 9px var(--mono); overflow-wrap: anywhere; }
+.route-preview-fallback-wrap { margin-top: 15px; }
+.route-preview-fallback { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: fallback; }
+.route-preview-fallback li { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; color: #c5ced4; border: 1px solid #252c33; border-radius: 5px; background: #0d1115; font: 10px var(--mono); overflow-wrap: anywhere; counter-increment: fallback; }
+.route-preview-fallback li::before { color: #77828d; content: counter(fallback, decimal-leading-zero); }
+.route-preview-fallback li.route-preview-no-fallback { color: #77828d; }
+.route-preview-request-wrap { margin-top: 15px; overflow: hidden; border: 1px solid #252b33; border-radius: 5px; background: #0a0e12; }
+.route-preview-request-wrap > .route-preview-label { padding: 8px 10px; border-bottom: 1px solid #252b33; }
+.route-preview-curl { max-height: 180px; overflow: auto; margin: 0; padding: 10px; color: #c4d0c1; font: 9px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .topbar-tools { flex-wrap: wrap; justify-content: flex-end; }
+  .route-preview { padding: 18px 15px; }
+  .route-preview-fields, .route-preview-outcome { grid-template-columns: 1fr; }
 }

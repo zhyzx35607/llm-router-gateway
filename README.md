@@ -88,6 +88,20 @@ curl 'http://127.0.0.1:8080/api/requests?range=all'
 
 The complete two-provider configuration is in `examples/demo.yaml`, with profiles in `examples/profiles.json`.
 
+## Preview a route
+
+Use the `route-preview` command to evaluate a representative request against the configured model aliases and routing profile without contacting a provider:
+
+```sh
+go run ./cmd/gateway route-preview \
+  --config examples/demo.yaml \
+  --model budget \
+  --profile fast \
+  --message 'Explain a rainbow in one sentence.'
+```
+
+The example selects `private / rapid` and shows `public / budget` as its fallback. The command prints the request details, matched profile, selected upstream model, and fallback path. The dashboard at `/` includes the same preview and a copyable request. Run `go run ./cmd/llm-router --config examples/demo.yaml` to open it. The sample provider and profile definitions are in `examples/demo.yaml` and `examples/profiles.json`. Run `./scripts/smoke-route-preview.sh` to check the CLI result against those sample rules.
+
 ## Model presets
 
 Create named model presets in the dashboard to select an existing provider/model and set default generation settings without changing your app. A preset name works in the normal request `model` field; explicit request settings take precedence. See the [model presets quickstart](docs/model-presets-quickstart.md) for setup and a live-backend smoke command.
