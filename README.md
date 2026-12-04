@@ -20,10 +20,13 @@ go run ./cmd/model-compare --url http://127.0.0.1:8080 --models fixture-fast,fix
 
 Use `--format json` for machine-readable results. Repeat `--image path/to/file.png` to attach images from the CLI. The included fixture models need no API keys and provide deterministic local responses for trying the workflow.
 
+Preview prompt size and configured cost before sending a request with [`gateway estimate`](docs/request-preview-quickstart.md). It reads a JSON conversation and local pricing metadata without contacting a model.
+
 ## Development checks
 
 ```sh
 go test ./...
 go vet ./...
 bash scripts/smoke-model-compare.sh
+bash scripts/smoke-request-preview.sh
 ```

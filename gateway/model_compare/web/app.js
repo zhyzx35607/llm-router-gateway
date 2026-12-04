@@ -13,10 +13,20 @@ const resultsGrid = document.querySelector('#results');
 const resultSummary = document.querySelector('#result-summary');
 const downloadMarkdown = document.querySelector('#download-md');
 const downloadJSON = document.querySelector('#download-json');
+const previewMessagesField = document.querySelector('#preview-messages');
+const maxOutputField = document.querySelector('#max-output');
+const estimateButton = document.querySelector('#estimate-button');
+const previewStatus = document.querySelector('#preview-status');
+const previewSummary = document.querySelector('#preview-summary');
+const previewResults = document.querySelector('#preview-results');
+const countingMethod = document.querySelector('#counting-method');
+const limitations = document.querySelector('#limitations');
+const requestMaxOutputField = document.querySelector('#request-max-output');
 
 let models = [];
 let images = [];
 let lastComparison = null;
+let requestMessages = null;
 
 function selectedModelIds() {
   return [...document.querySelectorAll('.model-option input:checked')].map((input) => input.value);
@@ -30,6 +40,7 @@ function updateModelSelection() {
   countLabel.textContent = `${selected} of ${models.length} selected`;
   runButton.disabled = selected < 2;
   runButton.title = selected < 2 ? 'Select at least two models' : '';
+  runStatus.textContent = selected < 2 ? 'Ready when two or more models are selected' : `${selected} models ready to compare`;
 }
 
 async function loadModels() {
@@ -86,6 +97,118 @@ selectAllButton.addEventListener('click', () => {
 
 promptField.addEventListener('input', () => {
   promptCount.textContent = `${promptField.value.length.toLocaleString()} characters`;
+  requestMessages = null;
+});
+
+function parseConversation() {
+  const messages = JSON.parse(previewMessagesField.value);
+  if (!Array.isArray(messages) || messages.length === 0 || messages.some((message) => !message || typeof message.role !== 'string' || typeof message.content !== 'string')) {
+    throw new Error('Enter a non-empty JSON array of messages with string role and content fields.');
+  }
+  return messages.map(({ role, content }) => ({ role, content }));
+}
+
+function displayMoney(value, currency) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return 'Unavailable';
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD', minimumFractionDigits: 6, maximumFractionDigits: 8 }).format(Number(value));
+}
+
+function previewCell(text, className = '') {
+  const cell = document.createElement('td');
+  cell.textContent = text;
+  if (className) cell.className = className;
+  return cell;
+}
+
+function renderPreview(preview, messages) {
+  countingMethod.textContent = preview.counting_method;
+  limitations.textContent = preview.limitations;
+  previewResults.replaceChildren();
+  const rows = Array.isArray(preview.models) ? preview.models : [];
+  rows.forEach((model) => {
+    const row = document.createElement('tr');
+    const modelCell = document.createElement('td');
+    const name = document.createElement('strong');
+    name.textContent = model.name || model.id;
+    const route = document.createElement('span');
+    route.className = 'preview-route';
+    route.textContent = `${model.provider || 'provider'} · ${model.route || model.id}`;
+    modelCell.append(name, route);
+    row.append(modelCell);
+    row.append(previewCell(Number(preview.input_tokens).toLocaleString()));
+    row.append(previewCell(model.input_pricing_available ? displayMoney(model.input_cost, preview.currency) : 'Input pricing unavailable', model.input_pricing_available ? '' : 'unavailable'));
+    row.append(previewCell(model.output_pricing_available ? `${displayMoney(model.output_cost_min, preview.currency)} – ${displayMoney(model.output_cost_max, preview.currency)}` : 'Output pricing unavailable', model.output_pricing_available ? '' : 'unavailable'));
+    const totalAvailable = model.input_pricing_available && model.output_pricing_available;
+    row.append(previewCell(totalAvailable ? `${displayMoney(model.total_cost_min, preview.currency)} – ${displayMoney(model.total_cost_max, preview.currency)}` : 'Total pricing unavailable', totalAvailable ? 'total-cost' : 'unavailable'));
+    const actionCell = document.createElement('td');
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'copy-request-button';
+    copy.textContent = 'Use in request';
+    copy.addEventListener('click', () => copyPreviewToRequest(model.id, messages, preview.max_output_tokens));
+    actionCell.append(copy);
+    row.append(actionCell);
+    previewResults.append(row);
+  });
+  if (rows.length === 0) previewResults.innerHTML = '<tr><td colspan="6" class="empty-row">No models were selected.</td></tr>';
+  previewSummary.textContent = `${Number(preview.input_tokens).toLocaleString()} estimated input tokens · ${rows.length} models · ${preview.currency || 'USD'}`;
+}
+
+function copyPreviewToRequest(modelId, messages, maxOutput) {
+  requestMessages = messages;
+  promptField.value = messages.map((message) => `${message.role}: ${message.content}`).join('\n\n');
+  promptCount.textContent = `${promptField.value.length.toLocaleString()} characters · structured conversation copied`;
+  requestMaxOutputField.value = maxOutput;
+  const checkbox = [...document.querySelectorAll('.model-option input')].find((input) => input.value === modelId);
+  if (checkbox && !checkbox.checked) {
+    checkbox.checked = true;
+    updateModelSelection();
+  }
+  previewStatus.textContent = `Copied ${modelId}, conversation, and ${maxOutput} max output tokens into the request workflow.`;
+  document.querySelector('#compare-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  promptField.focus({ preventScroll: true });
+}
+
+estimateButton.addEventListener('click', async () => {
+  let messages;
+  try {
+    messages = parseConversation();
+  } catch (error) {
+    previewStatus.textContent = error.message;
+    previewStatus.classList.add('error-text');
+    return;
+  }
+  const selected = selectedModelIds();
+  if (selected.length === 0) {
+    previewStatus.textContent = 'Select at least one model to estimate.';
+    previewStatus.classList.add('error-text');
+    return;
+  }
+  const maxOutput = Number.parseInt(maxOutputField.value, 10);
+  if (!Number.isInteger(maxOutput) || maxOutput < 0) {
+    previewStatus.textContent = 'Requested output tokens must be zero or greater.';
+    previewStatus.classList.add('error-text');
+    return;
+  }
+  estimateButton.disabled = true;
+  previewStatus.classList.remove('error-text');
+  previewStatus.textContent = 'Estimating locally; no provider request is sent…';
+  try {
+    const response = await fetch('/api/request-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: selected, messages, max_output: maxOutput }),
+    });
+    if (!response.ok) throw new Error((await response.text()) || `Preview failed (${response.status})`);
+    const preview = await response.json();
+    renderPreview(preview, messages);
+    previewStatus.textContent = 'Estimate ready. No provider request was sent.';
+  } catch (error) {
+    previewStatus.textContent = error.message;
+    previewStatus.classList.add('error-text');
+  } finally {
+    estimateButton.disabled = false;
+  }
 });
 
 imageField.addEventListener('change', async () => {
@@ -239,7 +362,7 @@ form.addEventListener('submit', async (event) => {
     const response = await fetch('/api/model-compare', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
-      body: JSON.stringify({ models: selected, prompt, images: requestImages }),
+      body: JSON.stringify({ models: selected, prompt, messages: requestMessages || undefined, max_output: Number.parseInt(requestMaxOutputField.value, 10) || 0, images: requestImages }),
     });
     if (!response.ok) {
       const detail = await response.text();
