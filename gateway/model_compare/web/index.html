@@ -40,6 +40,7 @@
           </div>
           <div id="models" class="model-list" aria-describedby="model-error"></div>
           <p id="model-error" class="inline-error" role="alert" hidden></p>
+          <p class="selection-hint">Selected models are used for both preview and comparison.</p>
         </section>
 
         <section class="panel prompt-panel" aria-labelledby="prompt-heading">
@@ -60,6 +61,10 @@
               <span id="prompt-count" class="hint">0 characters</span>
             </div>
             <div id="image-list" class="image-list" aria-label="Attached images" hidden></div>
+            <div class="input-row request-output">
+              <label class="field-label" for="request-max-output">Max output tokens</label>
+              <input id="request-max-output" type="number" min="0" max="1000000" value="500">
+            </div>
             <div class="run-row">
               <div class="run-note"><span class="live-dot" aria-hidden="true"></span><span id="run-status" role="status" aria-live="polite">Choose models and enter a prompt</span></div>
               <button id="run-button" class="primary-button" type="submit" disabled>
@@ -69,6 +74,41 @@
           </form>
         </section>
       </div>
+
+      <section class="preview-section" aria-labelledby="preview-heading">
+        <div class="results-heading">
+          <div>
+            <p class="eyebrow">REQUEST PREVIEW</p>
+            <h2 id="preview-heading">Estimate prompt size and cost</h2>
+          </div>
+          <div id="preview-summary" class="hint" aria-live="polite">Enter a conversation and choose models to estimate.</div>
+        </div>
+        <div class="panel estimator-panel">
+          <label class="field-label" for="preview-messages">Conversation messages (JSON)</label>
+          <textarea id="preview-messages" class="conversation-input" spellcheck="false" aria-label="Conversation messages JSON">[
+  {"role":"user","content":"Summarize the main points from our planning discussion."}
+]</textarea>
+          <div class="input-row">
+            <label class="field-label" for="max-output">Requested output tokens</label>
+            <input id="max-output" type="number" min="0" max="1000000" value="500">
+            <button id="estimate-button" class="primary-button" type="button">
+              <span>Estimate selected models</span><span aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <p id="preview-status" class="preview-status" role="status" aria-live="polite">No provider request is made.</p>
+          <div class="method-note">
+            <strong>Counting method</strong>
+            <span id="counting-method">Character heuristic: about 4 Unicode characters per token, plus message overhead.</span>
+            <span id="limitations">Approximate only; provider tokenizers and request formatting can differ. Image and tool payloads are not counted.</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="preview-table">
+            <thead><tr><th>Model</th><th>Input</th><th>Input cost</th><th>Output range</th><th>Request total range</th><th></th></tr></thead>
+            <tbody id="preview-results"><tr><td colspan="6" class="empty-row">Your estimates will appear here.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
 
       <section class="results-section" aria-labelledby="results-heading">
         <div class="results-heading">

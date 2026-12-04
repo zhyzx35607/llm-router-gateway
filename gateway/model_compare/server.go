@@ -17,6 +17,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/request_preview"
 )
 
 //go:embed web/*
@@ -50,9 +52,40 @@ type Image struct {
 }
 
 type compareRequest struct {
-	Models []string `json:"models"`
-	Prompt string   `json:"prompt"`
-	Images []Image  `json:"images,omitempty"`
+	Models    []string                  `json:"models"`
+	Prompt    string                    `json:"prompt"`
+	Messages  []request_preview.Message `json:"messages,omitempty"`
+	MaxOutput int                       `json:"max_output,omitempty"`
+	Images    []Image                   `json:"images,omitempty"`
+}
+
+type previewRequest struct {
+	Models    []string                  `json:"models"`
+	Messages  []request_preview.Message `json:"messages"`
+	MaxOutput int                       `json:"max_output"`
+}
+
+type previewModel struct {
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	Provider               string   `json:"provider"`
+	Route                  string   `json:"route"`
+	InputCost              *float64 `json:"input_cost"`
+	OutputCostMin          *float64 `json:"output_cost_min"`
+	OutputCostMax          *float64 `json:"output_cost_max"`
+	TotalCostMin           *float64 `json:"total_cost_min"`
+	TotalCostMax           *float64 `json:"total_cost_max"`
+	InputPricingAvailable  bool     `json:"input_pricing_available"`
+	OutputPricingAvailable bool     `json:"output_pricing_available"`
+}
+
+type previewResponse struct {
+	InputTokens     int            `json:"input_tokens"`
+	MaxOutputTokens int            `json:"max_output_tokens"`
+	CountingMethod  string         `json:"counting_method"`
+	Limitations     string         `json:"limitations"`
+	Currency        string         `json:"currency"`
+	Models          []previewModel `json:"models"`
 }
 
 // Usage contains provider token counts, or estimates when a route omits them.
@@ -171,8 +204,76 @@ func (s *Server) Handler() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/models", s.handleModels)
+	mux.HandleFunc("/api/request-preview", s.handleRequestPreview)
 	mux.HandleFunc("/api/model-compare", s.handleCompare)
 	return mux
+}
+
+func (s *Server) handleRequestPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	var request previewRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, "invalid preview request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(request.Messages) == 0 {
+		http.Error(w, "at least one conversation message is required", http.StatusBadRequest)
+		return
+	}
+	selected := make([]request_preview.Model, 0, len(s.list))
+	if len(request.Models) == 0 {
+		request.Models = make([]string, 0, len(s.list))
+		for _, model := range s.list {
+			request.Models = append(request.Models, model.ID)
+		}
+	}
+	seen := make(map[string]bool, len(request.Models))
+	for _, id := range request.Models {
+		model, ok := s.models[id]
+		if !ok {
+			http.Error(w, "unknown model: "+id, http.StatusBadRequest)
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		selected = append(selected, request_preview.Model{
+			ID: model.ID, Name: model.Name, Provider: model.Provider, Route: model.Route,
+			InputCostPerMillion:  model.InputCostPerMillion,
+			OutputCostPerMillion: model.OutputCostPerMillion,
+		})
+	}
+	preview, err := request_preview.Estimate(request.Messages, request.MaxOutput, selected)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	result := previewResponse{
+		InputTokens: preview.InputTokens, MaxOutputTokens: preview.MaxOutputTokens,
+		CountingMethod: preview.CountingMethod, Limitations: preview.Limitations,
+		Currency: preview.Currency, Models: make([]previewModel, 0, len(preview.Models)),
+	}
+	for _, model := range preview.Models {
+		item := previewModel{
+			ID: model.ID, Name: model.Name, Provider: model.Provider, Route: model.Route,
+			InputCost: model.InputCost, OutputCostMin: model.OutputCostMin, OutputCostMax: model.OutputCostMax,
+			InputPricingAvailable: model.InputPricingAvailable, OutputPricingAvailable: model.OutputPricingAvailable,
+		}
+		if model.InputPricingAvailable && model.OutputPricingAvailable {
+			minimum := *model.InputCost + *model.OutputCostMin
+			maximum := *model.InputCost + *model.OutputCostMax
+			item.TotalCostMin = &minimum
+			item.TotalCostMax = &maximum
+		}
+		result.Models = append(result.Models, item)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
@@ -206,8 +307,12 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid comparison request: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(request.Prompt) == "" {
+	if strings.TrimSpace(request.Prompt) == "" && len(request.Messages) == 0 {
 		http.Error(w, "prompt is required", http.StatusBadRequest)
+		return
+	}
+	if request.MaxOutput < 0 {
+		http.Error(w, "max output must be zero or greater", http.StatusBadRequest)
 		return
 	}
 	if len(request.Models) == 0 || len(request.Models) > 8 {
@@ -303,9 +408,10 @@ func (s *Server) compareOne(ctx context.Context, model Model, request compareReq
 	var usage Usage
 	var response string
 	var err error
+	prompt := requestPrompt(request)
 	switch model.Provider {
 	case "fixture":
-		response, usage, err = s.runFixture(ctx, model, request.Prompt, emit)
+		response, usage, err = s.runFixture(ctx, model, prompt, emit)
 	case "openai":
 		response, usage, err = s.runOpenAI(ctx, model, request, emit)
 	default:
@@ -318,7 +424,7 @@ func (s *Server) compareOne(ctx context.Context, model Model, request compareReq
 	}
 	result.Response = response
 	if usage.PromptTokens == 0 {
-		usage.PromptTokens = estimateTokens(request.Prompt)
+		usage.PromptTokens = estimateTokens(prompt)
 	}
 	if usage.CompletionTokens == 0 {
 		usage.CompletionTokens = estimateTokens(response)
@@ -375,11 +481,31 @@ func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequ
 		}
 		content = parts
 	}
-	body, err := json.Marshal(map[string]any{
+	messages := make([]map[string]any, 0, len(request.Messages)+1)
+	if len(request.Messages) > 0 {
+		for index, message := range request.Messages {
+			messageContent := any(message.Content)
+			if index == len(request.Messages)-1 && len(request.Images) > 0 {
+				parts := []map[string]any{{"type": "text", "text": message.Content}}
+				for _, image := range request.Images {
+					parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.Data}})
+				}
+				messageContent = parts
+			}
+			messages = append(messages, map[string]any{"role": message.Role, "content": messageContent})
+		}
+	} else {
+		messages = append(messages, map[string]any{"role": "user", "content": content})
+	}
+	payload := map[string]any{
 		"model":    model.Model,
-		"messages": []map[string]any{{"role": "user", "content": content}},
+		"messages": messages,
 		"stream":   true,
-	})
+	}
+	if request.MaxOutput > 0 {
+		payload["max_tokens"] = request.MaxOutput
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", Usage{}, err
 	}
@@ -457,6 +583,22 @@ func openAIEndpoint(baseURL string) (string, error) {
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/chat/completions"
 	return parsed.String(), nil
+}
+
+func requestPrompt(request compareRequest) string {
+	if strings.TrimSpace(request.Prompt) != "" {
+		return request.Prompt
+	}
+	var transcript strings.Builder
+	for _, message := range request.Messages {
+		if transcript.Len() > 0 {
+			transcript.WriteString("\n\n")
+		}
+		transcript.WriteString(message.Role)
+		transcript.WriteString(": ")
+		transcript.WriteString(message.Content)
+	}
+	return transcript.String()
 }
 
 func estimateTokens(value string) int {
