@@ -1,0 +1,1 @@
+{"server": {"address": "127.0.0.1:8089"}, "providers": [{"name": "local-demo", "base_url": "http://127.0.0.1:9011/v1", "api_key": "", "models": [{"alias": "demo", "model": "demo-budget-model"}]}], "prompt_templates": "prompt-templates.json", "chat_workspace": "chat-workspace.json"}

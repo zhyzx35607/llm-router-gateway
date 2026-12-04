@@ -60,6 +60,36 @@ const sendConversationButton = document.querySelector('#send-conversation');
 const newChatButton = document.querySelector('#new-chat');
 const exportChatMarkdownButton = document.querySelector('#export-chat-markdown');
 const exportChatJSONButton = document.querySelector('#export-chat-json');
+const templateImportFile = document.querySelector('#template-import-file');
+const templateImportButton = document.querySelector('#template-import');
+const templateExportButton = document.querySelector('#template-export');
+const templateNewButton = document.querySelector('#template-new');
+const templateCount = document.querySelector('#template-count');
+const templateListStatus = document.querySelector('#template-list-status');
+const templateList = document.querySelector('#template-list');
+const templateMessage = document.querySelector('#template-message');
+const templateEmpty = document.querySelector('#template-empty');
+const templateBuilder = document.querySelector('#template-builder');
+const templateSelectedName = document.querySelector('#template-selected-name');
+const templateSelectedDescription = document.querySelector('#template-selected-description');
+const templateEditButton = document.querySelector('#template-edit');
+const templateDuplicateButton = document.querySelector('#template-duplicate');
+const templateDeleteButton = document.querySelector('#template-delete');
+const templateModel = document.querySelector('#template-model');
+const templateFields = document.querySelector('#template-fields');
+const templateRenderButton = document.querySelector('#template-render');
+const templatePreview = document.querySelector('#template-preview');
+const templatePreviewCount = document.querySelector('#template-preview-count');
+const templatePreviewText = document.querySelector('#template-preview-text');
+const templateRenderStatus = document.querySelector('#template-render-status');
+const templateOpenChatButton = document.querySelector('#template-open-chat');
+const templateEditor = document.querySelector('#template-editor');
+const templateEditorTitle = document.querySelector('#template-editor-title');
+const templateNameInput = document.querySelector('#template-name');
+const templateDescriptionInput = document.querySelector('#template-description');
+const templatePromptInput = document.querySelector('#template-prompt');
+const templateEditorMessage = document.querySelector('#template-editor-message');
+const templateCancelButton = document.querySelector('#template-cancel');
 const batchForm = document.querySelector('#batch-form');
 const batchFileInput = document.querySelector('#batch-file');
 const batchPromptColumn = document.querySelector('#batch-prompt-column');
@@ -91,6 +121,11 @@ let savedConversations = [];
 let activeConversation = null;
 let generationController = null;
 let conversationBusy = false;
+let promptTemplates = [];
+let selectedPromptTemplateID = '';
+let editingPromptTemplateID = '';
+let renderedTemplatePrompt = null;
+let preserveConversationPrompt = false;
 let batchFile = null;
 let batchPreviewRows = [];
 let batchHeaders = [];
@@ -602,6 +637,7 @@ function renderModels(models) {
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
   modelCount.textContent = String(chatModels.length);
   renderConversationModelOptions(activeConversation?.model || conversationModel.value);
+  renderTemplateModelChoices(templateModel.value);
   renderBatchModelChoices();
   newChatButton.disabled = chatModels.length === 0;
 
@@ -1208,6 +1244,7 @@ async function loadModels() {
     renderPresetModelChoices();
     renderChatModelOptions();
     renderConversationModelOptions();
+    renderTemplateModelChoices();
     newChatButton.disabled = true;
     updateCopyRequestButton();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
@@ -1417,6 +1454,274 @@ async function sendMessage(event) {
   } finally {
     sendButton.disabled = false;
   }
+}
+
+function promptTemplateRequest(path, method = 'GET', body) {
+  const headers = { Accept: 'application/json' };
+  const options = { method, headers };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  return fetch(path, options);
+}
+
+function setTemplateMessage(message, isError = false) {
+  templateMessage.textContent = message;
+  templateMessage.classList.toggle('error', isError);
+}
+
+function setTemplateEditorMessage(message, isError = false) {
+  templateEditorMessage.textContent = message;
+  templateEditorMessage.classList.toggle('error', isError);
+}
+
+function renderTemplateModelChoices(selected = templateModel.value) {
+  templateModel.replaceChildren();
+  if (!chatModels.length) {
+    templateModel.add(new Option('No configured models', ''));
+    templateModel.disabled = true;
+    return;
+  }
+  for (const model of chatModels) templateModel.add(new Option(model.id, model.id));
+  if (chatModels.some((model) => model.id === selected)) templateModel.value = selected;
+  else templateModel.selectedIndex = 0;
+  templateModel.disabled = false;
+}
+
+function clearTemplatePreview() {
+  renderedTemplatePrompt = null;
+  templatePreview.hidden = true;
+  templatePreviewText.textContent = '';
+  templateRenderStatus.textContent = '';
+  templateRenderStatus.classList.remove('error');
+  templateOpenChatButton.disabled = true;
+}
+
+function renderTemplateFields(names) {
+  templateFields.replaceChildren();
+  if (!names.length) {
+    templateFields.append(element('p', 'template-no-fields', 'This template has no fill-in fields.'));
+    return;
+  }
+  for (const name of names) {
+    const field = element('div', 'template-field');
+    const inputID = `template-value-${name}`;
+    const label = element('label', 'field-label', name.replaceAll('_', ' '));
+    label.htmlFor = inputID;
+    const input = element('textarea');
+    input.id = inputID;
+    input.rows = 3;
+    input.dataset.templateField = name;
+    input.placeholder = `Enter ${name.replaceAll('_', ' ')}`;
+    input.addEventListener('input', clearTemplatePreview);
+    field.append(label, input);
+    templateFields.append(field);
+  }
+}
+
+function renderPromptTemplateLibrary() {
+  templateCount.textContent = String(promptTemplates.length);
+  templateList.replaceChildren();
+  if (!promptTemplates.length) {
+    templateListStatus.textContent = 'No saved templates yet. Create one or import a JSON file.';
+    return;
+  }
+  templateListStatus.textContent = '';
+  for (const template of promptTemplates) {
+    const item = element('div', `template-list-item${template.id === selectedPromptTemplateID ? ' active' : ''}`);
+    const open = element('button', 'template-list-open', template.name || 'Untitled template');
+    open.type = 'button';
+    open.addEventListener('click', () => selectPromptTemplate(template.id));
+    item.append(open);
+    if (template.description) item.append(element('p', 'template-list-description', template.description));
+    templateList.append(item);
+  }
+}
+
+function renderSelectedPromptTemplate() {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  const hasTemplate = Boolean(template);
+  templateEmpty.hidden = hasTemplate;
+  templateBuilder.hidden = !hasTemplate;
+  templateEditor.hidden = true;
+  if (!template) return;
+
+  templateSelectedName.textContent = template.name || 'Untitled template';
+  templateSelectedDescription.textContent = template.description || '';
+  renderTemplateFields(template.fields || []);
+  clearTemplatePreview();
+}
+
+function selectPromptTemplate(id) {
+  selectedPromptTemplateID = id;
+  editingPromptTemplateID = '';
+  setTemplateMessage('');
+  renderPromptTemplateLibrary();
+  renderSelectedPromptTemplate();
+}
+
+function startPromptTemplateEditor(template = null) {
+  editingPromptTemplateID = template?.id || '';
+  templateEmpty.hidden = true;
+  templateBuilder.hidden = true;
+  templateEditor.hidden = false;
+  templateEditorTitle.textContent = template ? 'Edit template' : 'New template';
+  templateNameInput.value = template?.name || '';
+  templateDescriptionInput.value = template?.description || '';
+  templatePromptInput.value = template?.prompt || '';
+  setTemplateEditorMessage('');
+  templateNameInput.focus();
+}
+
+function cancelPromptTemplateEditor() {
+  editingPromptTemplateID = '';
+  setTemplateEditorMessage('');
+  renderSelectedPromptTemplate();
+}
+
+async function loadPromptTemplates(selectedID = selectedPromptTemplateID) {
+  try {
+    const result = await promptTemplateRequest('/dashboard/api/prompt-templates');
+    if (!result.ok) throw new Error(await responseError(result, 'Could not load templates'));
+    const payload = await result.json();
+    promptTemplates = Array.isArray(payload.templates) ? payload.templates : [];
+    selectedPromptTemplateID = promptTemplates.some((item) => item.id === selectedID)
+      ? selectedID
+      : (promptTemplates[0]?.id || '');
+    renderPromptTemplateLibrary();
+    renderSelectedPromptTemplate();
+  } catch (error) {
+    promptTemplates = [];
+    selectedPromptTemplateID = '';
+    renderPromptTemplateLibrary();
+    renderSelectedPromptTemplate();
+    templateListStatus.textContent = error.message || 'Could not load templates';
+  }
+}
+
+async function savePromptTemplate(event) {
+  event.preventDefault();
+  const body = {
+    name: templateNameInput.value.trim(),
+    description: templateDescriptionInput.value.trim(),
+    prompt: templatePromptInput.value,
+  };
+  const path = editingPromptTemplateID
+    ? `/dashboard/api/prompt-templates/${encodeURIComponent(editingPromptTemplateID)}`
+    : '/dashboard/api/prompt-templates';
+  try {
+    const result = await promptTemplateRequest(path, editingPromptTemplateID ? 'PUT' : 'POST', body);
+    if (!result.ok) throw new Error(await responseError(result, 'Could not save template'));
+    const saved = await result.json();
+    editingPromptTemplateID = '';
+    await loadPromptTemplates(saved.id || selectedPromptTemplateID);
+    setTemplateMessage(`Saved “${saved.name || body.name}”.`);
+  } catch (error) {
+    setTemplateEditorMessage(error.message || 'Could not save template', true);
+  }
+}
+
+async function duplicatePromptTemplate() {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  if (!template) return;
+  try {
+    const result = await promptTemplateRequest(
+      `/dashboard/api/prompt-templates/${encodeURIComponent(template.id)}/duplicate`,
+      'POST',
+      {},
+    );
+    if (!result.ok) throw new Error(await responseError(result, 'Could not duplicate template'));
+    const duplicate = await result.json();
+    await loadPromptTemplates(duplicate.id);
+    setTemplateMessage(`Duplicated “${template.name}”.`);
+  } catch (error) {
+    setTemplateMessage(error.message || 'Could not duplicate template', true);
+  }
+}
+
+async function deletePromptTemplate() {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  if (!template || !window.confirm(`Delete template “${template.name}”?`)) return;
+  try {
+    const result = await promptTemplateRequest(`/dashboard/api/prompt-templates/${encodeURIComponent(template.id)}`, 'DELETE');
+    if (!result.ok) throw new Error(await responseError(result, 'Could not delete template'));
+    selectedPromptTemplateID = '';
+    await loadPromptTemplates();
+    setTemplateMessage(`Deleted “${template.name}”.`);
+  } catch (error) {
+    setTemplateMessage(error.message || 'Could not delete template', true);
+  }
+}
+
+async function renderPromptTemplate() {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  if (!template) return;
+  const values = Object.fromEntries(
+    [...templateFields.querySelectorAll('[data-template-field]')]
+      .map((input) => [input.dataset.templateField, input.value]),
+  );
+  templateRenderButton.disabled = true;
+  templateRenderStatus.classList.remove('error');
+  templateRenderStatus.textContent = 'Rendering…';
+  try {
+    const result = await promptTemplateRequest('/dashboard/api/prompt-templates/render', 'POST', {
+      prompt: template.prompt,
+      values,
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not render prompt'));
+    const payload = await result.json();
+    renderedTemplatePrompt = typeof payload.rendered_prompt === 'string' ? payload.rendered_prompt : '';
+    templatePreviewText.textContent = renderedTemplatePrompt;
+    templatePreviewCount.textContent = `${renderedTemplatePrompt.length.toLocaleString()} characters`;
+    templatePreview.hidden = false;
+    templateRenderStatus.textContent = 'Preview matches the prompt that will be opened in chat.';
+    templateOpenChatButton.disabled = !templateModel.value;
+  } catch (error) {
+    renderedTemplatePrompt = null;
+    templatePreview.hidden = false;
+    templatePreviewText.textContent = '';
+    templateRenderStatus.textContent = error.message || 'Could not render prompt';
+    templateRenderStatus.classList.add('error');
+    templateOpenChatButton.disabled = true;
+  } finally {
+    templateRenderButton.disabled = false;
+  }
+}
+
+function openRenderedTemplateInChat() {
+  if (renderedTemplatePrompt === null || !templateModel.value) return;
+  renderConversationModelOptions(templateModel.value);
+  conversationModel.value = templateModel.value;
+  conversationPrompt.value = renderedTemplatePrompt;
+  preserveConversationPrompt = true;
+  setConversationStatus('Template prompt is ready to send');
+  document.querySelector('#chat-workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  conversationPrompt.focus({ preventScroll: true });
+}
+
+async function importPromptTemplates() {
+  const file = templateImportFile.files?.[0];
+  if (!file) return;
+  try {
+    const imported = JSON.parse(await file.text());
+    const result = await promptTemplateRequest('/dashboard/api/prompt-templates/import', 'POST', imported);
+    if (!result.ok) throw new Error(await responseError(result, 'Could not import templates'));
+    const payload = await result.json();
+    await loadPromptTemplates(payload.templates?.[0]?.id || selectedPromptTemplateID);
+    setTemplateMessage(`Imported ${payload.imported ?? payload.templates?.length ?? 'templates'}.`);
+  } catch (error) {
+    setTemplateMessage(error.message || 'Could not import templates', true);
+  } finally {
+    templateImportFile.value = '';
+  }
+}
+
+function exportPromptTemplates() {
+  const link = element('a');
+  link.href = '/dashboard/api/prompt-templates/export';
+  link.download = 'prompt-templates.json';
+  link.click();
 }
 
 function renderConversationModelOptions(selectedModel = conversationModel.value) {
@@ -1708,9 +2013,9 @@ async function streamConversationResponse(result, assistant, responseNode) {
 
 async function sendConversationMessage(event) {
   event.preventDefault();
-  const content = conversationPrompt.value.trim();
+  const content = preserveConversationPrompt ? conversationPrompt.value : conversationPrompt.value.trim();
   const model = conversationModel.value;
-  if (!content || !model || conversationBusy) return;
+  if (!content.trim() || !model || conversationBusy) return;
 
   try {
     if (!activeConversation?.id) await createConversation();
@@ -1723,6 +2028,7 @@ async function sendConversationMessage(event) {
     activeConversation.model = model;
     activeConversation.messages.push({ role: 'user', content, model, created_at: new Date().toISOString() });
     conversationPrompt.value = '';
+    preserveConversationPrompt = false;
     await saveCurrentConversation();
 
     const assistant = { role: 'assistant', content: '', model, created_at: new Date().toISOString() };
@@ -1813,6 +2119,24 @@ systemInstruction.addEventListener('change', saveConversationFields);
 conversationModel.addEventListener('change', saveConversationFields);
 exportChatMarkdownButton.addEventListener('click', () => exportConversation('markdown'));
 exportChatJSONButton.addEventListener('click', () => exportConversation('json'));
+templateNewButton.addEventListener('click', () => startPromptTemplateEditor());
+templateCancelButton.addEventListener('click', cancelPromptTemplateEditor);
+templateEditor.addEventListener('submit', savePromptTemplate);
+templateEditButton.addEventListener('click', () => {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  if (template) startPromptTemplateEditor(template);
+});
+templateDuplicateButton.addEventListener('click', duplicatePromptTemplate);
+templateDeleteButton.addEventListener('click', deletePromptTemplate);
+templateRenderButton.addEventListener('click', renderPromptTemplate);
+templateOpenChatButton.addEventListener('click', openRenderedTemplateInChat);
+templateModel.addEventListener('change', () => {
+  templateOpenChatButton.disabled = renderedTemplatePrompt === null || !templateModel.value;
+});
+templateImportButton.addEventListener('click', () => templateImportFile.click());
+templateImportFile.addEventListener('change', importPromptTemplates);
+templateExportButton.addEventListener('click', exportPromptTemplates);
+conversationPrompt.addEventListener('input', () => { preserveConversationPrompt = false; });
 document.querySelectorAll('.health-filter').forEach((button) => button.addEventListener('click', () => {
   const group = button.dataset.filter;
   healthFilters[group] = button.dataset.value;
@@ -1825,6 +2149,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadPromptTemplates();
 loadPromptBatches();
 loadSavedConversations();
 loadRoutePreviewOptions();
