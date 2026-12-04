@@ -29,17 +29,17 @@ type Config struct {
 
 // Model is either a local fixture model or an OpenAI-compatible chat route.
 type Model struct {
-	ID                     string  `json:"id"`
-	Name                   string  `json:"name"`
-	Provider               string  `json:"provider"`
-	Route                  string  `json:"route"`
-	Model                  string  `json:"model,omitempty"`
-	BaseURL                string  `json:"base_url,omitempty"`
-	APIKeyEnv              string  `json:"api_key_env,omitempty"`
-	Style                  string  `json:"style,omitempty"`
-	DelayMS                int     `json:"delay_ms,omitempty"`
-	InputCostPerMillion    float64 `json:"input_cost_per_million,omitempty"`
-	OutputCostPerMillion   float64 `json:"output_cost_per_million,omitempty"`
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	Provider             string  `json:"provider"`
+	Route                string  `json:"route"`
+	Model                string  `json:"model,omitempty"`
+	BaseURL              string  `json:"base_url,omitempty"`
+	APIKeyEnv            string  `json:"api_key_env,omitempty"`
+	Style                string  `json:"style,omitempty"`
+	DelayMS              int     `json:"delay_ms,omitempty"`
+	InputCostPerMillion  float64 `json:"input_cost_per_million,omitempty"`
+	OutputCostPerMillion float64 `json:"output_cost_per_million,omitempty"`
 }
 
 // Image carries a browser or CLI data URI through to compatible providers.
@@ -371,9 +371,9 @@ func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequ
 		content = parts
 	}
 	body, err := json.Marshal(map[string]any{
-		"model": model.Model,
+		"model":    model.Model,
 		"messages": []map[string]any{{"role": "user", "content": content}},
-		"stream": true,
+		"stream":   true,
 	})
 	if err != nil {
 		return "", Usage{}, err
@@ -469,4 +469,3 @@ func methodNotAllowed(w http.ResponseWriter) {
 	w.Header().Set("Allow", "GET, POST")
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
-

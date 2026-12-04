@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
@@ -18,6 +19,7 @@ type Config struct {
 	Providers       []Provider
 	RoutingProfiles []routingpolicies.Profile
 	PresetStore     *model_presets.Store
+	ChatStore       *chat_workspace.Store
 }
 
 type Provider struct {
@@ -42,6 +44,7 @@ type fileConfig struct {
 	Providers       []Provider `yaml:"providers"`
 	RoutingProfiles string     `yaml:"routing_profiles"`
 	ModelPresets    string     `yaml:"model_presets"`
+	ChatWorkspace   string     `yaml:"chat_workspace"`
 }
 
 type Model struct {
@@ -129,7 +132,18 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("open model presets: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets}, nil
+	chatWorkspacePath := raw.ChatWorkspace
+	if chatWorkspacePath == "" {
+		chatWorkspacePath = "chat-workspace.json"
+	}
+	if !filepath.IsAbs(chatWorkspacePath) {
+		chatWorkspacePath = filepath.Join(filepath.Dir(path), chatWorkspacePath)
+	}
+	chats, err := chat_workspace.Open(chatWorkspacePath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open chat workspace: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats}, nil
 }
 
 func (c Config) Models() []Model {

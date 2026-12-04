@@ -16,6 +16,8 @@
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <div class="topbar-tools">
+          <a class="health-link" href="#chat-workspace">Chat</a>
+          <a class="health-link" href="#playground">Playground</a>
           <a class="health-link" href="#route-preview">Route preview</a>
           <a class="health-link" href="#model-presets">Model presets</a>
           <a class="health-link" href="#provider-health">Provider health</a>
@@ -27,7 +29,7 @@
         <div>
           <p class="eyebrow">OpenAI-compatible router</p>
           <h1>One endpoint.<br><span>Every model.</span></h1>
-          <p class="intro-copy">Try a configured model and see what the gateway sends upstream.</p>
+          <p class="intro-copy">Chat with configured models, save conversations, and continue with another model.</p>
         </div>
         <div class="endpoint-card">
           <span class="endpoint-label">API endpoint</span>
@@ -36,7 +38,52 @@
         </div>
       </section>
 
-      <section class="workspace" aria-label="Model playground">
+      <section class="chat-workspace panel" id="chat-workspace" aria-label="Saved conversations">
+        <aside class="conversation-sidebar">
+          <div class="conversation-sidebar-heading">
+            <div><p class="eyebrow">Workspace</p><h2>Conversations</h2></div>
+            <button id="new-chat" class="text-button" type="button">New chat</button>
+          </div>
+          <p id="conversation-list-status" class="conversation-list-status" role="status" aria-live="polite">Loading saved chats…</p>
+          <div id="conversation-list" class="conversation-list"></div>
+        </aside>
+
+        <div class="conversation-main">
+          <div class="conversation-heading">
+            <input id="conversation-title" class="conversation-title" type="text" value="New conversation" aria-label="Conversation title" maxlength="120">
+            <div class="conversation-tools">
+              <button id="export-chat-markdown" class="text-button" type="button" disabled>Markdown</button>
+              <button id="export-chat-json" class="text-button" type="button" disabled>JSON</button>
+            </div>
+          </div>
+          <div class="conversation-settings">
+            <div>
+              <label class="field-label" for="conversation-model">Model for next reply</label>
+              <select id="conversation-model" disabled><option value="">Loading models…</option></select>
+            </div>
+            <div class="system-instruction">
+              <label class="field-label" for="system-instruction">System instruction</label>
+              <textarea id="system-instruction" rows="2" placeholder="Optional instructions for the assistant"></textarea>
+            </div>
+          </div>
+          <div id="conversation-messages" class="conversation-messages" aria-live="polite">
+            <p class="conversation-empty">Start a conversation with a configured model.</p>
+          </div>
+          <form id="conversation-form" class="conversation-composer">
+            <label class="field-label" for="conversation-prompt">Your message</label>
+            <textarea id="conversation-prompt" rows="3" placeholder="Write a message…" required></textarea>
+            <div class="composer-footer">
+              <span id="conversation-status" class="chat-status" role="status" aria-live="polite">Ready when you are</span>
+              <div class="composer-actions">
+                <button id="stop-generation" class="text-button" type="button" hidden>Stop</button>
+                <button id="send-conversation" class="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="workspace" id="playground" aria-label="Model playground">
         <div class="playground panel">
           <div class="panel-heading">
             <div>
