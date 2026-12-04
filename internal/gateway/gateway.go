@@ -11,12 +11,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
@@ -54,6 +56,7 @@ type Gateway struct {
 	modelList        []Model
 	presets          *model_presets.Store
 	chats            *chat_workspace.Store
+	promptBatches    *prompt_batches.Store
 	previewProviders []route_preview.Provider
 	routingProfiles  []routingpolicies.Profile
 	client           *http.Client
@@ -71,6 +74,9 @@ func New(config Config) *Gateway {
 	}
 	if config.ChatStore == nil {
 		config.ChatStore = chat_workspace.NewMemory()
+	}
+	if config.PromptBatchStore == nil {
+		config.PromptBatchStore = prompt_batches.NewMemory()
 	}
 	models := config.Models()
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
@@ -102,6 +108,7 @@ func New(config Config) *Gateway {
 		modelList:        models,
 		presets:          config.PresetStore,
 		chats:            config.ChatStore,
+		promptBatches:    config.PromptBatchStore,
 		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
@@ -122,6 +129,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelPresets(w, r)
 	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
 		g.handleChats(w, r)
+	case r.URL.Path == "/dashboard/api/prompt-batches" || strings.HasPrefix(r.URL.Path, "/dashboard/api/prompt-batches/"):
+		g.handlePromptBatches(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 		g.handleModels(w)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
@@ -652,7 +661,11 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	if response.StatusCode >= 300 {
 		status = "failed"
 	}
-	g.addRecord(g.newRecord(route, status, response.StatusCode, result.Usage, content, time.Since(started)))
+	record := g.newRecord(route, status, response.StatusCode, result.Usage, content, time.Since(started))
+	if record.EstimatedCostUSD != nil {
+		w.Header().Set("X-Estimated-Cost-USD", strconv.FormatFloat(*record.EstimatedCostUSD, 'f', -1, 64))
+	}
+	g.addRecord(record)
 	copyResponseHeaders(w.Header(), response.Header)
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)

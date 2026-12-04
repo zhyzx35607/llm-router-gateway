@@ -5,12 +5,21 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/internal/gateway"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "batch" {
+		if err := runBatch(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
+	}
+
 	configPath := flag.String("config", "examples/ollama.yaml", "path to gateway YAML configuration")
 	flag.Parse()
 

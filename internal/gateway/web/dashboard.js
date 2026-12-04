@@ -60,6 +60,25 @@ const sendConversationButton = document.querySelector('#send-conversation');
 const newChatButton = document.querySelector('#new-chat');
 const exportChatMarkdownButton = document.querySelector('#export-chat-markdown');
 const exportChatJSONButton = document.querySelector('#export-chat-json');
+const batchForm = document.querySelector('#batch-form');
+const batchFileInput = document.querySelector('#batch-file');
+const batchPromptColumn = document.querySelector('#batch-prompt-column');
+const batchIDColumn = document.querySelector('#batch-id-column');
+const batchModelSelect = document.querySelector('#batch-model');
+const batchNameInput = document.querySelector('#batch-name');
+const batchMessage = document.querySelector('#batch-message');
+const batchRunButton = document.querySelector('#batch-run');
+const batchPreviewBody = document.querySelector('#batch-preview-body');
+const batchPreviewCount = document.querySelector('#batch-preview-count');
+const batchList = document.querySelector('#batch-list');
+const batchResults = document.querySelector('#batch-results');
+const batchResultsTitle = document.querySelector('#batch-results-title');
+const batchResultsMeta = document.querySelector('#batch-results-meta');
+const batchResultsMessage = document.querySelector('#batch-results-message');
+const batchResultsBody = document.querySelector('#batch-results-body');
+const batchRerunButton = document.querySelector('#batch-rerun');
+const batchExportCSV = document.querySelector('#batch-export-csv');
+const batchExportJSONL = document.querySelector('#batch-export-jsonl');
 
 let chatModels = [];
 let attachedImage = null;
@@ -72,6 +91,13 @@ let savedConversations = [];
 let activeConversation = null;
 let generationController = null;
 let conversationBusy = false;
+let batchFile = null;
+let batchPreviewRows = [];
+let batchHeaders = [];
+let activeBatchID = '';
+let batchPollTimer = null;
+let batchPreviewVersion = 0;
+let selectedBatchRows = new Set();
 const healthFilters = { status: 'all', capability: 'all' };
 
 function element(tag, className, text) {
@@ -576,6 +602,7 @@ function renderModels(models) {
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
   modelCount.textContent = String(chatModels.length);
   renderConversationModelOptions(activeConversation?.model || conversationModel.value);
+  renderBatchModelChoices();
   newChatButton.disabled = chatModels.length === 0;
 
   if (!chatModels.length) {
@@ -598,6 +625,20 @@ function renderModels(models) {
   }
   renderPresetModelChoices();
   updateCopyRequestButton();
+}
+
+function renderBatchModelChoices(selected = batchModelSelect.value) {
+  batchModelSelect.replaceChildren();
+  if (!chatModels.length) {
+    batchModelSelect.add(new Option('No configured models', ''));
+    batchModelSelect.disabled = true;
+    batchRunButton.disabled = true;
+    return;
+  }
+  batchModelSelect.disabled = false;
+  for (const model of chatModels) batchModelSelect.add(new Option(model.id, model.id));
+  batchModelSelect.value = chatModels.some((model) => model.id === selected) ? selected : chatModels[0].id;
+  updateBatchRunButton();
 }
 
 function renderPresetModelChoices(selectedProvider = presetProviderSelect.value, selectedModel = presetModelSelect.value) {
@@ -722,6 +763,340 @@ async function responseError(result, fallback) {
     return payload.error || payload.message || text;
   } catch (_) {
     return text;
+  }
+}
+
+function setBatchMessage(message, isError = false) {
+  batchMessage.textContent = message;
+  batchMessage.classList.toggle('error', isError);
+}
+
+function setBatchResultsMessage(message, isError = false) {
+  batchResultsMessage.textContent = message;
+  batchResultsMessage.classList.toggle('error', isError);
+}
+
+function updateBatchRunButton() {
+  batchRunButton.disabled = !batchFile || !batchPromptColumn.value || !batchModelSelect.value || !batchPreviewRows.length;
+}
+
+function guessColumn(headers, candidates, fallback = '') {
+  const match = headers.find((header) => candidates.includes(header.trim().toLowerCase().replaceAll(' ', '_')));
+  return match || fallback;
+}
+
+function showBatchPreview(rows) {
+  batchPreviewRows = Array.isArray(rows) ? rows : [];
+  batchPreviewBody.replaceChildren();
+  batchPreviewCount.textContent = `${batchPreviewRows.length} ${batchPreviewRows.length === 1 ? 'row' : 'rows'}`;
+  if (!batchPreviewRows.length) {
+    batchPreviewBody.append(element('tr', '', ''));
+    const cell = element('td', 'batch-empty', batchPromptColumn.value ? 'No data rows found in this CSV.' : 'Choose the prompt column to preview rows.');
+    cell.colSpan = 3;
+    batchPreviewBody.firstElementChild.append(cell);
+    updateBatchRunButton();
+    return;
+  }
+  for (const row of batchPreviewRows) {
+    const tr = element('tr');
+    tr.append(element('td', 'batch-row-number', String(row.row_number ?? row.index ?? '—')));
+    tr.append(element('td', 'batch-identifier', String(row.id ?? '')));
+    tr.append(element('td', 'batch-prompt-text', String(row.prompt ?? '')));
+    batchPreviewBody.append(tr);
+  }
+  updateBatchRunButton();
+}
+
+async function previewBatchFile() {
+  if (!batchFile) return;
+  const version = ++batchPreviewVersion;
+  const formData = new FormData();
+  formData.append('csv', batchFile);
+  if (batchPromptColumn.value) formData.append('prompt_column', batchPromptColumn.value);
+  if (batchIDColumn.value) formData.append('id_column', batchIDColumn.value);
+  batchPromptColumn.disabled = true;
+  batchIDColumn.disabled = true;
+  batchRunButton.disabled = true;
+  setBatchMessage(batchPromptColumn.value ? 'Refreshing the exact prompt preview…' : 'Reading CSV columns…');
+  try {
+    const result = await fetch('/dashboard/api/prompt-batches/preview', { method: 'POST', body: formData, headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not preview this CSV'));
+    const payload = await result.json();
+    if (version !== batchPreviewVersion) return;
+    const headers = Array.isArray(payload.headers) ? payload.headers : [];
+    if (!batchPromptColumn.value && headers.length) {
+      batchHeaders = headers;
+      const previousPrompt = batchPromptColumn.value;
+      const promptColumn = guessColumn(headers, ['prompt', 'question', 'input', 'user_prompt', 'message'], headers[0]);
+      const idColumn = guessColumn(headers, ['id', 'identifier', 'row_id', 'key']);
+      batchPromptColumn.replaceChildren(...headers.map((header) => new Option(header, header)));
+      batchPromptColumn.disabled = false;
+      batchPromptColumn.value = headers.includes(previousPrompt) ? previousPrompt : promptColumn;
+      batchIDColumn.replaceChildren(new Option('Use row number', ''), ...headers.map((header) => new Option(header, header)));
+      batchIDColumn.disabled = false;
+      if (idColumn) batchIDColumn.value = idColumn;
+      await previewBatchFile();
+      return;
+    }
+    batchHeaders = headers.length ? headers : batchHeaders;
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    showBatchPreview(rows);
+    setBatchMessage(`${rows.length} prompts ready for ${batchModelSelect.value || 'a configured model'}.`);
+  } catch (error) {
+    if (version !== batchPreviewVersion) return;
+    batchPreviewRows = [];
+    showBatchPreview([]);
+    setBatchMessage(error.message || 'Could not preview this CSV.', true);
+  } finally {
+    if (version === batchPreviewVersion) {
+      batchPromptColumn.disabled = !batchHeaders.length;
+      batchIDColumn.disabled = !batchHeaders.length;
+      updateBatchRunButton();
+    }
+  }
+}
+
+function handleBatchFileChange() {
+  batchFile = batchFileInput.files?.[0] || null;
+  batchPreviewVersion++;
+  batchHeaders = [];
+  batchPreviewRows = [];
+  batchPromptColumn.replaceChildren(new Option(batchFile ? 'Reading columns…' : 'Choose a CSV first', ''));
+  batchPromptColumn.disabled = true;
+  batchIDColumn.replaceChildren(new Option('Use row number', ''));
+  batchIDColumn.disabled = true;
+  batchPreviewCount.textContent = 'No rows';
+  batchPreviewBody.replaceChildren();
+  const empty = element('td', 'batch-empty', batchFile ? 'Reading CSV columns…' : 'Choose a CSV file to inspect its prompts.');
+  empty.colSpan = 3;
+  const row = element('tr');
+  row.append(empty);
+  batchPreviewBody.append(row);
+  updateBatchRunButton();
+  if (batchFile) previewBatchFile();
+  else setBatchMessage('Choose a CSV file to map its columns.');
+}
+
+async function runPromptBatch(event) {
+  event.preventDefault();
+  if (!batchFile || !batchPreviewRows.length || !batchModelSelect.value) return;
+  batchRunButton.disabled = true;
+  batchRunButton.querySelector('span').textContent = 'Starting…';
+  setBatchMessage(`Saving ${batchPreviewRows.length} prompts…`);
+  try {
+    const result = await fetch('/dashboard/api/prompt-batches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        name: batchNameInput.value.trim(),
+        model: batchModelSelect.value,
+        headers: batchHeaders,
+        prompt_column: batchPromptColumn.value,
+        id_column: batchIDColumn.value,
+        rows: batchPreviewRows.map((row) => ({
+          row_number: row.row_number,
+          id: row.id,
+          prompt: row.prompt,
+          values: row.values,
+        })),
+      }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not start this batch'));
+    const payload = await result.json();
+    const batch = payload.batch || payload;
+    if (!batch.id) throw new Error('The gateway did not return a batch ID.');
+    setBatchMessage(`Batch saved. ${batchPreviewRows.length} prompts are running.`);
+    batchNameInput.value = '';
+    await loadPromptBatches();
+    await openPromptBatch(batch.id);
+  } catch (error) {
+    setBatchMessage(error.message || 'Could not start this batch.', true);
+  } finally {
+    batchRunButton.querySelector('span').textContent = 'Run batch';
+    updateBatchRunButton();
+  }
+}
+
+function batchIsInProgress(batch) {
+  const status = String(batch?.status || '').toLowerCase();
+  if (['pending', 'running', 'queued'].includes(status)) return true;
+  return (batch?.rows || []).some((row) => ['pending', 'running', 'queued'].includes(String(row.status || '').toLowerCase()));
+}
+
+function formatBatchDate(value) {
+  if (!value) return 'Just now';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : String(value);
+}
+
+function batchProgress(batch) {
+  const rows = Array.isArray(batch.rows) ? batch.rows : [];
+  const complete = rows.filter((row) => ['succeeded', 'failed'].includes(String(row.status || '').toLowerCase())).length;
+  return `${complete}/${rows.length} complete`;
+}
+
+function renderPromptBatchList(batches) {
+  batchList.replaceChildren();
+  if (!batches.length) {
+    batchList.append(element('p', 'batch-empty-note', 'No saved batches yet. Upload a CSV to run your first one.'));
+    return;
+  }
+  for (const batch of batches) {
+    const item = element('article', `batch-list-item${batch.id === activeBatchID ? ' active' : ''}`);
+    item.dataset.batchId = batch.id;
+    const open = element('button', 'batch-list-open', batch.name || `Batch ${batch.id}`);
+    open.type = 'button';
+    open.addEventListener('click', () => openPromptBatch(batch.id));
+    const meta = element('span', 'batch-list-meta', `${batch.model || 'Model'} · ${batch.status || 'saved'} · ${formatBatchDate(batch.created_at)}`);
+    item.append(open, meta);
+    batchList.append(item);
+  }
+}
+
+async function loadPromptBatches() {
+  try {
+    const result = await fetch('/dashboard/api/prompt-batches', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not load batch history'));
+    const payload = await result.json();
+    renderPromptBatchList(Array.isArray(payload.batches) ? payload.batches : []);
+  } catch (error) {
+    batchList.replaceChildren(element('p', 'batch-empty-note error', error.message || 'Could not load saved batches.'));
+  }
+}
+
+function batchRowCanRerun(row) {
+  return String(row.status || '').toLowerCase() === 'failed';
+}
+
+function updateBatchRerunButton() {
+  batchRerunButton.disabled = selectedBatchRows.size === 0;
+  batchRerunButton.textContent = selectedBatchRows.size
+    ? `Rerun ${selectedBatchRows.size} selected unsuccessful`
+    : 'Rerun selected unsuccessful';
+}
+
+function renderPromptBatch(batch) {
+  const rows = Array.isArray(batch.rows) ? batch.rows : [];
+  batchResults.hidden = false;
+  batchResultsTitle.textContent = batch.name || `Batch ${batch.id}`;
+  batchResultsMeta.textContent = `${batch.model || 'Configured model'} · ${batch.status || 'saved'} · ${formatBatchDate(batch.created_at)} · ${batchProgress(batch)}`;
+  batchExportCSV.href = `/dashboard/api/prompt-batches/${encodeURIComponent(batch.id)}/export.csv`;
+  batchExportJSONL.href = `/dashboard/api/prompt-batches/${encodeURIComponent(batch.id)}/export.jsonl`;
+  batchResultsBody.replaceChildren();
+  if (!rows.length) {
+    const empty = element('td', 'batch-empty', 'This saved batch has no rows.');
+    empty.colSpan = 7;
+    const tr = element('tr');
+    tr.append(empty);
+    batchResultsBody.append(tr);
+    updateBatchRerunButton();
+    return;
+  }
+  for (const row of rows) {
+    const tr = element('tr');
+    const selectCell = element('td', 'batch-select-cell');
+    if (batchRowCanRerun(row)) {
+      const checkbox = element('input', 'batch-row-select');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedBatchRows.has(row.row_number);
+      checkbox.setAttribute('aria-label', `Select unsuccessful row ${row.id || row.row_number} to rerun`);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedBatchRows.add(row.row_number);
+        else selectedBatchRows.delete(row.row_number);
+        updateBatchRerunButton();
+      });
+      selectCell.append(checkbox);
+    }
+    const status = String(row.status || 'pending').toLowerCase();
+    const statusCell = element('td');
+    statusCell.append(element('span', `batch-status ${status}`, status));
+    const usage = row.usage || {};
+    let tokenText = usage.total_tokens === undefined || usage.total_tokens === null ? '—' : `${usage.total_tokens} total`;
+    if (usage.prompt_tokens !== undefined && usage.prompt_tokens !== null) tokenText += ` · ${usage.prompt_tokens} in`;
+    if (usage.completion_tokens !== undefined && usage.completion_tokens !== null) tokenText += ` · ${usage.completion_tokens} out`;
+    const cost = row.estimated_cost_usd === null || row.estimated_cost_usd === undefined
+      ? '—'
+      : `$${Number(row.estimated_cost_usd).toFixed(6)}`;
+    tr.append(
+      selectCell,
+      element('td', 'batch-identifier', String(row.id ?? row.row_number ?? '')),
+      statusCell,
+      element('td', 'batch-metric', row.elapsed_ms === undefined || row.elapsed_ms === null ? '—' : `${row.elapsed_ms} ms`),
+      element('td', 'batch-metric', tokenText),
+      element('td', 'batch-metric', cost),
+    );
+    const contentCell = element('td', 'batch-answer-cell');
+    contentCell.append(element('div', 'batch-prompt-label', 'Prompt'), element('p', 'batch-prompt-text', String(row.prompt || '')));
+    if (row.response) contentCell.append(element('div', 'batch-response-label', 'Answer'), element('p', 'batch-response-text', String(row.response)));
+    if (row.error) contentCell.append(element('p', 'batch-error', String(row.error)));
+    tr.append(contentCell);
+    batchResultsBody.append(tr);
+  }
+  updateBatchRerunButton();
+}
+
+let promptBatchRequest = 0;
+async function openPromptBatch(id, polling = false) {
+  if (!polling) {
+    activeBatchID = id;
+    selectedBatchRows = new Set();
+    batchResults.hidden = false;
+    batchResultsTitle.textContent = 'Loading batch…';
+    batchResultsMeta.textContent = '';
+    setBatchResultsMessage('Loading saved responses…');
+    if (batchPollTimer) {
+      window.clearInterval(batchPollTimer);
+      batchPollTimer = null;
+    }
+    window.setTimeout(() => batchResults.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 0);
+  }
+  const request = ++promptBatchRequest;
+  try {
+    const result = await fetch(`/dashboard/api/prompt-batches/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not load batch results'));
+    const payload = await result.json();
+    const batch = payload.batch || payload;
+    if (request !== promptBatchRequest || id !== activeBatchID) return;
+    renderPromptBatch(batch);
+    setBatchResultsMessage(batchIsInProgress(batch) ? 'Running prompts through the configured model… Results refresh automatically.' : 'Saved responses are ready. Select failed rows to rerun them.');
+    renderPromptBatchListState();
+    if (batchIsInProgress(batch) && !batchPollTimer) {
+      batchPollTimer = window.setInterval(() => openPromptBatch(id, true), 1500);
+    }
+    if (!batchIsInProgress(batch) && batchPollTimer) {
+      window.clearInterval(batchPollTimer);
+      batchPollTimer = null;
+    }
+    if (!batchIsInProgress(batch)) await loadPromptBatches();
+  } catch (error) {
+    if (request !== promptBatchRequest) return;
+    setBatchResultsMessage(error.message || 'Could not load batch results.', true);
+  }
+}
+
+function renderPromptBatchListState() {
+  for (const item of batchList.querySelectorAll('.batch-list-item')) item.classList.toggle('active', item.dataset.batchId === activeBatchID);
+}
+
+async function rerunSelectedBatchRows() {
+  if (!activeBatchID || !selectedBatchRows.size) return;
+  const rowNumbers = [...selectedBatchRows];
+  batchRerunButton.disabled = true;
+  setBatchResultsMessage(`Rerunning ${rowNumbers.length} selected rows…`);
+  try {
+    const result = await fetch(`/dashboard/api/prompt-batches/${encodeURIComponent(activeBatchID)}/rerun`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ row_numbers: rowNumbers }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, 'Could not rerun selected rows'));
+    selectedBatchRows = new Set();
+    setBatchResultsMessage(`Rerunning ${rowNumbers.length} selected rows…`);
+    await loadPromptBatches();
+    await openPromptBatch(activeBatchID);
+  } catch (error) {
+    setBatchResultsMessage(error.message || 'Could not rerun selected rows.', true);
+    updateBatchRerunButton();
   }
 }
 
@@ -1395,6 +1770,16 @@ async function sendConversationMessage(event) {
 
 document.querySelector('#refresh-models').addEventListener('click', loadModels);
 document.querySelector('#refresh-requests').addEventListener('click', loadRequests);
+document.querySelector('#refresh-batches').addEventListener('click', loadPromptBatches);
+batchFileInput.addEventListener('change', handleBatchFileChange);
+batchPromptColumn.addEventListener('change', previewBatchFile);
+batchIDColumn.addEventListener('change', previewBatchFile);
+batchModelSelect.addEventListener('change', () => {
+  if (batchPreviewRows.length) setBatchMessage(`${batchPreviewRows.length} prompts ready for ${batchModelSelect.value}.`);
+  updateBatchRunButton();
+});
+batchForm.addEventListener('submit', runPromptBatch);
+batchRerunButton.addEventListener('click', rerunSelectedBatchRows);
 requestRange.addEventListener('change', loadRequests);
 promptInput.addEventListener('input', updateCopyRequestButton);
 modelSelect.addEventListener('change', updateCopyRequestButton);
@@ -1440,6 +1825,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadPromptBatches();
 loadSavedConversations();
 loadRoutePreviewOptions();
 loadPresets();
