@@ -217,6 +217,77 @@ textarea::placeholder { color: #66717c; }
   .conversation-title { font-size: 17px; }
 }
 
+.prompt-templates { margin-top: 12px; padding: 22px 24px; scroll-margin-top: 18px; }
+.template-heading { align-items: center; margin-bottom: 17px; }
+.template-heading .eyebrow { margin-bottom: 7px; }
+.template-intro { margin: 7px 0 0; color: #909aa4; font-size: 11px; line-height: 1.55; }
+.template-toolbar, .template-item-actions, .template-actions, .template-preview-actions, .template-editor-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.template-toolbar .send-button { height: 34px; gap: 10px; font-size: 10px; }
+.template-layout { display: grid; grid-template-columns: minmax(200px, 265px) minmax(0, 1fr); gap: 17px; align-items: stretch; }
+.template-library { padding: 13px; border: 1px solid #252c33; border-radius: 7px; background: #0e1216; }
+.template-library-heading, .template-selected-heading, .template-editor-heading, .template-preview-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.template-library-heading { align-items: center; }
+.template-library-heading h3, .template-selected-heading h3, .template-editor-heading h3 { margin: 0; color: #e1e7eb; font-size: 13px; font-weight: 600; letter-spacing: -.02em; }
+.template-list-status { margin: 12px 0 8px; color: #77828d; font-size: 10px; line-height: 1.5; }
+.template-list-status:empty { display: none; }
+.template-list { display: grid; gap: 6px; margin-top: 10px; }
+.template-list-item { min-width: 0; padding: 9px 10px; border: 1px solid #252c33; border-radius: 6px; background: #11161b; }
+.template-list-item.active { border-color: #526342; background: #151c16; }
+.template-list-open { display: block; width: 100%; padding: 0; color: #dce4e9; border: 0; background: transparent; text-align: left; font-size: 11px; font-weight: 600; }
+.template-list-open:hover { color: var(--accent); }
+.template-list-description { display: -webkit-box; overflow: hidden; margin: 5px 0 0; color: #77828d; font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.template-workbench { min-width: 0; padding: 15px; border: 1px solid #252c33; border-radius: 7px; background: #0e1216; }
+.template-message, .template-editor-message { min-height: 0; margin: 0; color: #9cac91; font-size: 10px; line-height: 1.5; }
+.template-message:empty, .template-editor-message:empty { display: none; }
+.template-message.error, .template-editor-message.error { color: #ef9785; }
+.template-empty { display: grid; min-height: 215px; align-content: center; justify-items: center; text-align: center; }
+.template-empty h3 { margin: 0; color: #dce4e9; font-size: 13px; }
+.template-empty p { margin: 7px 0 0; color: #77828d; font-size: 10px; }
+.template-empty[hidden], .template-builder[hidden], .template-editor[hidden], .template-preview[hidden] { display: none; }
+.template-selected-heading { align-items: flex-start; padding-bottom: 14px; border-bottom: 1px solid #252b33; }
+.template-selected-heading .eyebrow { margin-bottom: 5px; }
+.template-description { margin: 5px 0 0; color: #84909a; font-size: 10px; line-height: 1.5; }
+.template-item-actions { flex: 0 0 auto; }
+.template-item-actions .text-button { padding: 5px 7px; }
+.template-run-settings { display: grid; grid-template-columns: minmax(180px, .7fr) minmax(0, 1.3fr); gap: 13px; margin-top: 14px; }
+.template-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.template-field { min-width: 0; }
+.template-field .field-label { margin-bottom: 5px; }
+.template-field textarea { min-height: 73px; font-size: 11px; }
+.template-no-fields { align-self: end; margin: 0 0 1px; color: #77828d; font-size: 10px; }
+.template-actions { justify-content: space-between; margin-top: 13px; padding-top: 12px; border-top: 1px solid #252b33; }
+.template-action-help { color: #77828d; font-size: 10px; }
+.template-actions .send-button, .template-preview-actions .send-button, .template-editor-actions .send-button { height: 34px; font-size: 10px; }
+.template-preview { margin-top: 14px; padding: 12px; border: 1px solid #303740; border-radius: 6px; background: #0b0e12; }
+.template-preview-heading { align-items: center; }
+.template-preview-heading h4 { margin: 0; color: #cbd4da; font-size: 11px; font-weight: 600; }
+.template-preview-text { max-height: 280px; overflow: auto; margin: 10px 0 0; padding: 11px; color: #d0d7dc; border: 1px solid #252c33; border-radius: 5px; background: #11161b; font: 10px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.template-preview-actions { justify-content: space-between; margin-top: 10px; }
+.template-render-status { color: #84908c; font-size: 10px; }
+.template-render-status.error { color: #ef9785; }
+.template-preview-actions .send-button:disabled { opacity: .5; cursor: not-allowed; }
+.template-editor { display: grid; gap: 8px; }
+.template-editor-heading { align-items: center; margin-bottom: 3px; }
+.template-editor-heading .eyebrow { margin-bottom: 5px; }
+.template-editor input { width: 100%; min-height: 37px; margin: 0 0 5px; padding: 8px 10px; color: #e3e8ec; border: 1px solid #303740; border-radius: 6px; background: #0c1014; font-size: 11px; }
+.template-editor textarea { min-height: 150px; font: 11px/1.55 var(--mono); }
+.template-hint { margin-left: 7px; color: #77828d; font-size: 9px; font-weight: 400; }
+.template-editor-actions { justify-content: space-between; margin-top: 5px; }
+@media (max-width: 800px) {
+  .template-layout { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
+  .template-run-settings { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .prompt-templates { padding: 18px 14px; }
+  .template-heading { display: block; }
+  .template-toolbar { justify-content: flex-start; margin-top: 13px; }
+  .template-layout { grid-template-columns: 1fr; }
+  .template-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .template-selected-heading { display: block; }
+  .template-item-actions { justify-content: flex-start; margin-top: 10px; }
+  .template-actions, .template-preview-actions, .template-editor-actions { align-items: flex-start; }
+}
+
 .prompt-batches { margin-top: 16px; padding: 23px 24px; scroll-margin-top: 18px; }
 .batch-heading { margin-bottom: 19px; }
 .batch-heading .eyebrow { margin-bottom: 7px; }

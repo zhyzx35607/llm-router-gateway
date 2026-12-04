@@ -17,6 +17,7 @@
         </a>
         <div class="topbar-tools">
           <a class="health-link" href="#chat-workspace">Chat</a>
+          <a class="health-link" href="#prompt-templates">Templates</a>
           <a class="health-link" href="#prompt-batches">Prompt batches</a>
           <a class="health-link" href="#playground">Playground</a>
           <a class="health-link" href="#route-preview">Route preview</a>
@@ -36,6 +37,92 @@
           <span class="endpoint-label">API endpoint</span>
           <code>POST <b>/v1/chat/completions</b></code>
           <span class="endpoint-note">Use the alias as your model name</span>
+        </div>
+      </section>
+
+      <section class="prompt-templates panel" id="prompt-templates" aria-label="Prompt templates">
+        <div class="panel-heading template-heading">
+          <div>
+            <p class="eyebrow">Reusable prompts</p>
+            <h2>Templates</h2>
+            <p class="template-intro">Fill named fields, review the rendered prompt, then continue in chat.</p>
+          </div>
+          <div class="template-toolbar">
+            <input id="template-import-file" type="file" accept=".json,application/json" hidden>
+            <button id="template-import" class="text-button" type="button">Import JSON</button>
+            <button id="template-export" class="text-button" type="button">Export JSON</button>
+            <button id="template-new" class="send-button" type="button"><span>New template</span><span aria-hidden="true">＋</span></button>
+          </div>
+        </div>
+        <div class="template-layout">
+          <aside class="template-library">
+            <div class="template-library-heading">
+              <h3>Library</h3>
+              <span id="template-count" class="count-pill">—</span>
+            </div>
+            <p id="template-list-status" class="template-list-status" role="status" aria-live="polite">Loading templates…</p>
+            <div id="template-list" class="template-list"></div>
+          </aside>
+          <div class="template-workbench">
+            <p id="template-message" class="template-message" role="status" aria-live="polite"></p>
+            <div id="template-empty" class="template-empty">
+              <h3>Choose a template</h3>
+              <p>Your saved prompts will appear here.</p>
+            </div>
+            <section id="template-builder" class="template-builder" hidden>
+              <div class="template-selected-heading">
+                <div>
+                  <p class="eyebrow">Selected template</p>
+                  <h3 id="template-selected-name"></h3>
+                  <p id="template-selected-description" class="template-description"></p>
+                </div>
+                <div class="template-item-actions">
+                  <button id="template-edit" class="text-button" type="button">Edit</button>
+                  <button id="template-duplicate" class="text-button" type="button">Duplicate</button>
+                  <button id="template-delete" class="text-button" type="button">Delete</button>
+                </div>
+              </div>
+              <div class="template-run-settings">
+                <div>
+                  <label class="field-label" for="template-model">Configured model</label>
+                  <select id="template-model" disabled><option value="">Loading configured models…</option></select>
+                </div>
+                <div id="template-fields" class="template-fields"></div>
+              </div>
+              <div class="template-actions">
+                <span class="template-action-help">Values are inserted exactly as entered.</span>
+                <button id="template-render" class="send-button" type="button"><span>Render prompt</span><span aria-hidden="true">↻</span></button>
+              </div>
+              <section id="template-preview" class="template-preview" aria-label="Rendered prompt" hidden>
+                <div class="template-preview-heading"><h4>Rendered prompt</h4><span id="template-preview-count" class="count-pill"></span></div>
+                <pre id="template-preview-text" class="template-preview-text"></pre>
+                <div class="template-preview-actions">
+                  <span id="template-render-status" class="template-render-status" role="status" aria-live="polite"></span>
+                  <button id="template-open-chat" class="send-button" type="button" disabled><span>Open in chat</span><span aria-hidden="true">↗</span></button>
+                </div>
+              </section>
+            </section>
+            <form id="template-editor" class="template-editor" hidden>
+              <div class="template-editor-heading">
+                <div>
+                  <p class="eyebrow">Template details</p>
+                  <h3 id="template-editor-title">New template</h3>
+                </div>
+                <button id="template-cancel" class="text-button" type="button">Cancel</button>
+              </div>
+              <label class="field-label" for="template-name">Name</label>
+              <input id="template-name" name="name" type="text" maxlength="120" required placeholder="Product brief">
+              <label class="field-label" for="template-description">Description</label>
+              <input id="template-description" name="description" type="text" maxlength="500" placeholder="Turn source notes into a clear brief">
+              <label class="field-label" for="template-prompt">Prompt <span class="template-hint">Use {{field_name}} for fill-in fields</span></label>
+              <textarea id="template-prompt" name="prompt" rows="10" required placeholder="Write instructions and add placeholders such as {{audience}} and {{source_text}}."></textarea>
+              <p id="template-editor-message" class="template-message" role="status" aria-live="polite"></p>
+              <div class="template-editor-actions">
+                <span class="template-action-help">Fields are created from each named placeholder.</span>
+                <button id="template-save" class="send-button" type="submit"><span>Save template</span><span aria-hidden="true">✓</span></button>
+              </div>
+            </form>
+          </div>
         </div>
       </section>
 

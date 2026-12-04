@@ -10,18 +10,20 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Address          string
-	Providers        []Provider
-	RoutingProfiles  []routingpolicies.Profile
-	PresetStore      *model_presets.Store
-	ChatStore        *chat_workspace.Store
-	PromptBatchStore *prompt_batches.Store
+	Address             string
+	Providers           []Provider
+	RoutingProfiles     []routingpolicies.Profile
+	PresetStore         *model_presets.Store
+	ChatStore           *chat_workspace.Store
+	PromptBatchStore    *prompt_batches.Store
+	PromptTemplateStore *prompt_templates.Store
 }
 
 type Provider struct {
@@ -48,6 +50,7 @@ type fileConfig struct {
 	ModelPresets    string     `yaml:"model_presets"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
 	PromptBatches   string     `yaml:"prompt_batches"`
+	PromptTemplates string     `yaml:"prompt_templates"`
 }
 
 type Model struct {
@@ -157,7 +160,21 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("open prompt batches: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches}, nil
+	promptTemplatesPath := raw.PromptTemplates
+	if promptTemplatesPath == "" {
+		promptTemplatesPath = "prompt-templates.json"
+	}
+	if !filepath.IsAbs(promptTemplatesPath) {
+		promptTemplatesPath = filepath.Join(filepath.Dir(path), promptTemplatesPath)
+	}
+	promptTemplates, err := prompt_templates.Open(promptTemplatesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open prompt templates: %w", err)
+	}
+	if err := promptTemplates.SeedExamples(); err != nil {
+		return Config{}, fmt.Errorf("seed prompt templates: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates}, nil
 }
 
 func (c Config) Models() []Model {
