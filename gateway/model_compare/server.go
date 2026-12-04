@@ -9,10 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -29,17 +29,17 @@ type Config struct {
 
 // Model is either a local fixture model or an OpenAI-compatible chat route.
 type Model struct {
-	ID                     string  `json:"id"`
-	Name                   string  `json:"name"`
-	Provider               string  `json:"provider"`
-	Route                  string  `json:"route"`
-	Model                  string  `json:"model,omitempty"`
-	BaseURL                string  `json:"base_url,omitempty"`
-	APIKeyEnv              string  `json:"api_key_env,omitempty"`
-	Style                  string  `json:"style,omitempty"`
-	DelayMS                int     `json:"delay_ms,omitempty"`
-	InputCostPerMillion    float64 `json:"input_cost_per_million,omitempty"`
-	OutputCostPerMillion   float64 `json:"output_cost_per_million,omitempty"`
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	Provider             string  `json:"provider"`
+	Route                string  `json:"route"`
+	Model                string  `json:"model,omitempty"`
+	BaseURL              string  `json:"base_url,omitempty"`
+	APIKeyEnv            string  `json:"api_key_env,omitempty"`
+	Style                string  `json:"style,omitempty"`
+	DelayMS              int     `json:"delay_ms,omitempty"`
+	InputCostPerMillion  float64 `json:"input_cost_per_million,omitempty"`
+	OutputCostPerMillion float64 `json:"output_cost_per_million,omitempty"`
 }
 
 // Image carries a browser or CLI data URI through to compatible providers.
@@ -110,8 +110,13 @@ func LoadConfig(path string) (Config, error) {
 		if model.Route == "" {
 			model.Route = model.Provider + "/" + model.ID
 		}
-		if model.Provider == "openai" && (model.BaseURL == "" || model.Model == "") {
-			return Config{}, fmt.Errorf("OpenAI-compatible model %q needs base_url and model", model.ID)
+		if model.Provider == "openai" {
+			if model.Model == "" {
+				return Config{}, fmt.Errorf("OpenAI-compatible model %q needs a model", model.ID)
+			}
+			if _, err := openAIEndpoint(model.BaseURL); err != nil {
+				return Config{}, fmt.Errorf("OpenAI-compatible model %q has an invalid base_url", model.ID)
+			}
 		}
 	}
 	return config, nil
@@ -371,17 +376,20 @@ func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequ
 		content = parts
 	}
 	body, err := json.Marshal(map[string]any{
-		"model": model.Model,
+		"model":    model.Model,
 		"messages": []map[string]any{{"role": "user", "content": content}},
-		"stream": true,
+		"stream":   true,
 	})
 	if err != nil {
 		return "", Usage{}, err
 	}
-	endpoint := strings.TrimRight(model.BaseURL, "/") + "/chat/completions"
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	endpoint, err := openAIEndpoint(model.BaseURL)
 	if err != nil {
 		return "", Usage{}, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", Usage{}, errors.New("could not build provider request")
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Accept", "text/event-stream")
@@ -392,12 +400,11 @@ func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequ
 	}
 	response, err := s.client.Do(httpRequest)
 	if err != nil {
-		return "", Usage{}, fmt.Errorf("provider request failed: %w", err)
+		return "", Usage{}, errors.New("provider request failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		message, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		return "", Usage{}, fmt.Errorf("provider returned %s: %s", response.Status, strings.TrimSpace(string(message)))
+		return "", Usage{}, fmt.Errorf("provider returned HTTP %d", response.StatusCode)
 	}
 	var output strings.Builder
 	var usage Usage
@@ -443,6 +450,15 @@ func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequ
 	return output.String(), usage, nil
 }
 
+func openAIEndpoint(baseURL string) (string, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("invalid OpenAI-compatible base URL")
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/chat/completions"
+	return parsed.String(), nil
+}
+
 func estimateTokens(value string) int {
 	count := len([]rune(value)) / 4
 	if count < 1 {
@@ -469,4 +485,3 @@ func methodNotAllowed(w http.ResponseWriter) {
 	w.Header().Set("Allow", "GET, POST")
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
-

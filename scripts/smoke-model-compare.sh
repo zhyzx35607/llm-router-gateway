@@ -36,6 +36,42 @@ if ! curl --silent --fail "$base_url/api/models" >/dev/null; then
   exit 1
 fi
 
+curl --silent --show-error --fail "$base_url/" >"$tmp_dir/dashboard.html"
+curl --silent --show-error --fail "$base_url/app.css" >"$tmp_dir/dashboard.css"
+curl --silent --show-error --fail "$base_url/app.js" >"$tmp_dir/dashboard.js"
+rg --quiet 'href="/app\.css"' "$tmp_dir/dashboard.html"
+rg --quiet 'src="/app\.js"' "$tmp_dir/dashboard.html"
+rg --quiet 'id="images"[^>]*accept="image/\*"' "$tmp_dir/dashboard.html"
+rg --quiet 'id="download-md"' "$tmp_dir/dashboard.html"
+rg --quiet 'id="download-json"' "$tmp_dir/dashboard.html"
+rg --quiet '\.metric-row' "$tmp_dir/dashboard.css"
+rg --quiet "event.type === 'delta'" "$tmp_dir/dashboard.js"
+rg --quiet 'navigator\.clipboard\.writeText' "$tmp_dir/dashboard.js"
+rg --quiet 'downloadMarkdown\.addEventListener' "$tmp_dir/dashboard.js"
+rg --quiet 'downloadJSON\.addEventListener' "$tmp_dir/dashboard.js"
+rg --quiet 'latency_ms' "$tmp_dir/dashboard.js"
+rg --quiet 'usage\.total_tokens' "$tmp_dir/dashboard.js"
+rg --quiet 'estimated_cost_usd' "$tmp_dir/dashboard.js"
+
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  --data '{"models":["fixture-fast","fixture-balanced","fixture-reasoning"],"prompt":"Describe this image","images":[{"name":"sample.png","mime_type":"image/png","data":"data:image/png;base64,aGVsbG8="}]}' \
+  "$base_url/api/model-compare" >"$tmp_dir/stream.ndjson"
+python3 - "$tmp_dir/stream.ndjson" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    events = [json.loads(line) for line in stream if line.strip()]
+assert {event["model"] for event in events if event["type"] == "delta"} == {
+    "fixture-fast", "fixture-balanced", "fixture-reasoning"
+}
+assert {event["result"]["model"] for event in events if event["type"] == "result"} == {
+    "fixture-fast", "fixture-balanced", "fixture-reasoning"
+}
+assert events[-1]["type"] == "done"
+PY
+
 models="fixture-fast,fixture-balanced,fixture-reasoning"
 prompt="Explain why comparing language models on the same prompt is useful."
 "$tmp_dir/model-compare" --url "$base_url" --models "$models" --prompt "$prompt" --format markdown >"$tmp_dir/result.md"
