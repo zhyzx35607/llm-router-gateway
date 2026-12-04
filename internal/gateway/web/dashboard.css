@@ -163,6 +163,60 @@ textarea::placeholder { color: #66717c; }
   .footer { flex-direction: column; gap: 5px; }
 }
 
+.chat-workspace { display: grid; grid-template-columns: minmax(220px, 260px) minmax(0, 1fr); min-height: 580px; margin-top: 12px; overflow: hidden; }
+.conversation-sidebar { padding: 20px 15px; border-right: 1px solid var(--line); background: #0e1216; }
+.conversation-sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.conversation-sidebar-heading .eyebrow { margin-bottom: 6px; }
+.conversation-sidebar-heading h2 { font-size: 15px; }
+.conversation-list-status { margin: 16px 2px 9px; color: #77828d; font-size: 10px; }
+.conversation-list-status:empty { display: none; }
+.conversation-list { display: grid; gap: 5px; }
+.conversation-item { padding: 8px; border: 1px solid transparent; border-radius: 6px; }
+.conversation-item.active { border-color: #39472e; background: #151c16; }
+.conversation-open { display: block; width: 100%; overflow: hidden; padding: 0; color: #dce4e9; border: 0; background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.conversation-item-meta { display: block; margin-top: 5px; color: #77828d; font: 9px var(--mono); }
+.conversation-item-actions { display: flex; gap: 6px; margin-top: 8px; }
+.conversation-item-actions .text-button { padding: 4px 6px; font-size: 9px; }
+.conversation-main { display: flex; min-width: 0; min-height: 580px; flex-direction: column; padding: 20px 22px 16px; }
+.conversation-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.conversation-title { width: min(100%, 440px); padding: 3px 0; color: #e7edf1; border: 0; border-bottom: 1px solid transparent; background: transparent; font-size: 19px; font-weight: 600; letter-spacing: -.03em; }
+.conversation-title:hover, .conversation-title:focus { border-bottom-color: #39472e; }
+.conversation-tools { display: flex; gap: 7px; }
+.conversation-settings { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 1.5fr); align-items: start; gap: 14px; margin-top: 16px; padding-bottom: 15px; border-bottom: 1px solid #252b33; }
+.conversation-settings select { height: 36px; }
+.system-instruction textarea { min-height: 60px; font-size: 11px; }
+.conversation-messages { display: flex; min-height: 230px; max-height: 370px; flex: 1; flex-direction: column; gap: 12px; overflow: auto; padding: 17px 1px; }
+.conversation-empty { align-self: center; margin: auto 0; color: #74808b; font-size: 11px; }
+.conversation-message { max-width: min(100%, 760px); padding: 11px 13px; border: 1px solid #252c33; border-radius: 7px; background: #0c1014; }
+.conversation-message.user { align-self: flex-end; border-color: #35432d; background: #141a13; }
+.conversation-message.assistant { align-self: flex-start; }
+.conversation-message-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 6px; color: #84908c; font: 9px var(--mono); }
+.conversation-message-model { color: #b9d98f; text-align: right; overflow-wrap: anywhere; }
+.conversation-message-text { margin: 0; color: #d0d7dc; font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-composer { padding-top: 11px; border-top: 1px solid #252b33; }
+.conversation-composer .field-label { margin-bottom: 7px; }
+.conversation-composer textarea { min-height: 75px; }
+.conversation-composer .composer-footer { margin-top: 9px; }
+.conversation-composer .composer-actions { gap: 7px; }
+.conversation-composer .send-button { height: 35px; }
+.chat-workspace [hidden] { display: none; }
+@media (max-width: 800px) {
+  .topbar-tools { gap: 12px; }
+  .chat-workspace { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
+  .conversation-main { padding: 18px 16px 14px; }
+}
+@media (max-width: 640px) {
+  .topbar-tools { max-width: 65%; gap: 9px; overflow-x: auto; }
+  .topbar-tools .health-link { white-space: nowrap; }
+  .chat-workspace { grid-template-columns: 1fr; }
+  .conversation-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+  .conversation-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .conversation-main { min-height: 510px; padding: 16px 13px 13px; }
+  .conversation-settings { grid-template-columns: 1fr; gap: 11px; }
+  .conversation-messages { min-height: 220px; }
+  .conversation-title { font-size: 17px; }
+}
+
 .topbar-tools { display: flex; align-items: center; gap: 22px; }
 .health-link { color: #aab3bc; font: 10px var(--mono); text-decoration: none; }
 .health-link:hover { color: var(--accent); }

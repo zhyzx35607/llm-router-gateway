@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
@@ -52,6 +53,7 @@ type Gateway struct {
 	modelByProvider  map[string]map[string]Model
 	modelList        []Model
 	presets          *model_presets.Store
+	chats            *chat_workspace.Store
 	previewProviders []route_preview.Provider
 	routingProfiles  []routingpolicies.Profile
 	client           *http.Client
@@ -66,6 +68,9 @@ type Gateway struct {
 func New(config Config) *Gateway {
 	if config.PresetStore == nil {
 		config.PresetStore = model_presets.NewMemory()
+	}
+	if config.ChatStore == nil {
+		config.ChatStore = chat_workspace.NewMemory()
 	}
 	models := config.Models()
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
@@ -96,6 +101,7 @@ func New(config Config) *Gateway {
 		modelByProvider:  byProvider,
 		modelList:        models,
 		presets:          config.PresetStore,
+		chats:            config.ChatStore,
 		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
@@ -114,6 +120,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
 		g.handleModelPresets(w, r)
+	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
+		g.handleChats(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 		g.handleModels(w)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:

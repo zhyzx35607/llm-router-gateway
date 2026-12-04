@@ -46,6 +46,20 @@ const routePreviewResult = document.querySelector('#route-preview-result');
 const routePreviewButton = document.querySelector('#preview-route-button');
 const copyRoutePreviewButton = document.querySelector('#copy-route-preview-request');
 const routePreviewCurl = document.querySelector('#route-preview-curl');
+const conversationModel = document.querySelector('#conversation-model');
+const conversationTitle = document.querySelector('#conversation-title');
+const systemInstruction = document.querySelector('#system-instruction');
+const conversationMessages = document.querySelector('#conversation-messages');
+const conversationPrompt = document.querySelector('#conversation-prompt');
+const conversationForm = document.querySelector('#conversation-form');
+const conversationStatus = document.querySelector('#conversation-status');
+const conversationList = document.querySelector('#conversation-list');
+const conversationListStatus = document.querySelector('#conversation-list-status');
+const stopGenerationButton = document.querySelector('#stop-generation');
+const sendConversationButton = document.querySelector('#send-conversation');
+const newChatButton = document.querySelector('#new-chat');
+const exportChatMarkdownButton = document.querySelector('#export-chat-markdown');
+const exportChatJSONButton = document.querySelector('#export-chat-json');
 
 let chatModels = [];
 let attachedImage = null;
@@ -54,6 +68,10 @@ let configuredModels = [];
 let editingPreset = null;
 let expandedRequest = null;
 let providerHealth = null;
+let savedConversations = [];
+let activeConversation = null;
+let generationController = null;
+let conversationBusy = false;
 const healthFilters = { status: 'all', capability: 'all' };
 
 function element(tag, className, text) {
@@ -557,6 +575,8 @@ function renderModels(models) {
   const selectedModel = modelSelect.value;
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
   modelCount.textContent = String(chatModels.length);
+  renderConversationModelOptions(activeConversation?.model || conversationModel.value);
+  newChatButton.disabled = chatModels.length === 0;
 
   if (!chatModels.length) {
     renderChatModelOptions();
@@ -812,6 +832,8 @@ async function loadModels() {
     chatModels = [];
     renderPresetModelChoices();
     renderChatModelOptions();
+    renderConversationModelOptions();
+    newChatButton.disabled = true;
     updateCopyRequestButton();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
     modelCount.textContent = '—';
@@ -1022,6 +1044,355 @@ async function sendMessage(event) {
   }
 }
 
+function renderConversationModelOptions(selectedModel = conversationModel.value) {
+  conversationModel.replaceChildren();
+  if (!chatModels.length) {
+    conversationModel.add(new Option('No configured models', ''));
+    conversationModel.disabled = true;
+    return;
+  }
+  for (const model of chatModels) conversationModel.add(new Option(model.id, model.id));
+  if (chatModels.some((model) => model.id === selectedModel)) conversationModel.value = selectedModel;
+  else conversationModel.selectedIndex = 0;
+  conversationModel.disabled = conversationBusy;
+}
+
+function setConversationStatus(message, isError = false) {
+  conversationStatus.textContent = message;
+  conversationStatus.classList.toggle('error', isError);
+}
+
+function conversationPayload() {
+  return {
+    title: conversationTitle.value.trim() || 'New conversation',
+    system_instruction: systemInstruction.value,
+    model: conversationModel.value,
+    messages: activeConversation?.messages || [],
+  };
+}
+
+function conversationRequest(path, method = 'GET', body) {
+  const headers = { Accept: 'application/json' };
+  const options = { method, headers };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  return fetch(path, options);
+}
+
+function renderConversationMessages() {
+  conversationMessages.replaceChildren();
+  const messages = activeConversation?.messages || [];
+  updateConversationExportButtons();
+  if (!messages.length) {
+    conversationMessages.append(element('p', 'conversation-empty', 'Start a conversation with a configured model.'));
+    return;
+  }
+
+  for (const message of messages) {
+    const item = element('article', `conversation-message ${message.role === 'assistant' ? 'assistant' : 'user'}`);
+    const heading = element('div', 'conversation-message-heading');
+    heading.append(element('span', '', message.role === 'assistant' ? 'Assistant' : 'You'));
+    if (message.model) heading.append(element('span', 'conversation-message-model', message.model));
+    item.append(heading, element('p', 'conversation-message-text', message.content || ''));
+    conversationMessages.append(item);
+  }
+  conversationMessages.scrollTop = conversationMessages.scrollHeight;
+}
+
+function renderSavedConversations() {
+  conversationList.replaceChildren();
+  if (!savedConversations.length) {
+    conversationListStatus.textContent = 'No saved conversations yet';
+    return;
+  }
+  conversationListStatus.textContent = '';
+  for (const conversation of savedConversations) {
+    const item = element('div', `conversation-item${conversation.id === activeConversation?.id ? ' active' : ''}`);
+    const open = element('button', 'conversation-open', conversation.title || 'New conversation');
+    open.type = 'button';
+    open.title = conversation.title || 'New conversation';
+    open.addEventListener('click', () => openConversation(conversation.id));
+    const updated = conversation.updated_at ? new Date(conversation.updated_at) : null;
+    const updatedLabel = updated && Number.isFinite(updated.getTime()) ? updated.toLocaleDateString() : '';
+    item.append(open, element('span', 'conversation-item-meta', updatedLabel));
+
+    const actions = element('div', 'conversation-item-actions');
+    const rename = element('button', 'text-button', 'Rename');
+    rename.type = 'button';
+    rename.addEventListener('click', () => renameConversation(conversation));
+    const remove = element('button', 'text-button', 'Delete');
+    remove.type = 'button';
+    remove.addEventListener('click', () => deleteConversation(conversation));
+    actions.append(rename, remove);
+    item.append(actions);
+    conversationList.append(item);
+  }
+}
+
+function renderActiveConversation() {
+  conversationTitle.value = activeConversation?.title || 'New conversation';
+  systemInstruction.value = activeConversation?.system_instruction || '';
+  renderConversationModelOptions(activeConversation?.model || conversationModel.value);
+  renderConversationMessages();
+  renderSavedConversations();
+}
+
+function updateConversationExportButtons() {
+  const disabled = conversationBusy || !activeConversation?.messages?.length;
+  exportChatMarkdownButton.disabled = disabled;
+  exportChatJSONButton.disabled = disabled;
+}
+
+async function loadSavedConversations() {
+  try {
+    const result = await conversationRequest('/dashboard/api/chats');
+    if (!result.ok) throw new Error(await responseError(result, 'Could not load conversations'));
+    const payload = await result.json();
+    savedConversations = Array.isArray(payload.chats) ? payload.chats : [];
+    renderSavedConversations();
+    if (!activeConversation && savedConversations.length) await openConversation(savedConversations[0].id);
+    else if (!activeConversation) renderActiveConversation();
+  } catch (error) {
+    conversationListStatus.textContent = error.message || 'Could not load saved conversations';
+    setConversationStatus('Conversation storage is unavailable', true);
+  }
+}
+
+async function openConversation(id) {
+  if (conversationBusy || !id) return;
+  try {
+    const result = await conversationRequest(`/dashboard/api/chats/${encodeURIComponent(id)}`);
+    if (!result.ok) throw new Error(await responseError(result, 'Could not open conversation'));
+    activeConversation = await result.json();
+    renderActiveConversation();
+    setConversationStatus('Conversation reopened');
+  } catch (error) {
+    setConversationStatus(error.message || 'Could not open conversation', true);
+  }
+}
+
+async function createConversation() {
+  const body = {
+    title: conversationTitle.value.trim() || 'New conversation',
+    system_instruction: systemInstruction.value,
+    model: conversationModel.value,
+    messages: [],
+  };
+  const result = await conversationRequest('/dashboard/api/chats', 'POST', body);
+  if (!result.ok) throw new Error(await responseError(result, 'Could not create conversation'));
+  activeConversation = await result.json();
+  renderActiveConversation();
+  await loadSavedConversations();
+  setConversationStatus('Conversation saved');
+  return activeConversation;
+}
+
+async function createNewConversation() {
+  if (conversationBusy) return;
+  if (!conversationModel.value) {
+    setConversationStatus('Configure a model before starting a chat', true);
+    return;
+  }
+  activeConversation = null;
+  conversationTitle.value = 'New conversation';
+  systemInstruction.value = '';
+  renderConversationMessages();
+  try {
+    await createConversation();
+  } catch (error) {
+    setConversationStatus(error.message || 'Could not create conversation', true);
+  }
+}
+
+async function saveCurrentConversation() {
+  if (!activeConversation?.id) return;
+  const payload = conversationPayload();
+  const result = await conversationRequest(
+    `/dashboard/api/chats/${encodeURIComponent(activeConversation.id)}`,
+    'PUT',
+    payload,
+  );
+  if (!result.ok) throw new Error(await responseError(result, 'Could not save conversation'));
+  const saved = await result.json();
+  activeConversation = { ...activeConversation, ...saved };
+  const index = savedConversations.findIndex((conversation) => conversation.id === activeConversation.id);
+  if (index === -1) savedConversations.unshift(activeConversation);
+  else savedConversations[index] = activeConversation;
+  renderSavedConversations();
+}
+
+async function saveConversationFields() {
+  if (!activeConversation?.id || conversationBusy) return;
+  activeConversation.title = conversationTitle.value.trim() || 'New conversation';
+  activeConversation.system_instruction = systemInstruction.value;
+  activeConversation.model = conversationModel.value;
+  try {
+    await saveCurrentConversation();
+    setConversationStatus('Conversation saved');
+  } catch (error) {
+    setConversationStatus(error.message || 'Could not save conversation', true);
+  }
+}
+
+async function renameConversation(conversation) {
+  const title = window.prompt('Conversation name', conversation.title || 'New conversation');
+  if (title === null || !title.trim()) return;
+  if (activeConversation?.id === conversation.id) conversationTitle.value = title.trim();
+  else {
+    try {
+      const path = `/dashboard/api/chats/${encodeURIComponent(conversation.id)}`;
+      const detailsResult = await conversationRequest(path);
+      if (!detailsResult.ok) throw new Error(await responseError(detailsResult, 'Could not load conversation'));
+      const details = await detailsResult.json();
+      const result = await conversationRequest(path, 'PUT', { ...details, title: title.trim() });
+      if (!result.ok) throw new Error(await responseError(result, 'Could not rename conversation'));
+      await result.json();
+      await loadSavedConversations();
+      return;
+    } catch (error) {
+      setConversationStatus(error.message || 'Could not rename conversation', true);
+      return;
+    }
+  }
+  await saveConversationFields();
+}
+
+async function deleteConversation(conversation) {
+  if (!window.confirm(`Delete conversation “${conversation.title || 'New conversation'}”?`)) return;
+  try {
+    const result = await conversationRequest(`/dashboard/api/chats/${encodeURIComponent(conversation.id)}`, 'DELETE');
+    if (!result.ok) throw new Error(await responseError(result, 'Could not delete conversation'));
+    if (activeConversation?.id === conversation.id) activeConversation = null;
+    await loadSavedConversations();
+    renderActiveConversation();
+    setConversationStatus('Conversation deleted');
+  } catch (error) {
+    setConversationStatus(error.message || 'Could not delete conversation', true);
+  }
+}
+
+function exportConversation(format) {
+  if (!activeConversation?.id) return;
+  const path = `/dashboard/api/chats/${encodeURIComponent(activeConversation.id)}/export?format=${format}`;
+  const link = element('a');
+  link.href = path;
+  link.click();
+}
+
+function setConversationBusy(busy) {
+  conversationBusy = busy;
+  conversationTitle.disabled = busy;
+  systemInstruction.disabled = busy;
+  conversationModel.disabled = busy || !chatModels.length;
+  conversationPrompt.disabled = busy;
+  sendConversationButton.disabled = busy;
+  newChatButton.disabled = busy || !chatModels.length;
+  stopGenerationButton.hidden = !busy;
+  updateConversationExportButtons();
+}
+
+function conversationStreamDelta(chunk) {
+  if (chunk?.error) {
+    const message = typeof chunk.error === 'string' ? chunk.error : chunk.error.message;
+    throw new Error(message || 'The provider returned a streaming error.');
+  }
+  return chunk?.choices?.[0]?.delta?.content;
+}
+
+async function streamConversationResponse(result, assistant, responseNode) {
+  if (!result.body) throw new Error('The upstream returned an empty response stream.');
+  const reader = result.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+    let boundary;
+    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+      const rawEvent = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const delta = conversationStreamDelta(parseSSEEvent(rawEvent));
+      if (typeof delta === 'string') {
+        assistant.content += delta;
+        responseNode.append(document.createTextNode(delta));
+        conversationMessages.scrollTop = conversationMessages.scrollHeight;
+      }
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) {
+    const delta = conversationStreamDelta(parseSSEEvent(buffer));
+    if (typeof delta === 'string') {
+      assistant.content += delta;
+      responseNode.append(document.createTextNode(delta));
+    }
+  }
+}
+
+async function sendConversationMessage(event) {
+  event.preventDefault();
+  const content = conversationPrompt.value.trim();
+  const model = conversationModel.value;
+  if (!content || !model || conversationBusy) return;
+
+  try {
+    if (!activeConversation?.id) await createConversation();
+    activeConversation.title = conversationTitle.value.trim() || 'New conversation';
+    if (activeConversation.title === 'New conversation') {
+      activeConversation.title = content.split('\n')[0].slice(0, 60) || 'New conversation';
+      conversationTitle.value = activeConversation.title;
+    }
+    activeConversation.system_instruction = systemInstruction.value;
+    activeConversation.model = model;
+    activeConversation.messages.push({ role: 'user', content, model, created_at: new Date().toISOString() });
+    conversationPrompt.value = '';
+    await saveCurrentConversation();
+
+    const assistant = { role: 'assistant', content: '', model, created_at: new Date().toISOString() };
+    activeConversation.messages.push(assistant);
+    renderConversationMessages();
+    const responseNode = conversationMessages.lastElementChild.querySelector('.conversation-message-text');
+    const messages = [];
+    if (activeConversation.system_instruction.trim()) {
+      messages.push({ role: 'system', content: activeConversation.system_instruction });
+    }
+    for (const message of activeConversation.messages.slice(0, -1)) {
+      messages.push({ role: message.role, content: message.content });
+    }
+
+    setConversationBusy(true);
+    setConversationStatus('Waiting for model…');
+    generationController = new AbortController();
+    const result = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ model, messages, stream: true }),
+      signal: generationController.signal,
+    });
+    if (!result.ok) throw new Error(await responseError(result, `Request returned ${result.status}`));
+    await streamConversationResponse(result, assistant, responseNode);
+    setConversationStatus(assistant.content ? 'Response complete' : 'The model returned no text');
+    await loadRequests();
+  } catch (error) {
+    if (error.name === 'AbortError') setConversationStatus('Generation stopped');
+    else setConversationStatus(error.message || 'The request could not be completed', true);
+  } finally {
+    generationController = null;
+    if (activeConversation?.messages?.at(-1)?.role === 'assistant' && !activeConversation.messages.at(-1).content) {
+      activeConversation.messages.pop();
+      renderConversationMessages();
+    }
+    try {
+      await saveCurrentConversation();
+    } catch (error) {
+      setConversationStatus(error.message || 'Could not save conversation', true);
+    }
+    setConversationBusy(false);
+  }
+}
+
 document.querySelector('#refresh-models').addEventListener('click', loadModels);
 document.querySelector('#refresh-requests').addEventListener('click', loadRequests);
 requestRange.addEventListener('change', loadRequests);
@@ -1049,6 +1420,14 @@ healthRefresh.addEventListener('click', checkProviders);
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
 presetForm.addEventListener('submit', savePreset);
 presetCancelButton.addEventListener('click', resetPresetForm);
+newChatButton.addEventListener('click', createNewConversation);
+conversationForm.addEventListener('submit', sendConversationMessage);
+stopGenerationButton.addEventListener('click', () => generationController?.abort());
+conversationTitle.addEventListener('change', saveConversationFields);
+systemInstruction.addEventListener('change', saveConversationFields);
+conversationModel.addEventListener('change', saveConversationFields);
+exportChatMarkdownButton.addEventListener('click', () => exportConversation('markdown'));
+exportChatJSONButton.addEventListener('click', () => exportConversation('json'));
 document.querySelectorAll('.health-filter').forEach((button) => button.addEventListener('click', () => {
   const group = button.dataset.filter;
   healthFilters[group] = button.dataset.value;
@@ -1061,6 +1440,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadSavedConversations();
 loadRoutePreviewOptions();
 loadPresets();
 loadRequests();
