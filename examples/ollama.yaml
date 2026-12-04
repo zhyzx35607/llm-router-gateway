@@ -1,0 +1,10 @@
+server:
+  address: ":8080"
+
+providers:
+  - name: ollama
+    base_url: http://127.0.0.1:11434/v1
+    api_key: ""
+    models:
+      - alias: local
+        model: qwen2.5:7b

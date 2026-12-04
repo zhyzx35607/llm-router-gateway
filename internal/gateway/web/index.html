@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Model gateway</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script src="/dashboard.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Model gateway home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
+        </a>
+        <div class="topbar-tools">
+          <a class="health-link" href="#route-preview">Route preview</a>
+          <a class="health-link" href="#model-presets">Model presets</a>
+          <a class="health-link" href="#provider-health">Provider health</a>
+          <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+        </div>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">OpenAI-compatible router</p>
+          <h1>One endpoint.<br><span>Every model.</span></h1>
+          <p class="intro-copy">Try a configured model and see what the gateway sends upstream.</p>
+        </div>
+        <div class="endpoint-card">
+          <span class="endpoint-label">API endpoint</span>
+          <code>POST <b>/v1/chat/completions</b></code>
+          <span class="endpoint-note">Use the alias as your model name</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="Model playground">
+        <div class="playground panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Playground</p>
+              <h2>Start a conversation</h2>
+            </div>
+            <label class="stream-toggle" for="stream-mode">
+              <input id="stream-mode" type="checkbox" checked>
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>Stream</span>
+            </label>
+          </div>
+
+          <form id="chat-form">
+            <label class="field-label" for="model-select">Model alias</label>
+            <div class="model-row">
+              <select id="model-select" name="model" required disabled>
+                <option value="">Loading models…</option>
+              </select>
+              <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="Refresh model list" title="Refresh models">↻</button>
+            </div>
+
+            <div class="image-attachment">
+              <div class="image-picker-row">
+                <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+                <button id="attach-image" class="image-picker" type="button">Attach image</button>
+                <span class="image-hint">Vision model · PNG, JPEG, GIF, WebP · up to 5 MB</span>
+              </div>
+              <div id="image-preview" class="image-preview" hidden>
+                <img id="image-preview-img" alt="Selected image preview">
+                <div class="image-preview-details">
+                  <span id="image-name" class="image-name"></span>
+                  <button id="remove-image" class="text-button" type="button">Remove</button>
+                </div>
+              </div>
+            </div>
+
+            <label class="field-label prompt-label" for="prompt">Your message</label>
+            <textarea id="prompt" name="prompt" rows="4" placeholder="Ask a question…" required></textarea>
+            <div class="composer-footer">
+              <span id="chat-status" class="chat-status" role="status" aria-live="polite">Ready when you are</span>
+              <div class="composer-actions">
+                <button class="copy-request-button" id="copy-request" type="button" disabled>Copy curl</button>
+                <button class="copy-request-button" id="export-request" type="button" disabled>Export payload</button>
+                <button class="send-button" id="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
+              </div>
+            </div>
+          </form>
+
+          <section class="response-wrap" aria-live="polite" aria-label="Model response">
+            <div class="response-heading">
+              <span class="response-dot" aria-hidden="true"></span>
+              <span>Response</span>
+              <span id="response-meta" class="response-meta"></span>
+              <span id="response-time" class="response-time" aria-label="Elapsed time"></span>
+            </div>
+            <div id="response" class="response-content"><span class="response-placeholder">Your response will appear here.</span></div>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="panel models-panel">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">Configuration</p><h2>Available models</h2></div>
+              <span class="count-pill" id="model-count">—</span>
+            </div>
+            <div id="model-list" class="model-list"><p class="empty-state">Loading configured aliases…</p></div>
+          </section>
+
+          <section class="panel info-panel">
+            <span class="info-glyph" aria-hidden="true">↗</span>
+            <h2>Bring your own client</h2>
+            <p>Point any OpenAI-compatible app to this gateway and choose a configured alias in the <code>model</code> field.</p>
+            <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="route-preview panel" id="route-preview" aria-label="Route preview">
+        <div class="panel-heading route-preview-heading">
+          <div>
+            <p class="eyebrow">Before you send</p>
+            <h2>Route preview</h2>
+            <p class="route-preview-intro">Check the selected provider and fallback order without contacting a provider.</p>
+          </div>
+        </div>
+        <form id="route-preview-form" class="route-preview-form">
+          <div class="route-preview-fields">
+            <div>
+              <label class="field-label" for="route-preview-model">Requested model</label>
+              <input id="route-preview-model" name="model" list="route-preview-models" placeholder="budget" autocomplete="off" required>
+              <datalist id="route-preview-models"></datalist>
+            </div>
+            <div>
+              <label class="field-label" for="route-preview-profile">Routing profile</label>
+              <select id="route-preview-profile" name="router_profile">
+                <option value="">Direct model selection</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label route-preview-message-label" for="route-preview-message">Representative message</label>
+          <textarea id="route-preview-message" name="message" rows="3" required>Hello!</textarea>
+          <div class="route-preview-actions">
+            <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">Preview uses the current routing configuration.</span>
+            <div class="route-preview-buttons">
+              <button class="copy-request-button" id="copy-route-preview-request" type="button" disabled>Copy curl</button>
+              <button class="send-button" id="preview-route-button" type="submit"><span>Preview route</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+        </form>
+        <section id="route-preview-result" class="route-preview-result" aria-live="polite" hidden>
+          <div class="route-preview-outcome">
+            <div>
+              <span class="route-preview-label">Matched rule</span>
+              <strong id="route-preview-rule">—</strong>
+            </div>
+            <div>
+              <span class="route-preview-label">Selected route</span>
+              <strong id="route-preview-selected">—</strong>
+              <span id="route-preview-upstream" class="route-preview-upstream"></span>
+            </div>
+          </div>
+          <div class="route-preview-fallback-wrap">
+            <span class="route-preview-label">Fallback path</span>
+            <ol id="route-preview-fallback" class="route-preview-fallback"></ol>
+          </div>
+          <div class="route-preview-request-wrap">
+            <span class="route-preview-label">Request details</span>
+            <pre id="route-preview-curl" class="route-preview-curl"></pre>
+          </div>
+        </section>
+      </section>
+
+      <section class="model-presets panel" id="model-presets" aria-label="Model presets">
+        <div class="panel-heading presets-heading">
+          <div>
+            <p class="eyebrow">Reusable defaults</p>
+            <h2>Model presets</h2>
+            <p class="presets-intro">Give a configured model a name your app can use, with temperature and output-token defaults.</p>
+          </div>
+        </div>
+        <p id="preset-message" class="preset-message" role="status" aria-live="polite"></p>
+        <div class="presets-layout">
+          <form id="preset-form" class="preset-form">
+            <div class="preset-form-heading">
+              <h3 id="preset-form-title">Create a preset</h3>
+              <button id="preset-cancel" class="text-button" type="button" hidden>Cancel edit</button>
+            </div>
+            <label class="field-label" for="preset-name">Preset name</label>
+            <input id="preset-name" name="name" type="text" placeholder="writing-fast" autocomplete="off" required>
+
+            <label class="field-label" for="preset-provider">Provider</label>
+            <select id="preset-provider" name="provider" required disabled>
+              <option value="">Loading configured models…</option>
+            </select>
+
+            <label class="field-label" for="preset-model">Configured model alias</label>
+            <select id="preset-model" name="model" required disabled>
+              <option value="">Choose a provider first</option>
+            </select>
+
+            <div class="preset-defaults">
+              <div>
+                <label class="field-label" for="preset-temperature">Temperature</label>
+                <input id="preset-temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
+              </div>
+              <div>
+                <label class="field-label" for="preset-max-tokens">Max output tokens</label>
+                <input id="preset-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
+              </div>
+            </div>
+            <button id="preset-save" class="send-button preset-save" type="submit" disabled><span>Create preset</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="preset-list-wrap">
+            <div class="preset-list-heading">
+              <h3>Saved presets</h3>
+              <span id="preset-count" class="count-pill">—</span>
+            </div>
+            <div id="preset-list" class="preset-list"><p class="empty-state">Loading saved presets…</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="provider-health panel" id="provider-health" aria-label="Provider health board">
+        <div class="panel-heading health-heading">
+          <div><p class="eyebrow">Live checks</p><h2>Provider health</h2><p class="health-intro">Reachability, response time, and capabilities for configured models.</p></div>
+          <button id="refresh-provider-health" class="text-button health-refresh" type="button">Run checks <span aria-hidden="true">↻</span></button>
+        </div>
+        <div class="health-summary" aria-label="Model availability summary">
+          <div><strong id="health-provider-count">—</strong><span>Providers</span></div>
+          <div><strong id="health-healthy-count">—</strong><span>Healthy</span></div>
+          <div><strong id="health-degraded-count">—</strong><span>Degraded</span></div>
+          <div><strong id="health-unavailable-count">—</strong><span>Unavailable</span></div>
+        </div>
+        <div class="health-toolbar">
+          <div class="health-filters" aria-label="Filter models by status">
+            <span>Status</span>
+            <button class="health-filter active" type="button" data-filter="status" data-value="all" aria-pressed="true">All</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="healthy" aria-pressed="false">Healthy</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="degraded" aria-pressed="false">Degraded</button>
+            <button class="health-filter" type="button" data-filter="status" data-value="unavailable" aria-pressed="false">Unavailable</button>
+          </div>
+          <div class="health-filters" aria-label="Filter models by capability">
+            <span>Capability</span>
+            <button class="health-filter active" type="button" data-filter="capability" data-value="all" aria-pressed="true">All</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="text" aria-pressed="false">Text</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="vision" aria-pressed="false">Vision</button>
+            <button class="health-filter" type="button" data-filter="capability" data-value="tools" aria-pressed="false">Tools</button>
+          </div>
+          <span id="health-last-checked" class="health-last-checked">Last checked: never</span>
+        </div>
+        <p id="health-message" class="health-message" role="status" aria-live="polite"></p>
+        <div id="provider-health-list" class="provider-health-list"></div>
+      </section>
+
+      <section class="activity panel" aria-label="Recent requests">
+        <div class="panel-heading activity-heading">
+          <div><p class="eyebrow">Gateway activity</p><h2>Recent requests</h2></div>
+          <div class="activity-tools">
+            <span id="request-count" class="activity-count">Waiting for requests</span>
+            <label class="range-filter" for="request-range">Time range</label>
+            <select id="request-range" aria-label="Request time range">
+              <option value="1h">1 hour</option>
+              <option value="24h" selected>24 hours</option>
+              <option value="7d">7 days</option>
+              <option value="all">All</option>
+            </select>
+            <button id="refresh-requests" class="text-button" type="button">Refresh <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+        <div class="requests-table-wrap">
+          <table class="requests-table">
+            <thead><tr><th>Time</th><th>Profile</th><th>Request model</th><th>Provider</th><th>Routed model</th><th>Latency</th><th>Tokens</th><th>Est. cost</th><th>Fallback</th><th>Status</th><th></th></tr></thead>
+            <tbody id="requests-body"><tr><td colspan="11" class="table-empty">No requests yet. Send a message to get started.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="footer"><span>Local and cloud models, through one OpenAI-compatible API.</span><span id="last-updated"> </span></footer>
+    </main>
+  </body>
+</html>
