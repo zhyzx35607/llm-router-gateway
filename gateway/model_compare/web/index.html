@@ -1,3 +1,96 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Model comparison</title>
-<body><h1>Model comparison</h1><p>Dashboard is loading.</p></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Model comparison</title>
+    <link rel="stylesheet" href="/app.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Model comparison home">
+        <span class="brand-mark" aria-hidden="true">↗</span>
+        <span>MODEL <b>COMPARISON</b></span>
+      </a>
+      <div class="top-label">SAME PROMPT <i aria-hidden="true"></i> PARALLEL RESPONSES</div>
+    </header>
+
+    <main>
+      <section class="intro" aria-labelledby="page-title">
+        <div>
+          <p class="eyebrow">MODEL EVALUATION</p>
+          <h1 id="page-title">Compare models on <span>one prompt.</span></h1>
+          <p class="lede">Stream responses side by side with latency, token usage, and estimated cost.</p>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <section class="panel setup" aria-labelledby="models-heading">
+          <div class="panel-heading">
+            <div>
+              <h2 id="models-heading">Choose models</h2>
+              <p>Select at least two configured models.</p>
+            </div>
+          </div>
+          <div class="model-actions">
+            <span id="model-count" aria-live="polite">Loading models…</span>
+            <button id="select-all" class="text-button" type="button" hidden>Select all</button>
+          </div>
+          <div id="models" class="model-list" aria-describedby="model-error"></div>
+          <p id="model-error" class="inline-error" role="alert" hidden></p>
+        </section>
+
+        <section class="panel prompt-panel" aria-labelledby="prompt-heading">
+          <div class="panel-heading">
+            <div>
+              <h2 id="prompt-heading">Write a prompt</h2>
+              <p>The same prompt and optional images go to every selected model.</p>
+            </div>
+          </div>
+          <form id="compare-form">
+            <label class="sr-only" for="prompt">Prompt</label>
+            <textarea id="prompt" name="prompt" placeholder="What would you like the models to answer?" required></textarea>
+            <div class="composer-footer">
+              <div class="attachment-area">
+                <label class="attach-button" for="images"><span aria-hidden="true">＋</span>Add images</label>
+                <input class="sr-only" id="images" name="images" type="file" accept="image/*" multiple>
+              </div>
+              <span id="prompt-count" class="hint">0 characters</span>
+            </div>
+            <div id="image-list" class="image-list" aria-label="Attached images" hidden></div>
+            <div class="run-row">
+              <div class="run-note"><span class="live-dot" aria-hidden="true"></span><span id="run-status" role="status" aria-live="polite">Choose models and enter a prompt</span></div>
+              <button id="run-button" class="primary-button" type="submit" disabled>
+                <span>Compare responses</span><span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <section class="results-section" aria-labelledby="results-heading">
+        <div class="results-heading">
+          <div>
+            <p class="eyebrow">SIDE-BY-SIDE RESULTS</p>
+            <h2 id="results-heading">Responses</h2>
+          </div>
+          <div class="result-tools">
+            <span id="result-summary" class="hint" aria-live="polite">Results will appear here.</span>
+            <button id="download-md" class="secondary-button" type="button" disabled>Download Markdown</button>
+            <button id="download-json" class="secondary-button" type="button" disabled>Download JSON</button>
+          </div>
+        </div>
+        <div id="results" class="results-grid">
+          <div class="empty-state">
+            <span class="empty-icon" aria-hidden="true">↗</span>
+            <p>Choose models and submit a prompt to compare responses.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer><span>MODEL COMPARISON</span><span>Responses stream as they arrive</span></footer>
+  </body>
+</html>
