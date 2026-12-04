@@ -1,0 +1,34 @@
+{
+  "models": [
+    {
+      "id": "fixture-fast",
+      "name": "Fixture Fast",
+      "provider": "fixture",
+      "route": "local/fixture-fast",
+      "style": "fast",
+      "delay_ms": 25,
+      "input_cost_per_million": 0.1,
+      "output_cost_per_million": 0.2
+    },
+    {
+      "id": "fixture-balanced",
+      "name": "Fixture Balanced",
+      "provider": "fixture",
+      "route": "local/fixture-balanced",
+      "style": "balanced",
+      "delay_ms": 60,
+      "input_cost_per_million": 0.5,
+      "output_cost_per_million": 1.5
+    },
+    {
+      "id": "fixture-reasoning",
+      "name": "Fixture Reasoning",
+      "provider": "fixture",
+      "route": "local/fixture-reasoning",
+      "style": "reasoning",
+      "delay_ms": 110,
+      "input_cost_per_million": 1.5,
+      "output_cost_per_million": 4.0
+    }
+  ]
+}
