@@ -17,6 +17,7 @@
         </a>
         <div class="topbar-tools">
           <a class="health-link" href="#chat-workspace">Chat</a>
+          <a class="health-link" href="#prompt-batches">Prompt batches</a>
           <a class="health-link" href="#playground">Playground</a>
           <a class="health-link" href="#route-preview">Route preview</a>
           <a class="health-link" href="#model-presets">Model presets</a>
@@ -81,6 +82,68 @@
             </div>
           </form>
         </div>
+      </section>
+
+      <section class="prompt-batches panel" id="prompt-batches" aria-label="Prompt batches">
+        <div class="panel-heading batch-heading">
+          <div>
+            <p class="eyebrow">Run a spreadsheet</p>
+            <h2>Prompt batches</h2>
+            <p class="batch-intro">Upload prompts, inspect exactly what will be sent, then save and download the answers.</p>
+          </div>
+        </div>
+        <div class="batch-layout">
+          <form id="batch-form" class="batch-form">
+            <label class="field-label" for="batch-file">CSV file</label>
+            <input id="batch-file" type="file" accept=".csv,text/csv" required>
+            <div class="batch-map-fields">
+              <div>
+                <label class="field-label" for="batch-prompt-column">Prompt column</label>
+                <select id="batch-prompt-column" required disabled><option value="">Choose a CSV first</option></select>
+              </div>
+              <div>
+                <label class="field-label" for="batch-id-column">Identifier column</label>
+                <select id="batch-id-column" disabled><option value="">Use row number</option></select>
+              </div>
+            </div>
+            <label class="field-label" for="batch-model">Configured model</label>
+            <select id="batch-model" required disabled><option value="">Loading configured models…</option></select>
+            <label class="field-label" for="batch-name">Batch name <span class="batch-optional">optional</span></label>
+            <input id="batch-name" type="text" maxlength="120" placeholder="Product questions">
+            <p id="batch-message" class="batch-message" role="status" aria-live="polite">Choose a CSV file to map its columns.</p>
+            <button id="batch-run" class="send-button" type="submit" disabled><span>Run batch</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="batch-preview-wrap">
+            <div class="batch-preview-heading"><h3>Prompt preview</h3><span id="batch-preview-count" class="count-pill">No rows</span></div>
+            <div class="batch-preview-table-wrap">
+              <table class="batch-table">
+                <thead><tr><th>Row</th><th>Identifier</th><th>Exact prompt to send</th></tr></thead>
+                <tbody id="batch-preview-body"><tr><td class="batch-empty" colspan="3">Choose a CSV file to inspect its prompts.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="batch-saved">
+          <div class="batch-saved-heading"><div><p class="eyebrow">Saved runs</p><h3>Batch history</h3></div><button id="refresh-batches" class="text-button" type="button">Refresh <span aria-hidden="true">↻</span></button></div>
+          <div id="batch-list" class="batch-list"><p class="batch-empty-note">Loading saved batches…</p></div>
+        </div>
+        <section id="batch-results" class="batch-results" aria-label="Batch results" hidden>
+          <div class="batch-results-heading">
+            <div><p class="eyebrow">Saved batch</p><h3 id="batch-results-title">Batch results</h3><p id="batch-results-meta" class="batch-results-meta"></p></div>
+            <div class="batch-result-actions">
+              <button id="batch-rerun" class="text-button" type="button" disabled>Rerun selected unsuccessful</button>
+              <a id="batch-export-csv" class="batch-download" href="#">CSV</a>
+              <a id="batch-export-jsonl" class="batch-download" href="#">JSONL</a>
+            </div>
+          </div>
+          <p id="batch-results-message" class="batch-message" role="status" aria-live="polite"></p>
+          <div class="batch-results-table-wrap">
+            <table class="batch-table batch-result-table">
+              <thead><tr><th><span class="visually-hidden">Select unsuccessful rows</span></th><th>Identifier</th><th>Status</th><th>Elapsed</th><th>Tokens</th><th>Est. cost</th><th>Prompt and response</th></tr></thead>
+              <tbody id="batch-results-body"><tr><td class="batch-empty" colspan="7">Select a saved batch to inspect its answers.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </section>
 
       <section class="workspace" id="playground" aria-label="Model playground">

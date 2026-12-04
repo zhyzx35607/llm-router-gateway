@@ -9,17 +9,19 @@ import (
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Address         string
-	Providers       []Provider
-	RoutingProfiles []routingpolicies.Profile
-	PresetStore     *model_presets.Store
-	ChatStore       *chat_workspace.Store
+	Address          string
+	Providers        []Provider
+	RoutingProfiles  []routingpolicies.Profile
+	PresetStore      *model_presets.Store
+	ChatStore        *chat_workspace.Store
+	PromptBatchStore *prompt_batches.Store
 }
 
 type Provider struct {
@@ -45,6 +47,7 @@ type fileConfig struct {
 	RoutingProfiles string     `yaml:"routing_profiles"`
 	ModelPresets    string     `yaml:"model_presets"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
+	PromptBatches   string     `yaml:"prompt_batches"`
 }
 
 type Model struct {
@@ -143,7 +146,18 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("open chat workspace: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats}, nil
+	promptBatchesPath := raw.PromptBatches
+	if promptBatchesPath == "" {
+		promptBatchesPath = "prompt-batches.json"
+	}
+	if !filepath.IsAbs(promptBatchesPath) {
+		promptBatchesPath = filepath.Join(filepath.Dir(path), promptBatchesPath)
+	}
+	promptBatches, err := prompt_batches.Open(promptBatchesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open prompt batches: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches}, nil
 }
 
 func (c Config) Models() []Model {

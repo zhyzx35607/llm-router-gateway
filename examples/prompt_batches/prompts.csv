@@ -1,0 +1,3 @@
+case_id,prompt,category
+alpha-74,"Reply with exactly the token PROMPT_BATCH_ALPHA_74.",control
+beta-31,"Reply with exactly the token PROMPT_BATCH_BETA_31.",control
