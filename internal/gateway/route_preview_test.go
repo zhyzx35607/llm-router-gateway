@@ -1,0 +1,51 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+)
+
+func TestRoutePreviewAPIReturnsRouteWithoutCallingProviders(t *testing.T) {
+	server := httptest.NewServer(New(Config{
+		Providers: []Provider{
+			{Name: "public", BaseURL: "http://127.0.0.1:1/v1", Models: []ModelConfig{{Alias: "budget", Model: "demo-budget-model"}}},
+			{Name: "private", BaseURL: "http://127.0.0.1:1/v1", Models: []ModelConfig{{Alias: "rapid", Model: "demo-fast-model"}}},
+		},
+		RoutingProfiles: []routingpolicies.Profile{{Name: "fast", ModelPriorities: []string{"rapid", "budget"}}},
+	}))
+	defer server.Close()
+
+	response, err := http.Post(server.URL+"/dashboard/api/route-preview", "application/json", strings.NewReader(`{"model":"budget","router_profile":"fast","messages":[{"role":"user","content":"hello"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("preview returned %s", response.Status)
+	}
+
+	var result struct {
+		Selected struct {
+			Provider string `json:"provider"`
+			Model    string `json:"model"`
+		} `json:"selected"`
+		Fallback []struct {
+			Provider string `json:"provider"`
+			Model    string `json:"model"`
+		} `json:"fallback"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected.Provider != "private" || result.Selected.Model != "rapid" {
+		t.Fatalf("unexpected route: %+v", result.Selected)
+	}
+	if len(result.Fallback) != 1 || result.Fallback[0].Provider != "public" || result.Fallback[0].Model != "budget" {
+		t.Fatalf("unexpected fallback: %+v", result.Fallback)
+	}
+}

@@ -1,0 +1,460 @@
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+)
+
+func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("upstream path = %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("authorization header = %q", r.Header.Get("Authorization"))
+		}
+		var request struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+		}
+		if request.Model != "upstream-model" {
+			t.Errorf("upstream model = %q", request.Model)
+		}
+		if len(request.Messages) != 1 || request.Messages[0].Content != "hello" {
+			t.Errorf("text-only message changed: %+v", request.Messages)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"hello"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`)
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "test-key")))
+	defer server.Close()
+
+	models, err := http.Get(server.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer models.Body.Close()
+	var modelList struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(models.Body).Decode(&modelList); err != nil {
+		t.Fatal(err)
+	}
+	if len(modelList.Data) != 1 || modelList.Data[0].ID != "local" {
+		t.Fatalf("model aliases = %+v", modelList.Data)
+	}
+
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","messages":[{"role":"user","content":"hello"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseBody, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(responseBody), `"content":"hello"`) {
+		t.Fatalf("chat response = %d %s", response.StatusCode, responseBody)
+	}
+
+	requests, err := http.Get(server.URL + "/api/requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requests.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(requests.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 1 || history.Requests[0].Content != "hello" {
+		t.Fatalf("request history = %+v", history.Requests)
+	}
+	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 3 {
+		t.Fatalf("reported usage = %+v", history.Requests[0].Usage)
+	}
+	if strings.Contains(history.Requests[0].Upstream, "test-key") {
+		t.Fatalf("upstream metadata exposed a credential: %q", history.Requests[0].Upstream)
+	}
+}
+
+func TestVisionImageContentPassesThroughAndStreamsText(t *testing.T) {
+	var forwarded map[string]json.RawMessage
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&forwarded); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"A red mug is beside a note.\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "")
+	config.Providers[0].Models[0].Capabilities.Vision = true
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	const requestBody = `{"model":"local","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"What is in this picture?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8=","detail":"auto"}}]}]}`
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(requestBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseBody, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(responseBody), "A red mug is beside a note.") {
+		t.Fatalf("vision stream response = %d %s", response.StatusCode, responseBody)
+	}
+
+	var forwardedMessages []struct {
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			ImageURL struct {
+				URL    string `json:"url"`
+				Detail string `json:"detail"`
+			} `json:"image_url"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(forwarded["messages"], &forwardedMessages); err != nil {
+		t.Fatal(err)
+	}
+	if len(forwardedMessages) != 1 || len(forwardedMessages[0].Content) != 2 {
+		t.Fatalf("forwarded multimodal message = %+v", forwardedMessages)
+	}
+	image := forwardedMessages[0].Content[1]
+	if image.Type != "image_url" || image.ImageURL.URL != "data:image/png;base64,aGVsbG8=" || image.ImageURL.Detail != "auto" {
+		t.Fatalf("forwarded image content changed: %+v", image)
+	}
+	var model string
+	if err := json.Unmarshal(forwarded["model"], &model); err != nil || model != "upstream-model" {
+		t.Fatalf("upstream model = %q, error %v", model, err)
+	}
+
+	modelsResponse, err := http.Get(server.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer modelsResponse.Body.Close()
+	var models struct {
+		Data []struct {
+			ID           string                       `json:"id"`
+			Capabilities provider_health.Capabilities `json:"capabilities"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(modelsResponse.Body).Decode(&models); err != nil {
+		t.Fatal(err)
+	}
+	if len(models.Data) != 1 || models.Data[0].ID != "local" || !models.Data[0].Capabilities.Vision {
+		t.Fatalf("configured model capabilities = %+v", models.Data)
+	}
+}
+
+func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
+	var forwarded []map[string]json.RawMessage
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+		}
+		var model string
+		_ = json.Unmarshal(input["model"], &model)
+		if model != "upstream-model" {
+			t.Errorf("upstream model = %q", model)
+		}
+		forwarded = append(forwarded, input)
+		writeTestCompletion(w, "preset")
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "")
+	config.PresetStore = model_presets.NewMemory()
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	created, err := http.Post(server.URL+"/dashboard/api/model-presets", "application/json", strings.NewReader(`{"name":"writing-fast","provider":"test-upstream","model":"local","temperature":0.7,"max_tokens":80}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(created.Body)
+		created.Body.Close()
+		t.Fatalf("create preset returned %d: %s", created.StatusCode, body)
+	}
+	created.Body.Close()
+
+	post := func(body string) {
+		t.Helper()
+		response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("completion returned %d", response.StatusCode)
+		}
+	}
+	post(`{"model":"writing-fast","messages":[]}`)
+	post(`{"model":"writing-fast","messages":[],"temperature":0.2,"max_completion_tokens":12}`)
+	post(`{"model":"local","messages":[]}`)
+
+	if len(forwarded) != 3 {
+		t.Fatalf("upstream calls = %d, want 3", len(forwarded))
+	}
+	if got := forwarded[0]; string(got["temperature"]) != "0.7" || string(got["max_tokens"]) != "80" {
+		t.Fatalf("preset defaults = temperature %s, max_tokens %s", got["temperature"], got["max_tokens"])
+	}
+	if got := forwarded[1]; string(got["temperature"]) != "0.2" || string(got["max_completion_tokens"]) != "12" {
+		t.Fatalf("explicit preset overrides = %#v", got)
+	}
+	if _, exists := forwarded[1]["max_tokens"]; exists {
+		t.Fatal("preset default max_tokens replaced explicit max_completion_tokens")
+	}
+	if got := forwarded[2]; string(got["model"]) != `"upstream-model"` {
+		t.Fatalf("direct alias route changed: %s", got["model"])
+	}
+
+	response, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 3 || history.Requests[0].RequestedModel != "local" || history.Requests[2].RequestedModel != "writing-fast" || history.Requests[2].UpstreamModel != "upstream-model" {
+		t.Fatalf("request records = %+v", history.Requests)
+	}
+}
+
+func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode stream request: %v", err)
+		}
+		if !request.StreamOptions.IncludeUsage {
+			t.Error("upstream request did not ask for streamed usage")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"rain\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"bow\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamBody, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(streamBody), "data: [DONE]") {
+		t.Fatalf("stream response = %d %s", response.StatusCode, streamBody)
+	}
+
+	requests, err := http.Get(server.URL + "/api/requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requests.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(requests.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 1 || history.Requests[0].Content != "rainbow" {
+		t.Fatalf("stream request history = %+v", history.Requests)
+	}
+	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 6 {
+		t.Fatalf("stream usage = %+v", history.Requests[0].Usage)
+	}
+}
+
+func TestRoutingProfilesRecordProviderCostAndFallback(t *testing.T) {
+	var failPublic atomic.Bool
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode public request: %v", err)
+		}
+		if _, exists := request["router_profile"]; exists {
+			t.Error("router_profile was forwarded to the provider")
+		}
+		if failPublic.Load() {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeTestCompletion(w, "public")
+	}))
+	defer public.Close()
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode private request: %v", err)
+		}
+		if request.Model != "fast-upstream" && request.Model != "backup-upstream" {
+			t.Errorf("private upstream model = %q", request.Model)
+		}
+		writeTestCompletion(w, "private")
+	}))
+	defer private.Close()
+
+	config := Config{
+		Providers: []Provider{
+			{Name: "public", BaseURL: public.URL + "/v1", Models: []ModelConfig{{Alias: "budget", Model: "budget-upstream", InputCostPer1KTokens: costRate(0.1), OutputCostPer1KTokens: costRate(0.2)}}},
+			{Name: "private", BaseURL: private.URL + "/v1", Models: []ModelConfig{
+				{Alias: "rapid", Model: "fast-upstream", InputCostPer1KTokens: costRate(0.01), OutputCostPer1KTokens: costRate(0.02)},
+				{Alias: "budget", Model: "backup-upstream", InputCostPer1KTokens: costRate(0.05), OutputCostPer1KTokens: costRate(0.1)},
+			}},
+		},
+		RoutingProfiles: []routingpolicies.Profile{
+			{Name: "cheap", ModelPriorities: []string{"budget", "rapid"}},
+			{Name: "fast", ModelPriorities: []string{"rapid", "budget"}},
+		},
+	}
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	modelResponse, err := http.Get(server.URL + "/dashboard/api/model-presets/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modelPayload struct {
+		Models []struct {
+			ID       string `json:"id"`
+			Provider string `json:"provider"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(modelResponse.Body).Decode(&modelPayload); err != nil {
+		t.Fatal(err)
+	}
+	modelResponse.Body.Close()
+	if len(modelPayload.Models) != 3 {
+		t.Fatalf("dashboard configured model choices = %+v", modelPayload.Models)
+	}
+	providersForBudget := map[string]bool{}
+	for _, model := range modelPayload.Models {
+		if model.ID == "budget" {
+			providersForBudget[model.Provider] = true
+		}
+	}
+	if !providersForBudget["public"] || !providersForBudget["private"] {
+		t.Fatalf("dashboard lost provider choices for a shared alias: %+v", modelPayload.Models)
+	}
+
+	postProfileRequest(t, server.URL, `{"model":"budget","router_profile":"fast"}`, "cheap")
+	postProfileRequest(t, server.URL, `{"model":"budget","router_profile":"fast"}`, "")
+	failPublic.Store(true)
+	postProfileRequest(t, server.URL, `{"model":"budget"}`, "cheap")
+
+	response, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || len(history.Requests) != 3 {
+		t.Fatalf("history status=%d requests=%+v", response.StatusCode, history.Requests)
+	}
+	if got := history.Requests[2]; got.Profile != "cheap" || got.Provider != "public" || got.Model != "budget" || got.StatusCode != http.StatusOK || got.EstimatedCostUSD == nil || *got.EstimatedCostUSD <= 0 {
+		t.Fatalf("header-selected request = %+v", got)
+	}
+	if got := history.Requests[1]; got.Profile != "fast" || got.Provider != "private" || got.Model != "rapid" || got.EstimatedCostUSD == nil || *got.EstimatedCostUSD <= 0 {
+		t.Fatalf("body-selected request = %+v", got)
+	}
+	if got := history.Requests[0]; got.Profile != "cheap" || got.Provider != "private" || got.Model != "budget" || !got.Fallback || got.StatusCode != http.StatusOK {
+		t.Fatalf("fallback request = %+v", got)
+	}
+	fallbacks := 0
+	for _, request := range history.Requests {
+		if request.Fallback {
+			fallbacks++
+		}
+	}
+	if fallbacks != 1 {
+		t.Fatalf("fallback count = %d, want 1", fallbacks)
+	}
+
+	if _, err := time.Parse(time.RFC3339Nano, history.Requests[0].CreatedAt); err != nil {
+		t.Fatalf("request timestamp = %q: %v", history.Requests[0].CreatedAt, err)
+	}
+}
+
+func postProfileRequest(t *testing.T, serverURL, body, profile string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, serverURL+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if profile != "" {
+		request.Header.Set("X-Router-Profile", profile)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("profile request returned %d", response.StatusCode)
+	}
+}
+
+func writeTestCompletion(w http.ResponseWriter, provider string) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}`, provider)
+}
+
+func costRate(value float64) *float64 {
+	return &value
+}
+
+func testConfig(upstreamURL, apiKey string) Config {
+	return Config{
+		Address: ":8080",
+		Providers: []Provider{{
+			Name:    "test-upstream",
+			BaseURL: upstreamURL + "/v1",
+			APIKey:  apiKey,
+			Models:  []ModelConfig{{Alias: "local", Model: "upstream-model"}},
+		}},
+	}
+}

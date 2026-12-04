@@ -1,0 +1,17 @@
+{
+  "profiles": [
+    {
+      "name": "cheap",
+      "model_priorities": ["budget", "rapid"],
+      "budget_hint_usd": 0.001,
+      "latency_preference": "cost",
+      "excluded_providers": ["private"]
+    },
+    {
+      "name": "fast",
+      "model_priorities": ["rapid", "budget"],
+      "budget_hint_usd": 0.01,
+      "latency_preference": "low"
+    }
+  ]
+}
