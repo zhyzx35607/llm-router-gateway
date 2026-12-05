@@ -12,6 +12,8 @@ go run ./cmd/gateway -config gateway/model_compare/fixtures/config.json -addr 12
 
 Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) for the comparison dashboard. Select models, enter a prompt, and optionally attach images.
 
+To send one chat-completions request and copy a runnable curl command from the dashboard, see the [chat playground quickstart](docs/chat-playground-quickstart.md). Run `bash scripts/smoke-chat-playground.sh` for an end-to-end check against a local test provider.
+
 Run the same comparison from another terminal:
 
 ```sh

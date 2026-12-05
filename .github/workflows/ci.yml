@@ -15,12 +15,16 @@ jobs:
           cache: true
       - name: Check formatting
         run: |
-          unformatted="$(find . -name '*.go' -not -path './vendor/*' -print0 | xargs -0 -r gofmt -l)"
+          unformatted="$(find . -name '*.go' -not -path './vendor/*' -not -path './.tmp-verification/*' -print0 | xargs -0 -r gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf '%s\n' "$unformatted"
             exit 1
           fi
       - run: go vet ./...
       - run: go test ./...
+      - name: Check dashboard JavaScript
+        run: node --check internal/gateway/web/dashboard.js
+      - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-request-preview.sh
+      - run: bash scripts/smoke-chat-playground.sh
