@@ -85,8 +85,11 @@ textarea::placeholder { color: #66717c; }
 .response-wrap { margin-top: 22px; overflow: hidden; border: 1px solid #272e36; border-radius: 6px; background: #0c1014; }
 .response-heading { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: #aeb7bf; border-bottom: 1px solid #252b33; font: 10px var(--mono); }
 .response-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.response-model { color: #b9d98f; }
 .response-meta { margin-left: auto; color: #74808b; }
 .response-time { color: #aab4bd; white-space: nowrap; }
+.response-error { margin: 0; padding: 10px 13px; color: #efaa9b; border-bottom: 1px solid #49322e; background: #211513; font: 10px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.response-error[hidden] { display: none; }
 .response-content { min-height: 58px; max-height: 270px; overflow: auto; padding: 13px; color: #d0d7dc; font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .response-placeholder { color: #68727c; }
 .submitted-image { display: block; max-width: min(100%, 360px); max-height: 220px; margin: 0 0 12px; border: 1px solid #303740; border-radius: 5px; object-fit: contain; }
