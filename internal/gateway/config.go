@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,6 +26,7 @@ type Config struct {
 	ChatStore           *chat_workspace.Store
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
+	UsageCostsStore     *usage_costs.Store
 }
 
 type Provider struct {
@@ -34,11 +37,12 @@ type Provider struct {
 }
 
 type ModelConfig struct {
-	Alias                 string                       `yaml:"alias"`
-	Model                 string                       `yaml:"model"`
-	Capabilities          provider_health.Capabilities `yaml:"capabilities"`
-	InputCostPer1KTokens  *float64                     `yaml:"input_cost_per_1k_tokens"`
-	OutputCostPer1KTokens *float64                     `yaml:"output_cost_per_1k_tokens"`
+	Alias                      string                       `yaml:"alias"`
+	Model                      string                       `yaml:"model"`
+	Capabilities               provider_health.Capabilities `yaml:"capabilities"`
+	InputCostPer1KTokens       *float64                     `yaml:"input_cost_per_1k_tokens"`
+	OutputCostPer1KTokens      *float64                     `yaml:"output_cost_per_1k_tokens"`
+	CachedInputCostPer1KTokens *float64                     `yaml:"cached_input_cost_per_1k_tokens"`
 }
 
 type fileConfig struct {
@@ -51,6 +55,7 @@ type fileConfig struct {
 	ChatWorkspace   string     `yaml:"chat_workspace"`
 	PromptBatches   string     `yaml:"prompt_batches"`
 	PromptTemplates string     `yaml:"prompt_templates"`
+	UsageCosts      string     `yaml:"usage_costs"`
 }
 
 type Model struct {
@@ -98,9 +103,13 @@ func LoadConfig(path string) (Config, error) {
 			if strings.TrimSpace(model.Alias) == "" || strings.TrimSpace(model.Model) == "" {
 				return Config{}, fmt.Errorf("provider %q models require alias and model", provider.Name)
 			}
-			if (model.InputCostPer1KTokens != nil && *model.InputCostPer1KTokens < 0) ||
-				(model.OutputCostPer1KTokens != nil && *model.OutputCostPer1KTokens < 0) {
-				return Config{}, fmt.Errorf("provider %q model %q token costs cannot be negative", provider.Name, model.Alias)
+			for _, rate := range []*float64{model.InputCostPer1KTokens, model.OutputCostPer1KTokens, model.CachedInputCostPer1KTokens} {
+				if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
+					return Config{}, fmt.Errorf("provider %q model %q token costs must be finite and non-negative", provider.Name, model.Alias)
+				}
+			}
+			if model.CachedInputCostPer1KTokens != nil && (model.InputCostPer1KTokens == nil || model.OutputCostPer1KTokens == nil) {
+				return Config{}, fmt.Errorf("provider %q model %q cached input cost requires input and output costs", provider.Name, model.Alias)
 			}
 			if seenAliases[model.Alias] {
 				return Config{}, fmt.Errorf("model alias %q is configured more than once for provider %q", model.Alias, provider.Name)
@@ -174,7 +183,22 @@ func LoadConfig(path string) (Config, error) {
 	if err := promptTemplates.SeedExamples(); err != nil {
 		return Config{}, fmt.Errorf("seed prompt templates: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates}, nil
+	usageCostsPath := raw.UsageCosts
+	if usageCostsPath == "" {
+		usageCostsPath = "usage-costs.json"
+	}
+	if !filepath.IsAbs(usageCostsPath) {
+		usageCostsPath = filepath.Join(filepath.Dir(path), usageCostsPath)
+	}
+	usageCosts, err := usage_costs.Open(usageCostsPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open usage costs: %w", err)
+	}
+	if err := seedUsagePrices(usageCosts, raw.Providers); err != nil {
+		_ = usageCosts.Close()
+		return Config{}, fmt.Errorf("seed usage prices: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
 }
 
 func (c Config) Models() []Model {
@@ -187,4 +211,36 @@ func (c Config) Models() []Model {
 		}
 	}
 	return models
+}
+
+func seedUsagePrices(store *usage_costs.Store, providers []Provider) error {
+	prices := store.Prices()
+	for _, provider := range providers {
+		for _, model := range provider.Models {
+			if model.InputCostPer1KTokens == nil || model.OutputCostPer1KTokens == nil {
+				continue
+			}
+			exists := false
+			for _, price := range prices {
+				if price.Model == model.Alias && (price.Provider == "" || price.Provider == provider.Name) {
+					exists = true
+					break
+				}
+			}
+			if exists {
+				continue
+			}
+			price := usage_costs.Price{
+				Model: model.Alias, Provider: provider.Name,
+				InputUSDPer1K:       model.InputCostPer1KTokens,
+				OutputUSDPer1K:      model.OutputCostPer1KTokens,
+				CachedInputUSDPer1K: model.CachedInputCostPer1KTokens,
+			}
+			if err := store.SetPrice(price); err != nil {
+				return err
+			}
+			prices = append(prices, price)
+		}
+	}
+	return nil
 }

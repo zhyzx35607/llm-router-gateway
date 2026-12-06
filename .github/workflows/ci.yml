@@ -15,7 +15,7 @@ jobs:
           cache: true
       - name: Check formatting
         run: |
-          unformatted="$(find . -name '*.go' -not -path './vendor/*' -print0 | xargs -0 -r gofmt -l)"
+          unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' | xargs -0 -r gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf '%s\n' "$unformatted"
             exit 1
@@ -24,3 +24,4 @@ jobs:
       - run: go test ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-request-preview.sh
+      - run: bash scripts/smoke_usage_costs.sh

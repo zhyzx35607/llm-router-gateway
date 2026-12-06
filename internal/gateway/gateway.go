@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,15 +26,80 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
 //go:embed web/*
 var dashboardFiles embed.FS
 
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int  `json:"prompt_tokens,omitempty"`
+	CompletionTokens int  `json:"completion_tokens,omitempty"`
+	TotalTokens      int  `json:"total_tokens,omitempty"`
+	CachedTokens     *int `json:"cached_tokens,omitempty"`
+	inputKnown       bool
+	outputKnown      bool
+	totalKnown       bool
+}
+
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		PromptTokens         *int `json:"prompt_tokens"`
+		InputTokens          *int `json:"input_tokens"`
+		CompletionTokens     *int `json:"completion_tokens"`
+		OutputTokens         *int `json:"output_tokens"`
+		TotalTokens          *int `json:"total_tokens"`
+		CacheReadInputTokens *int `json:"cache_read_input_tokens"`
+		CachedInputTokens    *int `json:"cached_input_tokens"`
+		CachedTokens         *int `json:"cached_tokens"`
+		PromptTokensDetails  struct {
+			CachedTokens *int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		InputTokensDetails struct {
+			CachedTokens *int `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw.PromptTokens != nil {
+		u.PromptTokens, u.inputKnown = *raw.PromptTokens, true
+	} else if raw.InputTokens != nil {
+		u.PromptTokens, u.inputKnown = *raw.InputTokens, true
+	}
+	if raw.CompletionTokens != nil {
+		u.CompletionTokens, u.outputKnown = *raw.CompletionTokens, true
+	} else if raw.OutputTokens != nil {
+		u.CompletionTokens, u.outputKnown = *raw.OutputTokens, true
+	}
+	if raw.TotalTokens != nil {
+		u.TotalTokens, u.totalKnown = *raw.TotalTokens, true
+	}
+	for _, cached := range []*int{raw.PromptTokensDetails.CachedTokens, raw.InputTokensDetails.CachedTokens, raw.CacheReadInputTokens, raw.CachedInputTokens, raw.CachedTokens} {
+		if cached != nil {
+			value := *cached
+			u.CachedTokens = &value
+			break
+		}
+	}
+	return nil
+}
+
+func (u Usage) MarshalJSON() ([]byte, error) {
+	value := make(map[string]any, 4)
+	if u.inputKnown || u.PromptTokens != 0 {
+		value["prompt_tokens"] = u.PromptTokens
+	}
+	if u.outputKnown || u.CompletionTokens != 0 {
+		value["completion_tokens"] = u.CompletionTokens
+	}
+	if u.totalKnown || u.TotalTokens != 0 {
+		value["total_tokens"] = u.TotalTokens
+	}
+	if u.CachedTokens != nil {
+		value["cached_tokens"] = *u.CachedTokens
+	}
+	return json.Marshal(value)
 }
 
 type RequestRecord struct {
@@ -59,6 +127,7 @@ type Gateway struct {
 	chats            *chat_workspace.Store
 	promptBatches    *prompt_batches.Store
 	promptTemplates  *prompt_templates.Store
+	usageCosts       *usage_costs.Store
 	previewProviders []route_preview.Provider
 	routingProfiles  []routingpolicies.Profile
 	client           *http.Client
@@ -84,6 +153,10 @@ func New(config Config) *Gateway {
 		config.PromptTemplateStore = prompt_templates.NewMemory()
 		_ = config.PromptTemplateStore.SeedExamples()
 	}
+	if config.UsageCostsStore == nil {
+		config.UsageCostsStore = usage_costs.NewMemory()
+	}
+	_ = seedUsagePrices(config.UsageCostsStore, config.Providers)
 	models := config.Models()
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
 	previewProviders := make([]route_preview.Provider, 0, len(config.Providers))
@@ -116,6 +189,7 @@ func New(config Config) *Gateway {
 		chats:            config.ChatStore,
 		promptBatches:    config.PromptBatchStore,
 		promptTemplates:  config.PromptTemplateStore,
+		usageCosts:       config.UsageCostsStore,
 		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
@@ -125,6 +199,12 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
+		g.handleUsageCosts(w, r)
+	case r.URL.Path == "/dashboard/api/usage-costs/prices":
+		g.handleUsageCostPrices(w, r)
+	case r.URL.Path == "/dashboard/api/usage-costs/export.csv" && r.Method == http.MethodGet:
+		g.handleUsageCostsExport(w, r)
 	case r.URL.Path == "/dashboard/api/route-preview":
 		g.handleRoutePreview(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
@@ -453,6 +533,119 @@ func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 }
 
+const usagePricingBasis = "所有费用均以 USD 估算，按当前保存的每千令牌单价回算所选日期；缓存输入单价未填写时按普通输入单价计算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。"
+
+func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	rows, err := g.usageCosts.Summary(from, to)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"currency":      "USD",
+		"pricing_basis": usagePricingBasis,
+		"prices":        g.usagePriceList(),
+		"days":          rows,
+	})
+}
+
+func (g *Gateway) usagePriceList() []usage_costs.Price {
+	prices := g.usageCosts.Prices()
+	byKey := make(map[string]usage_costs.Price, len(prices)+len(g.modelList))
+	for _, price := range prices {
+		byKey[price.Provider+"\x00"+price.Model] = price
+	}
+	for _, model := range g.modelList {
+		key := model.Provider.Name + "\x00" + model.Alias
+		if _, exists := byKey[key]; exists {
+			continue
+		}
+		if _, exists := byKey["\x00"+model.Alias]; exists {
+			continue
+		}
+		byKey[key] = usage_costs.Price{Model: model.Alias, Provider: model.Provider.Name}
+	}
+	result := make([]usage_costs.Price, 0, len(byKey))
+	for _, price := range byKey {
+		result = append(result, price)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Model == result[j].Model {
+			return result[i].Provider < result[j].Provider
+		}
+		return result[i].Model < result[j].Model
+	})
+	return result
+}
+
+func (g *Gateway) handleUsageCostPrices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", http.MethodPut)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var price usage_costs.Price
+	if err := json.NewDecoder(r.Body).Decode(&price); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无效的价格数据"})
+		return
+	}
+	price.Model = strings.TrimSpace(price.Model)
+	price.Provider = strings.TrimSpace(price.Provider)
+	configured := false
+	for _, model := range g.modelList {
+		if model.Alias == price.Model && (price.Provider == "" || model.Provider.Name == price.Provider) {
+			configured = true
+			break
+		}
+	}
+	if !configured {
+		for _, saved := range g.usageCosts.Prices() {
+			if saved.Model == price.Model && saved.Provider == price.Provider {
+				configured = true
+				break
+			}
+		}
+	}
+	if !configured {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "模型未配置"})
+		return
+	}
+	if (price.InputUSDPer1K == nil) != (price.OutputUSDPer1K == nil) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "输入和输出单价必须同时填写，或同时留空以清除价格"})
+		return
+	}
+	if price.InputUSDPer1K == nil && price.CachedInputUSDPer1K != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "填写缓存单价前请先填写输入和输出单价"})
+		return
+	}
+	for _, rate := range []*float64{price.InputUSDPer1K, price.OutputUSDPer1K, price.CachedInputUSDPer1K} {
+		if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "单价必须是有限的非负数字。"})
+			return
+		}
+	}
+	if err := g.usageCosts.SetPrice(price); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存模型单价失败，请重试。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prices": g.usagePriceList()})
+}
+
+func (g *Gateway) handleUsageCostsExport(w http.ResponseWriter, r *http.Request) {
+	rows, err := g.usageCosts.Summary(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-costs.csv"; filename*=UTF-8''`+url.PathEscape("用量账单.csv"))
+	if err := usage_costs.WriteCSV(w, rows); err != nil {
+		log.Printf("write usage-cost CSV: %v", err)
+	}
+}
+
 func requestCutoff(timeRange string) (time.Time, error) {
 	switch timeRange {
 	case "", "all":
@@ -745,10 +938,22 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 	}
 	model := route.Model
 	var estimatedCost *float64
-	if usage != nil {
-		if inputRate, outputRate, configured := modelCosts(model); configured {
-			cost := (float64(usage.PromptTokens)*inputRate + float64(usage.CompletionTokens)*outputRate) / 1000
-			estimatedCost = &cost
+	if usage != nil && usage.inputKnown && usage.outputKnown {
+		if inputRate, outputRate, cachedInputRate, configured := modelCosts(model); configured {
+			cached := 0
+			if usage.CachedTokens != nil {
+				cached = *usage.CachedTokens
+			}
+			if usage.PromptTokens >= 0 && usage.CompletionTokens >= 0 && cached >= 0 && cached <= usage.PromptTokens {
+				inputCost := float64(usage.PromptTokens-cached) * inputRate
+				if cachedInputRate == nil {
+					inputCost += float64(cached) * inputRate
+				} else {
+					inputCost += float64(cached) * *cachedInputRate
+				}
+				cost := (inputCost + float64(usage.CompletionTokens)*outputRate) / 1000
+				estimatedCost = &cost
+			}
 		}
 	}
 	return RequestRecord{
@@ -770,16 +975,38 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 	}
 }
 
-func modelCosts(model Model) (inputRate, outputRate float64, configured bool) {
+func modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {
 	for _, modelConfig := range model.Provider.Models {
 		if modelConfig.Alias == model.Alias && modelConfig.InputCostPer1KTokens != nil && modelConfig.OutputCostPer1KTokens != nil {
-			return *modelConfig.InputCostPer1KTokens, *modelConfig.OutputCostPer1KTokens, true
+			return *modelConfig.InputCostPer1KTokens, *modelConfig.OutputCostPer1KTokens, modelConfig.CachedInputCostPer1KTokens, true
 		}
 	}
-	return 0, 0, false
+	return 0, 0, nil, false
 }
 
 func (g *Gateway) addRecord(record RequestRecord) {
+	var usage *usage_costs.Usage
+	if record.Usage != nil {
+		usage = &usage_costs.Usage{}
+		if record.Usage.inputKnown {
+			value := int64(record.Usage.PromptTokens)
+			usage.InputTokens = &value
+		}
+		if record.Usage.outputKnown {
+			value := int64(record.Usage.CompletionTokens)
+			usage.OutputTokens = &value
+		}
+		if record.Usage.CachedTokens != nil {
+			value := int64(*record.Usage.CachedTokens)
+			usage.CachedInputTokens = &value
+		}
+	}
+	if err := g.usageCosts.Append(usage_costs.Record{
+		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
+		Provider: record.Provider, Usage: usage,
+	}); err != nil {
+		log.Printf("persist usage-cost record: %v", err)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.recent = append([]RequestRecord{record}, g.recent...)

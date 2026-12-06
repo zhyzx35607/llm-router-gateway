@@ -1,51 +1,101 @@
-# LLM Router Gateway
+# LLM 路由网关
 
-A small gateway and model comparison workspace. Send one prompt to several configured models, then compare their answers, route, provider, latency, token usage, and estimated cost in the dashboard or terminal.
+这是一个轻量级 OpenAI 兼容模型网关。应用只需连接一个接口，即可调用已配置的模型；仪表盘提供请求记录、模型路由、对话工作区和按日用量账单。
 
-## Try it locally
+## 功能
 
-Requires Go 1.22 or newer. Start the credential-free fixture gateway:
+- 通过 `POST /v1/chat/completions` 调用多个上游模型，并支持路由策略与故障回退。
+- 在仪表盘中查看请求状态、令牌用量、延迟和估算费用。
+- 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
+- 管理对话、提示词模板、批量提示词、模型预设、路由预览和上游健康状态。
+- 提供命令行批量请求和模型对比工具。
+
+## 安装与一键启动
+
+需要 Go 1.22 或更新版本。先在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。
+
+若本机已运行 Ollama，并已下载示例配置中的模型，可直接启动：
 
 ```sh
-go run ./cmd/gateway -config gateway/model_compare/fixtures/config.json -addr 127.0.0.1:8080
+go run ./cmd/llm-router --config examples/ollama.yaml
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) for the comparison dashboard. Select models, enter a prompt, and optionally attach images.
-
-Run the same comparison from another terminal:
+打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/) 使用仪表盘。网关提供 OpenAI 兼容接口：
 
 ```sh
-go run ./cmd/model-compare --url http://127.0.0.1:8080 --models fixture-fast,fixture-balanced,fixture-reasoning --prompt 'Explain caching in one paragraph' --format markdown
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
 
-Use `--format json` for machine-readable results. Repeat `--image path/to/file.png` to attach images from the CLI. The included fixture models need no API keys and provide deterministic local responses for trying the workflow.
+要快速体验无需外部模型服务的对比工作区，可运行内置演示：
 
-## Run a prompt batch
+```sh
+go run ./cmd/gateway -config gateway/model_compare/fixtures/config.json -addr 127.0.0.1:8081
+```
 
-With a running `llm-router` configured with a provider, map the CSV columns and save both export formats:
+随后在浏览器打开 [http://127.0.0.1:8081/](http://127.0.0.1:8081/)。该演示用于试用模型对比界面，不会记录真实上游用量。
+
+## 用量账单
+
+在主网关仪表盘的“用量账单”中选择日期范围，可按日和模型查看输入令牌、输出令牌、缓存输入令牌、请求数和估算费用，也可下载 CSV。默认费用币种为美元（USD）。
+
+单价按每千令牌填写。`input_cost_per_1k_tokens` 和 `output_cost_per_1k_tokens` 可在网关 YAML 中配置；首次启动时会用它们初始化对应模型的账单价格，之后可直接在页面修改并保存。可选的缓存输入单价 `cached_input_cost_per_1k_tokens` 为空时，缓存令牌按普通输入单价计算。每条用量记录的费用按以下口径估算：
+
+```text
+((输入令牌 - 缓存输入令牌) × 输入单价
+ + 缓存输入令牌 × 缓存输入单价
+ + 输出令牌 × 输出单价) ÷ 1000
+```
+
+未单独填写缓存输入单价时，第二项使用输入单价。页面明确按当前保存的单价重新计算所选日期内的历史费用；网关不代表上游账单，实际扣费可能因供应商计费规则、折扣、上下文计费方式或缺失用量而不同。
+
+网关会记录上游响应提供的令牌用量，并按 UTC 日期汇总。上游未返回用量的请求显示“用量未知”，不会记成零令牌或零费用；历史记录中缺失的字段也不会从请求内容推算补齐。缓存令牌仅在上游提供时单独统计。账单从启用用量记录后开始累积；启用前的请求不会补录。价格保存在配置指定的 JSON 文件中，用量记录保存在同目录的 JSONL 文件中，默认分别为配置文件所在目录下的 `usage-costs.json` 与 `usage-costs.jsonl`。
+
+配置示例：
+
+```yaml
+usage_costs: usage-costs.json
+
+providers:
+  - name: openai
+    base_url: https://api.openai.com/v1
+    api_key: "${OPENAI_API_KEY}"
+    models:
+      - alias: gpt
+        model: gpt-4.1-mini
+        input_cost_per_1k_tokens: 0.0004
+        output_cost_per_1k_tokens: 0.0016
+        # 可选；不填写时缓存输入按输入单价估算
+        cached_input_cost_per_1k_tokens: 0.0001
+```
+
+只配置了输入或输出其中一项时，网关不会据此推定完整请求费用；在页面补齐需要的价格后，账单会按保存的价格重新计算。单价按模型别名和服务商保存；不同服务商使用同一别名时，可分别填写单价。
+
+## 批量请求
+
+将 CSV 中的提示词逐条发送到已配置的模型，并保存 CSV 与 JSONL 结果：
 
 ```sh
 go run ./cmd/llm-router batch \
   --url http://127.0.0.1:8080 \
   --input examples/prompt_batches/prompts.csv \
-  --model your-configured-alias \
+  --model local \
   --prompt-column prompt \
-  --id-column case_id \
   --csv-out answers.csv \
   --jsonl-out answers.jsonl
 ```
 
-The batch command verifies the model through `/v1/models` and sends each prompt through `/v1/chat/completions`. To retry only selected failed rows, pass the original input again with a previous CSV export and a comma-separated list of row IDs: `--rerun-unsuccessful --previous answers.csv --select alpha-74,beta-31`. Successful and unselected rows remain in the new exports.
+传入 `--id-column` 可保留输入文件中的行标识。要重试之前导出中失败的行，可再提供 `--rerun-unsuccessful --previous answers.csv`；也可用 `--select` 指定要重试的标识。
 
-Preview prompt size and configured cost before sending a request with [`gateway estimate`](docs/request-preview-quickstart.md). It reads a JSON conversation and local pricing metadata without contacting a model.
+## 检查
 
-## Development checks
+运行 Go 格式与测试检查，并执行用量账单端到端验收：
 
 ```sh
 go test ./...
 go vet ./...
-bash scripts/smoke-model-compare.sh
-bash scripts/smoke-request-preview.sh
+bash scripts/smoke_usage_costs.sh
 ```
 
-To verify batch answers against a real configured provider, set `PROMPT_BATCH_URL` and `PROMPT_BATCH_MODEL` to a running gateway and run `bash scripts/smoke-prompt-batches.sh`. The batch smoke deliberately requires that live gateway; fixture and demo providers are not end-to-end provider verification.
+账单验收脚本会启动真实网关进程和本地 OpenAI 兼容测试上游，分别发送普通与流式请求，检查请求统计、按当前单价汇总结果和 CSV 导出。其他演示脚本位于 `scripts/` 目录。

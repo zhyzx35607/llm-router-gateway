@@ -23,6 +23,7 @@
           <a class="health-link" href="#route-preview">Route preview</a>
           <a class="health-link" href="#model-presets">Model presets</a>
           <a class="health-link" href="#provider-health">Provider health</a>
+          <a class="health-link" href="#usage-costs">用量账单</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
         </div>
       </header>
@@ -469,6 +470,55 @@
             <thead><tr><th>Time</th><th>Profile</th><th>Request model</th><th>Provider</th><th>Routed model</th><th>Latency</th><th>Tokens</th><th>Est. cost</th><th>Fallback</th><th>Status</th><th></th></tr></thead>
             <tbody id="requests-body"><tr><td colspan="11" class="table-empty">No requests yet. Send a message to get started.</td></tr></tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="usage-costs panel" id="usage-costs" aria-label="用量账单">
+        <div class="panel-heading usage-heading">
+          <div>
+            <p class="eyebrow">费用统计</p>
+            <h2>用量账单</h2>
+            <p class="usage-intro">按 UTC 日期和模型汇总输入、输出与缓存令牌，并用你填写的单价估算费用。币种：美元（USD）。</p>
+          </div>
+          <div class="usage-actions">
+            <button id="usage-export" class="text-button" type="button">下载 CSV</button>
+            <button id="usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+
+        <div class="usage-summary" aria-label="费用概览">
+          <div><span>今天</span><strong id="usage-today-cost">—</strong><small id="usage-today-detail">等待统计</small></div>
+          <div><span>本月</span><strong id="usage-month-cost">—</strong><small id="usage-month-detail">等待统计</small></div>
+          <div><span>所选日期</span><strong id="usage-range-cost">—</strong><small id="usage-range-detail">等待统计</small></div>
+        </div>
+
+        <div class="usage-filters">
+          <label for="usage-from">开始日期</label>
+          <input id="usage-from" type="date">
+          <label for="usage-to">结束日期</label>
+          <input id="usage-to" type="date">
+          <button id="usage-apply" class="text-button" type="button">筛选日期</button>
+        </div>
+        <p id="usage-message" class="usage-message" role="status" aria-live="polite"></p>
+        <p id="usage-pricing-basis" class="usage-pricing-basis">费用按当前填写的单价回算；缓存单价留空时按输入单价计。</p>
+
+        <div class="usage-table-wrap">
+          <table class="usage-table">
+            <thead><tr><th>日期</th><th>模型</th><th>输入令牌</th><th>输出令牌</th><th>缓存输入</th><th>请求数</th><th>用量未知</th><th>估算费用（USD）</th></tr></thead>
+            <tbody id="usage-summary-body"><tr><td class="table-empty" colspan="8">正在加载用量账单…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="usage-prices">
+          <div class="usage-prices-heading">
+            <div><h3>模型单价</h3><p>每 1,000 个令牌的价格；留空表示未设置。缓存输入单价可选。</p></div>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table price-table">
+              <thead><tr><th>模型</th><th>输入单价（USD / 1K）</th><th>输出单价（USD / 1K）</th><th>缓存输入单价（USD / 1K）</th><th></th></tr></thead>
+              <tbody id="usage-prices-body"><tr><td class="table-empty" colspan="5">正在加载模型单价…</td></tr></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
