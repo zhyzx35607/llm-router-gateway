@@ -207,6 +207,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleUsageCostsExport(w, r)
 	case r.URL.Path == "/dashboard/api/route-preview":
 		g.handleRoutePreview(w, r)
+	case r.URL.Path == "/dashboard/api/model-compare/models":
+		g.handleModelCompareModels(w, r)
+	case r.URL.Path == "/dashboard/api/model-compare/run":
+		g.handleModelCompareRun(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
@@ -235,6 +239,162 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.handleDashboard(w, r)
 	}
+}
+
+type modelCompareOption struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	Alias         string `json:"alias"`
+	UpstreamModel string `json:"upstream_model"`
+}
+
+func modelCompareID(model Model) string {
+	return url.QueryEscape(model.Provider.Name) + "/" + url.QueryEscape(model.Alias)
+}
+
+func (g *Gateway) handleModelCompareModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
+		return
+	}
+	models := make([]modelCompareOption, 0, len(g.modelList))
+	for _, model := range g.modelList {
+		models = append(models, modelCompareOption{
+			ID: modelCompareID(model), Name: model.Alias, Provider: model.Provider.Name,
+			Alias: model.Alias, UpstreamModel: model.Model,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+}
+
+type modelCompareRunRequest struct {
+	ModelID      string `json:"model_id"`
+	Prompt       string `json:"prompt"`
+	SystemPrompt string `json:"system_prompt,omitempty"`
+}
+
+type modelCompareResult struct {
+	ModelID       string `json:"model_id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	Alias         string `json:"alias"`
+	UpstreamModel string `json:"upstream_model"`
+	LatencyMS     int64  `json:"latency_ms"`
+	Response      string `json:"response"`
+	Error         string `json:"error,omitempty"`
+}
+
+func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input modelCompareRunRequest
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
+		return
+	}
+	if strings.TrimSpace(input.Prompt) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入要对照的问题"})
+		return
+	}
+	var selected *Model
+	for i := range g.modelList {
+		if modelCompareID(g.modelList[i]) == input.ModelID {
+			selected = &g.modelList[i]
+			break
+		}
+	}
+	if selected == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择已配置的模型"})
+		return
+	}
+
+	started := time.Now()
+	result := modelCompareResult{
+		ModelID: input.ModelID, Name: selected.Alias, Provider: selected.Provider.Name,
+		Alias: selected.Alias, UpstreamModel: selected.Model,
+	}
+	messages := make([]map[string]string, 0, 2)
+	if strings.TrimSpace(input.SystemPrompt) != "" {
+		messages = append(messages, map[string]string{"role": "system", "content": input.SystemPrompt})
+	}
+	messages = append(messages, map[string]string{"role": "user", "content": input.Prompt})
+	body, err := json.Marshal(map[string]any{
+		"model": selected.Model, "messages": messages, "stream": false,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法生成模型请求"})
+		return
+	}
+	upstreamURL, err := completionURL(selected.Provider.BaseURL)
+	if err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = "上游地址无效"
+		g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+		writeJSON(w, http.StatusBadGateway, result)
+		return
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(body))
+	if err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = "无法创建上游请求"
+		g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+		writeJSON(w, http.StatusBadGateway, result)
+		return
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	if selected.Provider.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+selected.Provider.APIKey)
+	}
+	response, err := g.client.Do(request)
+	if err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = "上游请求失败，请检查网关连接和模型配置"
+		g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+		writeJSON(w, http.StatusBadGateway, result)
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "failed", response.StatusCode, nil, "", time.Since(started)))
+		writeJSON(w, http.StatusBadGateway, result)
+		return
+	}
+	var completion struct {
+		Usage   *Usage `json:"usage"`
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&completion); err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = "上游返回了无效响应"
+		g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+		writeJSON(w, http.StatusBadGateway, result)
+		return
+	}
+	if len(completion.Choices) > 0 {
+		result.Response = completion.Choices[0].Message.Content
+	}
+	result.LatencyMS = time.Since(started).Milliseconds()
+	g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "completed", response.StatusCode, completion.Usage, result.Response, time.Since(started)))
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {

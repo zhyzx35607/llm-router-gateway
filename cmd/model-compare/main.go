@@ -69,7 +69,7 @@ func (i *imagePaths) Set(value string) error {
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "model-compare:", err)
+		fmt.Fprintln(os.Stderr, "模型对照：", err)
 		os.Exit(1)
 	}
 }
@@ -77,17 +77,25 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("model-compare", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	baseURL := flags.String("url", "http://127.0.0.1:8080", "gateway base URL")
-	modelsText := flags.String("models", "", "comma-separated configured model IDs")
-	promptFlag := flags.String("prompt", "", "prompt to compare")
-	format := flags.String("format", "markdown", "output format: markdown or json")
+	baseURL := flags.String("url", "http://127.0.0.1:8080", "网关地址")
+	modelsText := flags.String("models", "", "逗号分隔的已配置模型名称")
+	promptFlag := flags.String("prompt", "", "要对照的问题")
+	format := flags.String("format", "markdown", "输出格式：markdown 或 json")
 	var imageFiles imagePaths
-	flags.Var(&imageFiles, "image", "image file to attach (repeatable)")
+	flags.Var(&imageFiles, "image", "附加图片文件，可重复指定")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: model-compare --models model-a,model-b [--prompt TEXT] [--format markdown|json] [--image FILE] [PROMPT]")
-		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "用法：model-compare --models 模型甲,模型乙 [--prompt 问题] [--format markdown|json] [--image 图片文件] [问题]")
+		flags.VisitAll(func(item *flag.Flag) {
+			defaultValue := ""
+			if item.DefValue != "" {
+				defaultValue = fmt.Sprintf("（默认值：%q）", item.DefValue)
+			}
+			fmt.Fprintf(stderr, "  -%s：%s %s\n", item.Name, item.Usage, defaultValue)
+		})
 	}
-	if err := flags.Parse(args); err != nil {
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 

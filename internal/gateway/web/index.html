@@ -6,7 +6,9 @@
     <meta name="color-scheme" content="dark">
     <title>Model gateway</title>
     <link rel="stylesheet" href="/dashboard.css">
+    <link rel="stylesheet" href="/model-compare.css">
     <script src="/dashboard.js" defer></script>
+    <script src="/model-compare.js" defer></script>
   </head>
   <body>
     <main class="shell">
@@ -16,6 +18,7 @@
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <div class="topbar-tools">
+          <a class="health-link" href="#model-compare">模型对照</a>
           <a class="health-link" href="#chat-workspace">Chat</a>
           <a class="health-link" href="#prompt-templates">Templates</a>
           <a class="health-link" href="#prompt-batches">Prompt batches</a>
@@ -38,6 +41,47 @@
           <span class="endpoint-label">API endpoint</span>
           <code>POST <b>/v1/chat/completions</b></code>
           <span class="endpoint-note">Use the alias as your model name</span>
+        </div>
+      </section>
+
+      <section class="model-compare panel" id="model-compare" aria-labelledby="model-compare-heading" lang="zh-CN">
+        <div class="panel-heading model-compare-heading">
+          <div>
+            <p class="eyebrow">多模型对照</p>
+            <h2 id="model-compare-heading">同一个问题，并排看回答</h2>
+            <p class="model-compare-intro">选择 2 到 3 个已配置模型，输入一次问题后同时发送。</p>
+          </div>
+          <button id="compare-export-markdown" class="text-button" type="button" disabled>保存为 Markdown</button>
+        </div>
+
+        <div class="model-compare-select-heading">
+          <span id="compare-models-label" class="field-label">选择模型</span>
+          <span id="compare-model-count" class="count-pill">正在加载模型…</span>
+        </div>
+        <div id="compare-models" class="compare-model-list" aria-labelledby="compare-models-label" aria-describedby="compare-model-status"></div>
+        <p id="compare-model-status" class="compare-status" role="status" aria-live="polite">正在读取网关中已配置的模型…</p>
+
+        <form id="model-compare-form" class="model-compare-form">
+          <label class="field-label" for="compare-system-prompt">系统提示 <span class="compare-optional">可选</span></label>
+          <textarea id="compare-system-prompt" rows="2" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
+          <label class="field-label compare-prompt-label" for="compare-prompt">共同问题</label>
+          <textarea id="compare-prompt" rows="4" placeholder="输入你想让模型回答的问题…" required></textarea>
+          <div class="model-compare-actions">
+            <span id="compare-run-status" class="compare-status" role="status" aria-live="polite">至少选择两个模型并输入问题。</span>
+            <button id="compare-run" class="send-button" type="submit" disabled><span>开始对照</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <div class="compare-results-heading">
+          <div>
+            <p class="eyebrow">回答结果</p>
+            <h3>模型回答</h3>
+          </div>
+          <span id="compare-results-summary" class="compare-status" aria-live="polite">提交问题后，回答会显示在这里。</span>
+        </div>
+        <pre id="compare-snapshot" class="compare-snapshot" hidden></pre>
+        <div id="compare-results" class="compare-results" aria-live="polite">
+          <div class="compare-empty">选择模型并提交问题，即可并排查看回答。</div>
         </div>
       </section>
 

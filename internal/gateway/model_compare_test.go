@@ -1,0 +1,120 @@
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T) {
+	const firstKey = "first-comparison-secret"
+	const secondKey = "second-comparison-secret"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Errorf("decode provider request: %v", err)
+			return
+		}
+		wantKey := firstKey
+		if input.Model == "second-upstream" {
+			wantKey = secondKey
+		}
+		if r.Header.Get("Authorization") != "Bearer "+wantKey {
+			t.Errorf("model %q authorization = %q", input.Model, r.Header.Get("Authorization"))
+		}
+		if input.Model == "first-upstream" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprint(w, "provider echoed "+firstKey)
+			return
+		}
+		if input.Model != "second-upstream" || input.Stream || len(input.Messages) != 2 ||
+			input.Messages[0].Role != "system" || input.Messages[0].Content != "Be concise" ||
+			input.Messages[1].Role != "user" || input.Messages[1].Content != "hello" {
+			t.Errorf("comparison provider request = %+v", input)
+		}
+		writeTestCompletion(w, "comparison answer")
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, firstKey)
+	config.Providers[0].Models[0] = ModelConfig{Alias: "shared", Model: "first-upstream"}
+	config.Providers = append(config.Providers, Provider{
+		Name: "other provider", BaseURL: upstream.URL + "/v1", APIKey: secondKey,
+		Models: []ModelConfig{{Alias: "shared", Model: "second-upstream"}},
+	})
+	gateway := New(config)
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	modelsResponse, err := http.Get(server.URL + "/dashboard/api/model-compare/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modelList struct {
+		Models []modelCompareOption `json:"models"`
+	}
+	if err := json.NewDecoder(modelsResponse.Body).Decode(&modelList); err != nil {
+		t.Fatal(err)
+	}
+	modelsResponse.Body.Close()
+	if modelsResponse.StatusCode != http.StatusOK || len(modelList.Models) != 2 {
+		t.Fatalf("comparison models = %d (%d)", len(modelList.Models), modelsResponse.StatusCode)
+	}
+	firstID, secondID := modelCompareID(gateway.modelList[0]), modelCompareID(gateway.modelList[1])
+	if firstID == secondID || modelList.Models[0].ID != firstID || modelList.Models[1].ID != secondID ||
+		modelList.Models[1].Name != "shared" || modelList.Models[1].Provider != "other provider" || modelList.Models[1].UpstreamModel != "second-upstream" {
+		t.Fatalf("comparison model options = %+v", modelList.Models)
+	}
+
+	request := func(modelID, prompt string) (*http.Response, modelCompareResult) {
+		t.Helper()
+		body := fmt.Sprintf(`{"model_id":%q,"prompt":%q,"system_prompt":"Be concise"}`, modelID, prompt)
+		response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result modelCompareResult
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			response.Body.Close()
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response, result
+	}
+	successResponse, success := request(secondID, "hello")
+	if successResponse.StatusCode != http.StatusOK || success.ModelID != secondID || success.Provider != "other provider" ||
+		success.UpstreamModel != "second-upstream" || success.Response != "comparison answer" || success.Error != "" {
+		t.Fatalf("comparison result = %+v (HTTP %d)", success, successResponse.StatusCode)
+	}
+	failureResponse, failure := request(firstID, "fail")
+	if failureResponse.StatusCode != http.StatusBadGateway || failure.ModelID != firstID || failure.Error != "上游返回 HTTP 401" ||
+		strings.Contains(failure.Error, firstKey) || strings.Contains(failure.Error, "provider echoed") {
+		t.Fatalf("comparison failure = %+v (HTTP %d)", failure, failureResponse.StatusCode)
+	}
+
+	recordsResponse, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recordsResponse.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(recordsResponse.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 2 || history.Requests[0].Status != "failed" || history.Requests[0].Provider != "test-upstream" ||
+		history.Requests[1].Status != "completed" || history.Requests[1].UpstreamModel != "second-upstream" || history.Requests[1].Content != "comparison answer" {
+		t.Fatalf("comparison request history = %+v", history.Requests)
+	}
+}
