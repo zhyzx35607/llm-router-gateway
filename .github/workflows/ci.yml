@@ -22,6 +22,9 @@ jobs:
           fi
       - run: go vet ./...
       - run: go test ./...
+      - name: Check dashboard JavaScript
+        run: node --check internal/gateway/web/dashboard.js
+      - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke_usage_costs.sh

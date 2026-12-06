@@ -7,8 +7,10 @@ const requestRange = document.querySelector('#request-range');
 const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
 const response = document.querySelector('#response');
+const responseModel = document.querySelector('#response-model');
 const responseMeta = document.querySelector('#response-meta');
 const responseTime = document.querySelector('#response-time');
+const responseErrorPanel = document.querySelector('#response-error');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
 const copyRequestButton = document.querySelector('#copy-request');
@@ -1688,8 +1690,11 @@ async function sendMessage(event) {
   response.replaceChildren();
   appendSubmittedImage(submittedImage);
   response.append(element('span', 'response-placeholder', 'Waiting for response…'));
+  responseModel.textContent = `Model ${request.model}`;
   responseMeta.textContent = '';
   responseTime.textContent = '';
+  responseErrorPanel.textContent = '';
+  responseErrorPanel.hidden = true;
   const stream = request.stream;
 
   try {
@@ -1719,7 +1724,9 @@ async function sendMessage(event) {
     responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
     response.replaceChildren();
     appendSubmittedImage(submittedImage);
-    response.append(element('span', 'response-placeholder', error.message || 'The request could not be completed.'));
+    response.append(element('span', 'response-placeholder', 'The request failed. See the error above.'));
+    responseErrorPanel.textContent = error.message || 'The request could not be completed.';
+    responseErrorPanel.hidden = false;
     setChatStatus('Request failed', true);
     console.error('Chat request failed:', error);
     await loadRequests();
