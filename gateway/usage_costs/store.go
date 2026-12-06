@@ -46,6 +46,7 @@ type Price struct {
 // not zero. UnknownUsageRequests and UnpricedRequests explain missing costs.
 type DailyModel struct {
 	Date                 string   `json:"date"`
+	Provider             string   `json:"provider,omitempty"`
 	Model                string   `json:"model"`
 	Requests             int      `json:"requests"`
 	InputTokens          *int64   `json:"input_tokens"`
@@ -240,10 +241,10 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 		if (!start.IsZero() && date.Before(start)) || (!end.IsZero() && date.After(end)) {
 			continue
 		}
-		key := day + "\x00" + record.Model
+		key := day + "\x00" + record.Provider + "\x00" + record.Model
 		row := byKey[key]
 		if row == nil {
-			row = &DailyModel{Date: day, Model: record.Model}
+			row = &DailyModel{Date: day, Provider: record.Provider, Model: record.Model}
 			byKey[key] = row
 		}
 		row.Requests++
@@ -295,6 +296,9 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Date == result[j].Date {
+			if result[i].Model == result[j].Model {
+				return result[i].Provider < result[j].Provider
+			}
 			return result[i].Model < result[j].Model
 		}
 		return result[i].Date < result[j].Date
@@ -336,7 +340,12 @@ func (s *Store) persistPrices(prices map[string]Price) error {
 	for _, price := range prices {
 		file.Prices = append(file.Prices, clonePrice(price))
 	}
-	sort.Slice(file.Prices, func(i, j int) bool { return file.Prices[i].Model < file.Prices[j].Model })
+	sort.Slice(file.Prices, func(i, j int) bool {
+		if file.Prices[i].Model == file.Prices[j].Model {
+			return file.Prices[i].Provider < file.Prices[j].Provider
+		}
+		return file.Prices[i].Model < file.Prices[j].Model
+	})
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode usage prices: %w", err)

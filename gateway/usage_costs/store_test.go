@@ -63,7 +63,41 @@ func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
 	if err := WriteCSV(&csv, rows); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(csv.String(), "用量未知请求") || !strings.Contains(csv.String(), "2026-12-06,beta,1,,,,,1,0") {
+	if !strings.Contains(csv.String(), "用量未知请求") || !strings.Contains(csv.String(), "2026-12-06,,beta,1,,,,,1,0") {
 		t.Fatalf("CSV should leave an unknown cost blank: %q", csv.String())
+	}
+}
+
+func TestSummarySeparatesProvidersWithTheSameModelAlias(t *testing.T) {
+	store := NewMemory()
+	in1, out1 := int64(100), int64(10)
+	in2, out2 := int64(100), int64(10)
+	for _, record := range []Record{
+		{ID: "first-provider", CreatedAt: "2026-12-06T10:00:00Z", Provider: "first", Model: "shared", Usage: &Usage{InputTokens: &in1, OutputTokens: &out1}},
+		{ID: "second-provider", CreatedAt: "2026-12-06T11:00:00Z", Provider: "second", Model: "shared", Usage: &Usage{InputTokens: &in2, OutputTokens: &out2}},
+	} {
+		if err := store.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstInput, firstOutput := 1.0, 2.0
+	secondInput, secondOutput := 3.0, 4.0
+	for _, price := range []Price{
+		{Provider: "first", Model: "shared", InputUSDPer1K: &firstInput, OutputUSDPer1K: &firstOutput},
+		{Provider: "second", Model: "shared", InputUSDPer1K: &secondInput, OutputUSDPer1K: &secondOutput},
+	} {
+		if err := store.SetPrice(price); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.Summary("2026-12-06", "2026-12-06")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Provider != "first" || rows[1].Provider != "second" {
+		t.Fatalf("same-alias requests should remain distinguishable by provider: %+v", rows)
+	}
+	if rows[0].EstimatedCostUSD == nil || math.Abs(*rows[0].EstimatedCostUSD-0.12) > 1e-12 || rows[1].EstimatedCostUSD == nil || math.Abs(*rows[1].EstimatedCostUSD-0.34) > 1e-12 {
+		t.Fatalf("provider-specific prices were not applied: %+v", rows)
 	}
 }

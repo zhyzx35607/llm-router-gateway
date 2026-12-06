@@ -1444,7 +1444,7 @@ function renderUsageRows(rows) {
     return;
   }
 
-  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.model || '').localeCompare(String(b.model || '')));
+  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.provider || '').localeCompare(String(b.provider || '')));
   for (const item of sorted) {
     const row = element('tr');
     row.append(element('td', 'usage-date', item.date || '—'));
