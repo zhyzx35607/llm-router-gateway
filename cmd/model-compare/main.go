@@ -101,17 +101,17 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	models := splitModels(*modelsText)
 	if len(models) == 0 {
-		return errors.New("provide at least one model with --models")
+		return errors.New("请通过 --models 至少指定一个模型")
 	}
 	prompt := strings.TrimSpace(*promptFlag)
 	if prompt == "" && flags.NArg() > 0 {
 		prompt = strings.TrimSpace(strings.Join(flags.Args(), " "))
 	}
 	if prompt == "" {
-		return errors.New("provide a prompt with --prompt or as a positional argument")
+		return errors.New("请通过 --prompt 或位置参数指定问题")
 	}
 	if *format != "markdown" && *format != "json" {
-		return fmt.Errorf("unsupported format %q (use markdown or json)", *format)
+		return fmt.Errorf("不支持输出格式 %q，请使用 markdown 或 json", *format)
 	}
 
 	images, err := readImages(imageFiles)
@@ -125,18 +125,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	endpoint := strings.TrimRight(*baseURL, "/") + "/api/model-compare"
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return fmt.Errorf("创建请求失败：%w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 10 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("contact gateway: %w", err)
+		return fmt.Errorf("连接网关失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return fmt.Errorf("gateway returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return fmt.Errorf("网关返回 %s：%s", resp.Status, strings.TrimSpace(string(body)))
 	}
 
 	results, err := readEvents(resp.Body)
@@ -144,20 +144,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(results) == 0 {
-		return errors.New("gateway completed without any model results")
+		return errors.New("网关已完成请求，但未返回模型结果")
 	}
 	if *format == "json" {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(output{Prompt: prompt, Results: results}); err != nil {
-			return fmt.Errorf("write JSON: %w", err)
+			return fmt.Errorf("写入 JSON 失败：%w", err)
 		}
 	} else if err := writeMarkdown(stdout, prompt, results); err != nil {
-		return fmt.Errorf("write Markdown: %w", err)
+		return fmt.Errorf("写入 Markdown 失败：%w", err)
 	}
 	for _, item := range results {
 		if item.Error != "" {
-			return fmt.Errorf("model %s failed: %s", item.Model, item.Error)
+			return fmt.Errorf("模型 %s 调用失败：%s", item.Model, item.Error)
 		}
 	}
 	return nil
@@ -181,7 +181,7 @@ func readImages(paths []string) ([]imageInput, error) {
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("read image %q: %w", path, err)
+			return nil, fmt.Errorf("读取图片 %q 失败：%w", path, err)
 		}
 		ext := strings.ToLower(filepath.Ext(path))
 		contentType := mime.TypeByExtension(ext)
@@ -206,12 +206,12 @@ func readEvents(body io.Reader) ([]result, error) {
 		if len(bytes.TrimSpace(line)) > 0 {
 			var item event
 			if decodeErr := json.Unmarshal(line, &item); decodeErr != nil {
-				return nil, fmt.Errorf("decode gateway event: %w", decodeErr)
+				return nil, fmt.Errorf("解析网关事件失败：%w", decodeErr)
 			}
 			switch item.Type {
 			case "result":
 				if item.Result == nil {
-					return nil, errors.New("gateway sent an empty result event")
+					return nil, errors.New("网关发送了空的结果事件")
 				}
 				results = append(results, *item.Result)
 			case "delta":
@@ -221,39 +221,39 @@ func readEvents(body io.Reader) ([]result, error) {
 				gotDone = true
 			case "error":
 				if item.Error == "" {
-					item.Error = "gateway comparison failed"
+					item.Error = "网关对照失败"
 				}
 				return nil, errors.New(item.Error)
 			default:
-				return nil, fmt.Errorf("unknown gateway event type %q", item.Type)
+				return nil, fmt.Errorf("未知的网关事件类型 %q", item.Type)
 			}
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
-				return nil, fmt.Errorf("read gateway response: %w", err)
+				return nil, fmt.Errorf("读取网关响应失败：%w", err)
 			}
 			break
 		}
 	}
 	if !gotDone {
-		return nil, errors.New("gateway stream ended before the done event")
+		return nil, errors.New("网关流在完成事件到达前结束")
 	}
 	return results, nil
 }
 
 func writeMarkdown(w io.Writer, prompt string, results []result) error {
-	if _, err := fmt.Fprintf(w, "# Model comparison\n\n**Prompt:** %s\n\n", prompt); err != nil {
+	if _, err := fmt.Fprintf(w, "# 模型对照\n\n**问题：** %s\n\n", prompt); err != nil {
 		return err
 	}
 	for i, item := range results {
 		if _, err := fmt.Fprintf(w, "## %s\n\n", item.Model); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "- Provider: %s\n- Route: %s\n- Latency: %d ms\n- Tokens: %d prompt + %d completion = %d total\n- Estimated cost: $%.8f\n\n", item.Provider, item.Route, item.LatencyMS, item.Usage.PromptTokens, item.Usage.CompletionTokens, item.Usage.TotalTokens, item.EstimatedCostUSD); err != nil {
+		if _, err := fmt.Fprintf(w, "- 服务商：%s\n- 路由：%s\n- 耗时：%d 毫秒\n- 令牌：输入 %d + 输出 %d = 合计 %d\n- 估算费用：$%.8f\n\n", item.Provider, item.Route, item.LatencyMS, item.Usage.PromptTokens, item.Usage.CompletionTokens, item.Usage.TotalTokens, item.EstimatedCostUSD); err != nil {
 			return err
 		}
 		if item.Error != "" {
-			if _, err := fmt.Fprintf(w, "**Error:** %s\n\n", item.Error); err != nil {
+			if _, err := fmt.Fprintf(w, "**错误：** %s\n\n", item.Error); err != nil {
 				return err
 			}
 		} else if _, err := fmt.Fprintf(w, "%s\n\n", item.Response); err != nil {

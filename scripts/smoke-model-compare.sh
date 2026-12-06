@@ -76,9 +76,9 @@ models="fixture-fast,fixture-balanced,fixture-reasoning"
 prompt="Explain why comparing language models on the same prompt is useful."
 "$tmp_dir/model-compare" --url "$base_url" --models "$models" --prompt "$prompt" --format markdown >"$tmp_dir/result.md"
 "$tmp_dir/model-compare" --url "$base_url" --models "$models" --prompt "$prompt" --format json >"$tmp_dir/result.json"
-grep -q '^# Model comparison' "$tmp_dir/result.md"
+grep -q '^# 模型对照' "$tmp_dir/result.md"
 grep -q 'fixture-fast' "$tmp_dir/result.md"
-grep -q 'Estimated cost:' "$tmp_dir/result.md"
+grep -q '估算费用：' "$tmp_dir/result.md"
 python3 - "$tmp_dir/result.json" <<'PY'
 import json
 import sys
@@ -97,4 +97,4 @@ for result in data["results"]:
     assert result["response"]
     assert not result.get("error"), result
 PY
-printf 'Model comparison smoke test passed.\n'
+printf '模型对照冒烟测试通过。\n'
