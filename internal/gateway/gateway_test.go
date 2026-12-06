@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,6 +94,33 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	}
 	if strings.Contains(history.Requests[0].Upstream, "test-key") {
 		t.Fatalf("upstream metadata exposed a credential: %q", history.Requests[0].Upstream)
+	}
+}
+
+func TestStreamPlaygroundIsMountedAtGatewayRoot(t *testing.T) {
+	server := httptest.NewServer(New(testConfig("http://127.0.0.1:1", "")))
+	defer server.Close()
+
+	for _, test := range []struct {
+		path        string
+		contentType string
+	}{
+		{path: "/stream-playground", contentType: "text/html"},
+		{path: "/stream-playground/", contentType: "text/html"},
+		{path: "/stream-playground/app.js", contentType: "text/javascript"},
+		{path: "/stream-playground/app.css", contentType: "text/css"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			response, err := http.Get(server.URL + test.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), test.contentType) {
+				body, _ := io.ReadAll(response.Body)
+				t.Fatalf("stream playground response = %d, %q, %s", response.StatusCode, response.Header.Get("Content-Type"), body)
+			}
+		})
 	}
 }
 
@@ -252,6 +281,7 @@ func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
+			Stream        bool `json:"stream"`
 			StreamOptions struct {
 				IncludeUsage bool `json:"include_usage"`
 			} `json:"stream_options"`
@@ -259,8 +289,8 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode stream request: %v", err)
 		}
-		if !request.StreamOptions.IncludeUsage {
-			t.Error("upstream request did not ask for streamed usage")
+		if !request.Stream || !request.StreamOptions.IncludeUsage {
+			t.Errorf("upstream stream options = stream %t, include_usage %t", request.Stream, request.StreamOptions.IncludeUsage)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"rain\"}}]}\n\n")
@@ -278,7 +308,7 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	}
 	streamBody, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(streamBody), "data: [DONE]") {
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(streamBody), `"content":"rain"`) || !strings.Contains(string(streamBody), `"content":"bow"`) || !strings.Contains(string(streamBody), `"total_tokens":6`) || !strings.Contains(string(streamBody), "data: [DONE]") {
 		t.Fatalf("stream response = %d %s", response.StatusCode, streamBody)
 	}
 
@@ -298,6 +328,45 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	}
 	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 6 {
 		t.Fatalf("stream usage = %+v", history.Requests[0].Usage)
+	}
+}
+
+func TestClosingStreamCancelsUpstreamRequest(t *testing.T) {
+	upstreamCanceled := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+		flusher.Flush()
+		<-r.Context().Done()
+		close(upstreamCanceled)
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(response.Body).ReadString('\n')
+	if err != nil || !strings.Contains(line, `"content":"first"`) {
+		response.Body.Close()
+		t.Fatalf("first streamed event = %q, error %v", line, err)
+	}
+	cancel()
+	_ = response.Body.Close()
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing the client stream did not cancel the upstream request")
 	}
 }
 

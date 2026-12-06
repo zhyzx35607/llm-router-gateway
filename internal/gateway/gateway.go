@@ -26,6 +26,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
@@ -199,6 +200,8 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
+		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/prices":
