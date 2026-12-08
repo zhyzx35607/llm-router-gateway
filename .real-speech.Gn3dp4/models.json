@@ -1,1 +1,0 @@
-{"data":[{"id":"speech-demo","object":"model","created":0,"owned_by":"openai","capabilities":{"text":false,"vision":false,"tools":false,"speech":true}}],"object":"list"}

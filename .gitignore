@@ -2,6 +2,7 @@
 /.factory-check/
 # Local verification output can include downloaded certificate material.
 /.tmp-verification/
+/.real-speech.*/
 /.smoke-*/
 /.playground-smoke.*/
 /.usage-cost-smoke.*/
