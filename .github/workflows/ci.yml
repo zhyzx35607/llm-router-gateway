@@ -30,3 +30,4 @@ jobs:
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke_usage_costs.sh
+      - run: bash scripts/smoke-speech-generation.sh

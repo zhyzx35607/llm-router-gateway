@@ -170,17 +170,82 @@ func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
 	}
 }
 
-func TestAudioSpeechRouteIsUnavailable(t *testing.T) {
-	server := httptest.NewServer(New(testConfig("http://127.0.0.1:1", "")))
+func TestSpeechRouteFiltersUnsupportedFallbackAndHonorsProviderHeader(t *testing.T) {
+	var defaultCalls, selectedCalls, unsupportedCalls atomic.Int32
+	defaultProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		defaultCalls.Add(1)
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+	}))
+	defer defaultProvider.Close()
+	selectedProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		selectedCalls.Add(1)
+		var input struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Errorf("decode speech request: %v", err)
+		}
+		if input.Model != "selected-tts" {
+			t.Errorf("upstream model = %q", input.Model)
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3sample"))
+	}))
+	defer selectedProvider.Close()
+	unsupportedProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unsupportedCalls.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3sample"))
+	}))
+	defer unsupportedProvider.Close()
+
+	config := Config{
+		Providers: []Provider{
+			{Name: "default", BaseURL: defaultProvider.URL + "/v1", Models: []ModelConfig{{Alias: "tts", Model: "default-tts", Capabilities: provider_health.Capabilities{Speech: true}}}},
+			{Name: "selected", BaseURL: selectedProvider.URL + "/v1", Models: []ModelConfig{{Alias: "tts", Model: "selected-tts", Capabilities: provider_health.Capabilities{Speech: true}}}},
+			{Name: "unsupported", BaseURL: unsupportedProvider.URL + "/v1", Models: []ModelConfig{{Alias: "tts", Model: "chat-only"}}},
+		},
+		RoutingProfiles: []routingpolicies.Profile{{Name: "speech", ModelPriorities: []string{"tts"}}},
+	}
+	server := httptest.NewServer(New(config))
 	defer server.Close()
 
-	response, err := http.Post(server.URL+"/v1/audio/speech", "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
+	postSpeech := func(provider, profile string) *http.Response {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/audio/speech", strings.NewReader(`{"model":"tts","input":"你好。","voice":"coral"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if provider != "" {
+			request.Header.Set("X-Router-Provider", provider)
+		}
+		if profile != "" {
+			request.Header.Set("X-Router-Profile", profile)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
 	}
+
+	response := postSpeech("", "speech")
+	body, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusNotFound {
-		t.Fatalf("speech route returned %d, want %d", response.StatusCode, http.StatusNotFound)
+	if response.StatusCode != http.StatusOK || string(body) != "ID3sample" {
+		t.Fatalf("profile speech response = %d %q", response.StatusCode, body)
+	}
+	if defaultCalls.Load() != 1 || selectedCalls.Load() != 1 || unsupportedCalls.Load() != 0 {
+		t.Fatalf("profile route calls = default %d, selected %d, unsupported %d", defaultCalls.Load(), selectedCalls.Load(), unsupportedCalls.Load())
+	}
+
+	response = postSpeech("selected", "")
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("provider-selected speech response = %s", response.Status)
+	}
+	if defaultCalls.Load() != 1 || selectedCalls.Load() != 2 || unsupportedCalls.Load() != 0 {
+		t.Fatalf("explicit provider calls = default %d, selected %d, unsupported %d", defaultCalls.Load(), selectedCalls.Load(), unsupportedCalls.Load())
 	}
 }
 

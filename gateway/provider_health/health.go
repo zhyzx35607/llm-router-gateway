@@ -21,6 +21,7 @@ type Capabilities struct {
 	Text   bool `json:"text"`
 	Vision bool `json:"vision"`
 	Tools  bool `json:"tools"`
+	Speech bool `json:"speech"`
 }
 
 // Model is the configured model identity used as probe input.

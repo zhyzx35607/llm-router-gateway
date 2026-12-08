@@ -27,6 +27,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
@@ -124,6 +125,7 @@ type RequestRecord struct {
 
 type Gateway struct {
 	audioTranscription http.Handler
+	speechGeneration   http.Handler
 	modelByProvider    map[string]map[string]Model
 	modelList          []Model
 	presets            *model_presets.Store
@@ -199,6 +201,7 @@ func New(config Config) *Gateway {
 		healthProviders:  healthProviders,
 	}
 	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
+	gateway.speechGeneration = speech_generation.NewHandler(gateway.resolveSpeechModels, gateway.client)
 	return gateway
 }
 
@@ -235,6 +238,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModels(w)
 	case r.URL.Path == "/v1/audio/transcriptions":
 		g.audioTranscription.ServeHTTP(w, r)
+	case r.URL.Path == "/v1/audio/speech":
+		g.speechGeneration.ServeHTTP(w, r)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
 		g.handleChat(w, r)
 	case r.URL.Path == "/api/requests" && r.Method == http.MethodGet:
@@ -261,6 +266,44 @@ func (g *Gateway) resolveAudioModels(r *http.Request, alias string) ([]audio_tra
 			UpstreamModel: route.Model,
 			BaseURL:       route.Provider.BaseURL, APIKey: route.Provider.APIKey,
 		})
+	}
+	return models, nil
+}
+
+func (g *Gateway) resolveSpeechModels(r *http.Request, alias string) ([]speech_generation.Model, error) {
+	providerName := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
+	if providerName != "" {
+		model, exists := g.modelByProvider[providerName][strings.TrimSpace(alias)]
+		if !exists {
+			return nil, fmt.Errorf("model is not configured for the selected provider")
+		}
+		if !model.Capabilities.Speech {
+			return nil, fmt.Errorf("selected model does not support speech generation")
+		}
+		return []speech_generation.Model{{
+			UpstreamModel: model.Model,
+			BaseURL:       model.Provider.BaseURL,
+			APIKey:        model.Provider.APIKey,
+		}}, nil
+	}
+
+	routes, err := g.routesForRequest(strings.TrimSpace(r.Header.Get("X-Router-Profile")), alias)
+	if err != nil {
+		return nil, err
+	}
+	models := make([]speech_generation.Model, 0, len(routes))
+	for _, route := range routes {
+		if !route.Capabilities.Speech {
+			continue
+		}
+		models = append(models, speech_generation.Model{
+			UpstreamModel: route.Model,
+			BaseURL:       route.Provider.BaseURL,
+			APIKey:        route.Provider.APIKey,
+		})
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("no speech-capable route is configured for this model")
 	}
 	return models, nil
 }

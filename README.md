@@ -35,7 +35,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址，网关会请求其 `/audio/transcriptions` 路径；multipart 请求目前支持 `file`、`model` 和可选的 `language` 字段。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。
 
-此入口接受一个 `file` 音频文件、一个 `model` 模型别名和可选的 `language` 语言代码。文件上限为 25 MiB，成功响应为包含 `text` 字段的 JSON。
+此入口只接受一个 `file` 音频文件、一个 `model` 模型别名和可选的 `language` 语言代码。文件上限为 25 MiB，成功响应为包含 `text` 字段的 JSON。当前转写请求不接受其他 multipart 字段，也不通过此入口提供语音合成或实时音频会话。
 
 本地 whisper.cpp 兼容服务的网关配置示例见 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)。在 whisper.cpp 仓库目录启动转写服务：
 
@@ -73,6 +73,42 @@ curl http://127.0.0.1:8080/v1/audio/transcriptions \
 ```
 
 网关将上游返回的转写文本以包含 `text` 字段的 JSON 返回。
+
+## 语音生成
+
+在调试台的语音生成区域选择已配置的服务商、模型和音色，输入文字后即可请求真实上游生成 MP3，并在页面试听或下载。网关将请求转发到上游的 OpenAI 兼容 `/audio/speech` 接口，继续使用现有服务商地址和 API 密钥。首版支持范围由上游决定，只支持上游提供的语音合成模型、音色和 MP3 输出；不支持语音合成的服务商或模型会在界面中明确提示。
+
+沿用现有服务商地址和密钥配置，在支持 OpenAI 兼容语音生成的服务商下添加模型。下面以 OpenAI 的 `tts-1` 和 `alloy` 音色为例；请按所用服务商实际支持的模型与音色填写。语音生成模型可以与聊天模型放在同一服务商配置中。
+
+```yaml
+providers:
+  - name: openai
+    base_url: https://api.openai.com/v1
+    api_key: "${OPENAI_API_KEY}"
+    models:
+      - alias: speech
+        model: tts-1
+        capabilities:
+          speech: true
+```
+
+启动网关并打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，在语音生成区域选择服务商、模型和音色，输入中文试听文字，然后生成、试听并下载 MP3。以下原创短文可用于验收：
+
+```text
+清晨的风吹过窗边，街道慢慢热闹起来。今天也从一件小事开始，带着好奇，走向新的发现。
+```
+
+页面生成的 curl 示例与当前选择的服务商、模型别名、音色和文本一致，不包含真实密钥。`X-Router-Provider` 使用配置中的服务商名称，以便相同模型别名配置在多个上游时仍发送到页面选择的服务商。以下命令展示了同一请求的形式，可将真实上游生成的音频保存为 MP3：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/audio/speech \
+  -H 'Content-Type: application/json' \
+  -H 'X-Router-Provider: openai' \
+  -d '{"model":"speech","input":"清晨的风吹过窗边，街道慢慢热闹起来。今天也从一件小事开始，带着好奇，走向新的发现。","voice":"alloy","response_format":"mp3"}' \
+  --output speech.mp3
+```
+
+真实上游验收需要配置有效且已开通语音合成的服务商密钥。在页面生成中文语音后，实际播放并下载 MP3，确认朗读内容与输入文字一致；然后复制页面生成的 curl 命令，在终端执行并用本机播放器打开输出文件。该流程会调用真实上游并可能产生费用。没有可用上游凭据时，真实生成、播放和下载验收仍未完成，静态音频不能作为生成结果。完整步骤和当前验收状态见[语音生成真实上游验收](docs/speech-generation-acceptance.md)。
 
 ## 流式调试台
 

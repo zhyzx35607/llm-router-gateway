@@ -362,6 +362,62 @@
         </aside>
       </section>
 
+      <section class="audio-speech panel" id="audio-speech" aria-labelledby="audio-speech-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">语音生成</p>
+            <h2 id="audio-speech-heading">把文字变成可试听语音</h2>
+            <p class="audio-speech-intro">选择已配置且支持语音合成的模型和音色，生成 MP3 并可直接下载。</p>
+          </div>
+        </div>
+        <p id="audio-speech-availability" class="audio-speech-status" role="status" aria-live="polite">正在读取语音模型…</p>
+        <form id="audio-speech-form" class="audio-speech-form">
+          <div class="audio-speech-fields">
+            <div>
+              <label class="field-label" for="audio-speech-model">上游与模型</label>
+              <select id="audio-speech-model" name="model" required disabled>
+                <option value="">正在加载模型…</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="audio-speech-voice">音色</label>
+              <select id="audio-speech-voice" name="voice">
+                <option selected>alloy</option>
+                <option>ash</option>
+                <option>ballad</option>
+                <option>coral</option>
+                <option>echo</option>
+                <option>fable</option>
+                <option>marin</option>
+                <option>nova</option>
+                <option>onyx</option>
+                <option>sage</option>
+                <option>shimmer</option>
+                <option>verse</option>
+                <option>cedar</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label audio-speech-input-label" for="audio-speech-input">试听文本</label>
+          <textarea id="audio-speech-input" name="input" rows="5" maxlength="4096" required>清晨的风吹过窗边，街道慢慢热闹起来。今天也从一件小事开始，带着好奇，走向新的发现。</textarea>
+          <div class="audio-speech-actions">
+            <p id="audio-speech-status" class="audio-speech-status" role="status" aria-live="polite">选择模型后即可生成语音。</p>
+            <button id="audio-speech-submit" class="send-button" type="submit" disabled><span>生成语音</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+        <div class="audio-speech-output">
+          <audio id="audio-speech-player" controls preload="metadata" hidden></audio>
+          <a id="audio-speech-download" class="batch-download audio-speech-download" hidden download="语音生成.mp3">下载 MP3</a>
+        </div>
+        <div class="audio-speech-curl">
+          <div class="audio-speech-curl-heading">
+            <label class="field-label" for="audio-speech-curl-code">对应的 curl 命令</label>
+            <button id="audio-speech-copy-curl" class="text-button" type="button" disabled>复制 curl</button>
+          </div>
+          <pre id="audio-speech-curl-code" class="audio-speech-curl-code"><code>请选择支持语音合成的模型后生成 curl 示例。</code></pre>
+        </div>
+      </section>
+
       <section class="audio-transcription panel" id="audio-transcription" aria-labelledby="audio-transcription-heading" lang="zh-CN">
         <div class="panel-heading">
           <div>
