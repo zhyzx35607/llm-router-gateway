@@ -43,3 +43,23 @@ func TestHandlerServesPageAssetsAndRejectsUnknownPaths(t *testing.T) {
 		t.Fatalf("unknown path status = %d, want %d", response.Code, http.StatusNotFound)
 	}
 }
+
+func TestPlaygroundUsesGatewayModelAndStreamingChatEndpoints(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	response := httptest.NewRecorder()
+	NewHandler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("app.js status = %d, want %d", response.Code, http.StatusOK)
+	}
+
+	script := response.Body.String()
+	for _, contract := range []string{
+		"fetch('/v1/models'",
+		"fetch('/v1/chat/completions'",
+		"stream: true",
+	} {
+		if !strings.Contains(script, contract) {
+			t.Errorf("served playground script does not use gateway contract %q", contract)
+		}
+	}
+}
