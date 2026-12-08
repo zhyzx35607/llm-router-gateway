@@ -41,6 +41,25 @@
         </div>
 
         <div class="controls">
+          <label for="preset-select">模型调用预设</label>
+          <div class="model-select-row">
+            <select id="preset-select" aria-describedby="preset-status">
+              <option value="">不使用预设，直接选择模型</option>
+            </select>
+            <button id="refresh-presets" class="icon-button" type="button" aria-label="重新读取预设" title="重新读取预设">↻</button>
+          </div>
+          <p id="preset-current" class="preset-current" aria-live="polite">当前未选择预设</p>
+          <div class="preset-tools" aria-label="预设管理">
+            <button id="new-preset" class="quiet-button" type="button">新建</button>
+            <button id="edit-preset" class="quiet-button" type="button" disabled>编辑</button>
+            <button id="duplicate-preset" class="quiet-button" type="button" disabled>复制</button>
+            <button id="delete-preset" class="quiet-button danger-button" type="button" disabled>删除</button>
+            <button id="export-presets" class="quiet-button" type="button">导出 JSON</button>
+            <button id="import-presets-button" class="quiet-button" type="button">导入 JSON</button>
+            <input id="import-presets-file" type="file" accept="application/json,.json" hidden>
+          </div>
+          <p id="preset-status" class="subtle" role="status" aria-live="polite">正在读取已保存预设…</p>
+
           <label for="model-select">已配置模型</label>
           <div class="model-select-row">
             <select id="model-select" disabled>
@@ -73,6 +92,40 @@
           <p class="composer-help">curl 请求指向当前网关地址，并使用和调试台相同的流式对话内容。</p>
         </form>
       </section>
+
+      <dialog id="preset-dialog" class="preset-dialog">
+        <form id="preset-form" method="dialog">
+          <div class="dialog-heading">
+            <div>
+              <p class="eyebrow">模型调用预设</p>
+              <h2 id="preset-dialog-title">新建预设</h2>
+            </div>
+            <button id="close-preset-dialog" class="icon-button" type="button" aria-label="关闭">×</button>
+          </div>
+          <label for="preset-name-input">预设名称</label>
+          <input id="preset-name-input" name="name" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" required placeholder="例如 writing-fast">
+          <span class="field-help">使用英文、数字、连字符或下划线，最多 64 个字符。</span>
+          <label for="preset-model-input">服务商与模型</label>
+          <select id="preset-model-input" required></select>
+          <div class="preset-number-fields">
+            <div>
+              <label for="preset-temperature-input">温度</label>
+              <input id="preset-temperature-input" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
+            </div>
+            <div>
+              <label for="preset-max-tokens-input">最大输出长度</label>
+              <input id="preset-max-tokens-input" name="max_tokens" type="number" min="1" step="1" value="1024" required>
+            </div>
+          </div>
+          <label for="preset-system-prompt-input">系统提示</label>
+          <textarea id="preset-system-prompt-input" name="system_prompt" rows="4" placeholder="可选：定义此预设的回答方式"></textarea>
+          <p id="preset-form-error" class="form-error" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button id="cancel-preset-dialog" class="quiet-button" type="button">取消</button>
+            <button id="save-preset" class="send-button" type="submit">保存预设</button>
+          </div>
+        </form>
+      </dialog>
 
       <footer class="page-note">首字延迟从发送请求开始，计到收到第一个文本片段；用量只展示模型服务实际返回的字段。</footer>
     </main>

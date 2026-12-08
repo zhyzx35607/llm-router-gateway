@@ -64,6 +64,27 @@ select:focus, textarea:focus { border-color: #8f75e3; box-shadow: 0 0 0 3px #8f7
 .icon-button { flex: 0 0 42px; border-radius: 9px; font-size: 20px; }
 .subtle { min-height: 16px; margin: 0; color: #858999; font-size: 11px; }
 .subtle.error { color: #ff9d9d; }
+.preset-current { margin: 0; padding: 10px 12px; color: #c9c1df; border: 1px solid #373347; border-radius: 8px; background: #191722; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.preset-current a { color: #c0b2ff; }
+.preset-tools { display: flex; flex-wrap: wrap; gap: 7px; }
+.preset-tools .quiet-button { min-height: 32px; padding: 0 10px; }
+.danger-button { color: #edaaaa; border-color: #50343b; }
+.preset-dialog { width: min(520px, calc(100% - 28px)); max-height: min(90vh, 760px); padding: 0; color: #e7e9f1; border: 1px solid #3a3747; border-radius: 15px; background: #15151e; box-shadow: 0 24px 100px #000a; }
+.preset-dialog::backdrop { background: #06070bc9; backdrop-filter: blur(3px); }
+.preset-dialog form { display: grid; gap: 10px; padding: 22px; }
+.dialog-heading { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 4px; }
+.dialog-heading .eyebrow { margin-bottom: 7px; }
+.dialog-heading .icon-button { flex-basis: 34px; min-height: 34px; }
+.preset-dialog label { color: #c5c6d1; font-size: 12px; font-weight: 600; }
+.preset-dialog input, .preset-dialog select { width: 100%; min-height: 40px; padding: 9px 11px; color: #e9e8ef; border: 1px solid #373946; border-radius: 8px; background: #101119; font: inherit; font-size: 12px; }
+.preset-dialog input:focus, .preset-dialog select:focus { border-color: #8f75e3; outline: none; box-shadow: 0 0 0 3px #8f75e31e; }
+.preset-dialog textarea { min-height: 92px; }
+.field-help { margin-top: -5px; color: #858999; font-size: 10px; }
+.preset-number-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.preset-number-fields > div { display: grid; gap: 8px; }
+.form-error { margin: 0; color: #ff9d9d; font-size: 11px; line-height: 1.5; }
+.dialog-actions { display: flex; justify-content: end; gap: 8px; margin-top: 5px; }
+.dialog-actions .send-button { min-width: 110px; }
 
 .conversation { display: grid; gap: 18px; max-height: min(58vh, 660px); min-height: 240px; overflow: auto; padding: 22px 25px; border-top: 1px solid #242630; border-bottom: 1px solid #242630; scroll-behavior: smooth; }
 .empty-state { display: flex; align-self: center; justify-self: center; max-width: 420px; flex-direction: column; align-items: center; gap: 9px; padding: 30px 20px; color: #9295a4; text-align: center; }

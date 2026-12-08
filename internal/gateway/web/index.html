@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>Model gateway</title>
+    <title>模型网关</title>
     <link rel="stylesheet" href="/dashboard.css">
     <link rel="stylesheet" href="/model-compare.css">
     <script src="/dashboard.js" defer></script>
@@ -13,37 +13,37 @@
   <body>
     <main class="shell">
       <header class="topbar">
-        <a class="brand" href="/" aria-label="Model gateway home">
+        <a class="brand" href="/" aria-label="模型网关首页">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <div class="topbar-tools">
           <a class="health-link" href="#model-compare">模型对照</a>
-          <a class="health-link" href="#chat-workspace">Chat</a>
-          <a class="health-link" href="#prompt-templates">Templates</a>
-          <a class="health-link" href="#prompt-batches">Prompt batches</a>
-          <a class="health-link" href="#playground">Playground</a>
+          <a class="health-link" href="#chat-workspace">对话</a>
+          <a class="health-link" href="#prompt-templates">提示词模板</a>
+          <a class="health-link" href="#prompt-batches">批量提示词</a>
+          <a class="health-link" href="#playground">请求调试台</a>
           <a class="health-link" href="#audio-speech">语音生成</a>
           <a class="health-link" href="#audio-transcription">语音转写</a>
           <a class="health-link" href="/stream-playground/">流式调试台</a>
-          <a class="health-link" href="#route-preview">Route preview</a>
-          <a class="health-link" href="#model-presets">Model presets</a>
-          <a class="health-link" href="#provider-health">Provider health</a>
+          <a class="health-link" href="#route-preview">路由预览</a>
+          <a class="health-link" href="#model-presets">模型预设</a>
+          <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#usage-costs">用量账单</a>
-          <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+          <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
         </div>
       </header>
 
       <section class="intro">
         <div>
-          <p class="eyebrow">OpenAI-compatible router</p>
-          <h1>One endpoint.<br><span>Every model.</span></h1>
-          <p class="intro-copy">Chat with configured models, save conversations, and continue with another model.</p>
+          <p class="eyebrow">兼容 OpenAI API 的模型路由网关</p>
+          <h1>一个接口，<br><span>连接所有模型。</span></h1>
+          <p class="intro-copy">与已配置的模型对话、保存会话，并随时切换其他模型继续交流。</p>
         </div>
         <div class="endpoint-card">
-          <span class="endpoint-label">API endpoint</span>
+          <span class="endpoint-label">API 接口</span>
           <code>POST <b>/v1/chat/completions</b></code>
-          <span class="endpoint-note">Use the alias as your model name</span>
+          <span class="endpoint-note">请使用模型别名作为模型名称</span>
         </div>
       </section>
 
@@ -88,105 +88,105 @@
         </div>
       </section>
 
-      <section class="prompt-templates panel" id="prompt-templates" aria-label="Prompt templates">
+      <section class="prompt-templates panel" id="prompt-templates" aria-label="提示词模板">
         <div class="panel-heading template-heading">
           <div>
-            <p class="eyebrow">Reusable prompts</p>
-            <h2>Templates</h2>
-            <p class="template-intro">Fill named fields, review the rendered prompt, then continue in chat.</p>
+            <p class="eyebrow">重复使用提示词</p>
+            <h2>提示词模板</h2>
+            <p class="template-intro">填写命名字段并预览生成的提示词，然后继续对话。</p>
           </div>
           <div class="template-toolbar">
             <input id="template-import-file" type="file" accept=".json,application/json" hidden>
-            <button id="template-import" class="text-button" type="button">Import JSON</button>
-            <button id="template-export" class="text-button" type="button">Export JSON</button>
-            <button id="template-new" class="send-button" type="button"><span>New template</span><span aria-hidden="true">＋</span></button>
+            <button id="template-import" class="text-button" type="button">导入 JSON</button>
+            <button id="template-export" class="text-button" type="button">导出 JSON</button>
+            <button id="template-new" class="send-button" type="button"><span>新建模板</span><span aria-hidden="true">＋</span></button>
           </div>
         </div>
         <div class="template-layout">
           <aside class="template-library">
             <div class="template-library-heading">
-              <h3>Library</h3>
+              <h3>模板库</h3>
               <span id="template-count" class="count-pill">—</span>
             </div>
-            <p id="template-list-status" class="template-list-status" role="status" aria-live="polite">Loading templates…</p>
+            <p id="template-list-status" class="template-list-status" role="status" aria-live="polite">正在加载模板…</p>
             <div id="template-list" class="template-list"></div>
           </aside>
           <div class="template-workbench">
             <p id="template-message" class="template-message" role="status" aria-live="polite"></p>
             <div id="template-empty" class="template-empty">
-              <h3>Choose a template</h3>
-              <p>Your saved prompts will appear here.</p>
+              <h3>选择一个模板</h3>
+              <p>保存的提示词会显示在这里。</p>
             </div>
             <section id="template-builder" class="template-builder" hidden>
               <div class="template-selected-heading">
                 <div>
-                  <p class="eyebrow">Selected template</p>
+                  <p class="eyebrow">当前模板</p>
                   <h3 id="template-selected-name"></h3>
                   <p id="template-selected-description" class="template-description"></p>
                 </div>
                 <div class="template-item-actions">
-                  <button id="template-edit" class="text-button" type="button">Edit</button>
-                  <button id="template-duplicate" class="text-button" type="button">Duplicate</button>
-                  <button id="template-delete" class="text-button" type="button">Delete</button>
+                  <button id="template-edit" class="text-button" type="button">编辑</button>
+                  <button id="template-duplicate" class="text-button" type="button">复制</button>
+                  <button id="template-delete" class="text-button" type="button">删除</button>
                 </div>
               </div>
               <div class="template-run-settings">
                 <div>
-                  <label class="field-label" for="template-model">Configured model</label>
-                  <select id="template-model" disabled><option value="">Loading configured models…</option></select>
+                  <label class="field-label" for="template-model">已配置的模型</label>
+                  <select id="template-model" disabled><option value="">正在加载已配置的模型…</option></select>
                 </div>
                 <div id="template-fields" class="template-fields"></div>
               </div>
               <div class="template-actions">
-                <span class="template-action-help">Values are inserted exactly as entered.</span>
-                <button id="template-render" class="send-button" type="button"><span>Render prompt</span><span aria-hidden="true">↻</span></button>
+                <span class="template-action-help">字段内容会按原样插入。</span>
+                <button id="template-render" class="send-button" type="button"><span>生成预览</span><span aria-hidden="true">↻</span></button>
               </div>
-              <section id="template-preview" class="template-preview" aria-label="Rendered prompt" hidden>
-                <div class="template-preview-heading"><h4>Rendered prompt</h4><span id="template-preview-count" class="count-pill"></span></div>
+              <section id="template-preview" class="template-preview" aria-label="生成的提示词" hidden>
+                <div class="template-preview-heading"><h4>生成的提示词</h4><span id="template-preview-count" class="count-pill"></span></div>
                 <pre id="template-preview-text" class="template-preview-text"></pre>
                 <div class="template-preview-actions">
                   <span id="template-render-status" class="template-render-status" role="status" aria-live="polite"></span>
-                  <button id="template-open-chat" class="send-button" type="button" disabled><span>Open in chat</span><span aria-hidden="true">↗</span></button>
+                  <button id="template-open-chat" class="send-button" type="button" disabled><span>在对话中使用</span><span aria-hidden="true">↗</span></button>
                 </div>
               </section>
             </section>
             <form id="template-editor" class="template-editor" hidden>
               <div class="template-editor-heading">
                 <div>
-                  <p class="eyebrow">Template details</p>
-                  <h3 id="template-editor-title">New template</h3>
+                  <p class="eyebrow">模板详情</p>
+                  <h3 id="template-editor-title">新建模板</h3>
                 </div>
-                <button id="template-cancel" class="text-button" type="button">Cancel</button>
+                <button id="template-cancel" class="text-button" type="button">取消</button>
               </div>
-              <label class="field-label" for="template-name">Name</label>
-              <input id="template-name" name="name" type="text" maxlength="120" required placeholder="Product brief">
-              <label class="field-label" for="template-description">Description</label>
-              <input id="template-description" name="description" type="text" maxlength="500" placeholder="Turn source notes into a clear brief">
-              <label class="field-label" for="template-prompt">Prompt <span class="template-hint">Use {{field_name}} for fill-in fields</span></label>
-              <textarea id="template-prompt" name="prompt" rows="10" required placeholder="Write instructions and add placeholders such as {{audience}} and {{source_text}}."></textarea>
+              <label class="field-label" for="template-name">名称</label>
+              <input id="template-name" name="name" type="text" maxlength="120" required placeholder="产品简报">
+              <label class="field-label" for="template-description">说明</label>
+              <input id="template-description" name="description" type="text" maxlength="500" placeholder="将素材整理成清晰的简报">
+              <label class="field-label" for="template-prompt">提示词 <span class="template-hint">使用 {{field_name}} 添加填写字段</span></label>
+              <textarea id="template-prompt" name="prompt" rows="10" required placeholder="编写指令，并添加 {{audience}}、{{source_text}} 等占位符。"></textarea>
               <p id="template-editor-message" class="template-message" role="status" aria-live="polite"></p>
               <div class="template-editor-actions">
-                <span class="template-action-help">Fields are created from each named placeholder.</span>
-                <button id="template-save" class="send-button" type="submit"><span>Save template</span><span aria-hidden="true">✓</span></button>
+                <span class="template-action-help">每个命名占位符都会生成一个填写字段。</span>
+                <button id="template-save" class="send-button" type="submit"><span>保存模板</span><span aria-hidden="true">✓</span></button>
               </div>
             </form>
           </div>
         </div>
       </section>
 
-      <section class="chat-workspace panel" id="chat-workspace" aria-label="Saved conversations">
+      <section class="chat-workspace panel" id="chat-workspace" aria-label="已保存的对话">
         <aside class="conversation-sidebar">
           <div class="conversation-sidebar-heading">
-            <div><p class="eyebrow">Workspace</p><h2>Conversations</h2></div>
-            <button id="new-chat" class="text-button" type="button">New chat</button>
+            <div><p class="eyebrow">工作区</p><h2>对话</h2></div>
+            <button id="new-chat" class="text-button" type="button">新建对话</button>
           </div>
-          <p id="conversation-list-status" class="conversation-list-status" role="status" aria-live="polite">Loading saved chats…</p>
+          <p id="conversation-list-status" class="conversation-list-status" role="status" aria-live="polite">正在加载已保存的对话…</p>
           <div id="conversation-list" class="conversation-list"></div>
         </aside>
 
         <div class="conversation-main">
           <div class="conversation-heading">
-            <input id="conversation-title" class="conversation-title" type="text" value="New conversation" aria-label="Conversation title" maxlength="120">
+            <input id="conversation-title" class="conversation-title" type="text" value="新建对话" aria-label="对话标题" maxlength="120">
             <div class="conversation-tools">
               <button id="export-chat-markdown" class="text-button" type="button" disabled>Markdown</button>
               <button id="export-chat-json" class="text-button" type="button" disabled>JSON</button>
@@ -194,79 +194,79 @@
           </div>
           <div class="conversation-settings">
             <div>
-              <label class="field-label" for="conversation-model">Model for next reply</label>
-              <select id="conversation-model" disabled><option value="">Loading models…</option></select>
+              <label class="field-label" for="conversation-model">下一条回复使用的模型</label>
+              <select id="conversation-model" disabled><option value="">正在加载模型…</option></select>
             </div>
             <div class="system-instruction">
-              <label class="field-label" for="system-instruction">System instruction</label>
-              <textarea id="system-instruction" rows="2" placeholder="Optional instructions for the assistant"></textarea>
+              <label class="field-label" for="system-instruction">系统提示词</label>
+              <textarea id="system-instruction" rows="2" placeholder="可选：输入给助手的指令"></textarea>
             </div>
           </div>
           <div id="conversation-messages" class="conversation-messages" aria-live="polite">
-            <p class="conversation-empty">Start a conversation with a configured model.</p>
+            <p class="conversation-empty">选择已配置的模型，开始对话。</p>
           </div>
           <form id="conversation-form" class="conversation-composer">
-            <label class="field-label" for="conversation-prompt">Your message</label>
-            <textarea id="conversation-prompt" rows="3" placeholder="Write a message…" required></textarea>
+            <label class="field-label" for="conversation-prompt">你的消息</label>
+            <textarea id="conversation-prompt" rows="3" placeholder="输入消息…" required></textarea>
             <div class="composer-footer">
-              <span id="conversation-status" class="chat-status" role="status" aria-live="polite">Ready when you are</span>
+              <span id="conversation-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
               <div class="composer-actions">
-                <button id="stop-generation" class="text-button" type="button" hidden>Stop</button>
-                <button id="send-conversation" class="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
+                <button id="stop-generation" class="text-button" type="button" hidden>停止</button>
+                <button id="send-conversation" class="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
               </div>
             </div>
           </form>
         </div>
       </section>
 
-      <section class="prompt-batches panel" id="prompt-batches" aria-label="Prompt batches">
+      <section class="prompt-batches panel" id="prompt-batches" aria-label="批量提示词">
         <div class="panel-heading batch-heading">
           <div>
-            <p class="eyebrow">Run a spreadsheet</p>
-            <h2>Prompt batches</h2>
-            <p class="batch-intro">Upload prompts, inspect exactly what will be sent, then save and download the answers.</p>
+            <p class="eyebrow">表格批量处理</p>
+            <h2>批量提示词</h2>
+            <p class="batch-intro">上传提示词表格，检查将要发送的内容，然后保存并下载回答。</p>
           </div>
         </div>
         <div class="batch-layout">
           <form id="batch-form" class="batch-form">
-            <label class="field-label" for="batch-file">CSV file</label>
+            <label class="field-label" for="batch-file">CSV 文件</label>
             <input id="batch-file" type="file" accept=".csv,text/csv" required>
             <div class="batch-map-fields">
               <div>
-                <label class="field-label" for="batch-prompt-column">Prompt column</label>
-                <select id="batch-prompt-column" required disabled><option value="">Choose a CSV first</option></select>
+                <label class="field-label" for="batch-prompt-column">提示词列</label>
+                <select id="batch-prompt-column" required disabled><option value="">请先选择 CSV 文件</option></select>
               </div>
               <div>
-                <label class="field-label" for="batch-id-column">Identifier column</label>
-                <select id="batch-id-column" disabled><option value="">Use row number</option></select>
+                <label class="field-label" for="batch-id-column">标识列</label>
+                <select id="batch-id-column" disabled><option value="">使用行号</option></select>
               </div>
             </div>
-            <label class="field-label" for="batch-model">Configured model</label>
-            <select id="batch-model" required disabled><option value="">Loading configured models…</option></select>
-            <label class="field-label" for="batch-name">Batch name <span class="batch-optional">optional</span></label>
-            <input id="batch-name" type="text" maxlength="120" placeholder="Product questions">
-            <p id="batch-message" class="batch-message" role="status" aria-live="polite">Choose a CSV file to map its columns.</p>
-            <button id="batch-run" class="send-button" type="submit" disabled><span>Run batch</span><span aria-hidden="true">↗</span></button>
+            <label class="field-label" for="batch-model">已配置的模型</label>
+            <select id="batch-model" required disabled><option value="">正在加载已配置的模型…</option></select>
+            <label class="field-label" for="batch-name">批次名称 <span class="batch-optional">可选</span></label>
+            <input id="batch-name" type="text" maxlength="120" placeholder="产品问题">
+            <p id="batch-message" class="batch-message" role="status" aria-live="polite">请选择 CSV 文件并映射列。</p>
+            <button id="batch-run" class="send-button" type="submit" disabled><span>运行批次</span><span aria-hidden="true">↗</span></button>
           </form>
           <div class="batch-preview-wrap">
-            <div class="batch-preview-heading"><h3>Prompt preview</h3><span id="batch-preview-count" class="count-pill">No rows</span></div>
+            <div class="batch-preview-heading"><h3>提示词预览</h3><span id="batch-preview-count" class="count-pill">无数据行</span></div>
             <div class="batch-preview-table-wrap">
               <table class="batch-table">
-                <thead><tr><th>Row</th><th>Identifier</th><th>Exact prompt to send</th></tr></thead>
-                <tbody id="batch-preview-body"><tr><td class="batch-empty" colspan="3">Choose a CSV file to inspect its prompts.</td></tr></tbody>
+                <thead><tr><th>行号</th><th>标识</th><th>将要发送的提示词</th></tr></thead>
+                <tbody id="batch-preview-body"><tr><td class="batch-empty" colspan="3">选择 CSV 文件以查看提示词。</td></tr></tbody>
               </table>
             </div>
           </div>
         </div>
         <div class="batch-saved">
-          <div class="batch-saved-heading"><div><p class="eyebrow">Saved runs</p><h3>Batch history</h3></div><button id="refresh-batches" class="text-button" type="button">Refresh <span aria-hidden="true">↻</span></button></div>
-          <div id="batch-list" class="batch-list"><p class="batch-empty-note">Loading saved batches…</p></div>
+          <div class="batch-saved-heading"><div><p class="eyebrow">已保存的运行记录</p><h3>批次历史</h3></div><button id="refresh-batches" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button></div>
+          <div id="batch-list" class="batch-list"><p class="batch-empty-note">正在加载已保存的批次…</p></div>
         </div>
-        <section id="batch-results" class="batch-results" aria-label="Batch results" hidden>
+        <section id="batch-results" class="batch-results" aria-label="批次结果" hidden>
           <div class="batch-results-heading">
-            <div><p class="eyebrow">Saved batch</p><h3 id="batch-results-title">Batch results</h3><p id="batch-results-meta" class="batch-results-meta"></p></div>
+            <div><p class="eyebrow">已保存的批次</p><h3 id="batch-results-title">批次结果</h3><p id="batch-results-meta" class="batch-results-meta"></p></div>
             <div class="batch-result-actions">
-              <button id="batch-rerun" class="text-button" type="button" disabled>Rerun selected unsuccessful</button>
+              <button id="batch-rerun" class="text-button" type="button" disabled>重试所选失败项</button>
               <a id="batch-export-csv" class="batch-download" href="#">CSV</a>
               <a id="batch-export-jsonl" class="batch-download" href="#">JSONL</a>
             </div>
@@ -274,89 +274,89 @@
           <p id="batch-results-message" class="batch-message" role="status" aria-live="polite"></p>
           <div class="batch-results-table-wrap">
             <table class="batch-table batch-result-table">
-              <thead><tr><th><span class="visually-hidden">Select unsuccessful rows</span></th><th>Identifier</th><th>Status</th><th>Elapsed</th><th>Tokens</th><th>Est. cost</th><th>Prompt and response</th></tr></thead>
-              <tbody id="batch-results-body"><tr><td class="batch-empty" colspan="7">Select a saved batch to inspect its answers.</td></tr></tbody>
+              <thead><tr><th><span class="visually-hidden">选择失败的行</span></th><th>标识</th><th>状态</th><th>耗时</th><th>令牌</th><th>估算费用</th><th>提示词与回答</th></tr></thead>
+              <tbody id="batch-results-body"><tr><td class="batch-empty" colspan="7">选择已保存的批次以查看回答。</td></tr></tbody>
             </table>
           </div>
         </section>
       </section>
 
-      <section class="workspace" id="playground" aria-label="Model playground">
+      <section class="workspace" id="playground" aria-label="模型请求调试台">
         <div class="playground panel">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Playground</p>
-              <h2>Start a conversation</h2>
+              <p class="eyebrow">请求调试台</p>
+              <h2>开始对话</h2>
             </div>
             <label class="stream-toggle" for="stream-mode">
               <input id="stream-mode" type="checkbox" checked>
               <span class="toggle-track" aria-hidden="true"></span>
-              <span>Stream</span>
+              <span>流式输出</span>
             </label>
           </div>
 
           <form id="chat-form">
-            <label class="field-label" for="model-select">Model alias</label>
+            <label class="field-label" for="model-select">模型别名</label>
             <div class="model-row">
               <select id="model-select" name="model" required disabled>
                 <option value="">Loading models…</option>
               </select>
-              <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="Refresh model list" title="Refresh models">↻</button>
+              <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="刷新模型列表" title="刷新模型">↻</button>
             </div>
 
             <div class="image-attachment">
               <div class="image-picker-row">
                 <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
-                <button id="attach-image" class="image-picker" type="button">Attach image</button>
-                <span class="image-hint">Vision model · PNG, JPEG, GIF, WebP · up to 5 MB</span>
+                <button id="attach-image" class="image-picker" type="button">添加图片</button>
+                <span class="image-hint">视觉模型 · PNG、JPEG、GIF、WebP · 最大 5 MB</span>
               </div>
               <div id="image-preview" class="image-preview" hidden>
-                <img id="image-preview-img" alt="Selected image preview">
+                <img id="image-preview-img" alt="所选图片预览">
                 <div class="image-preview-details">
                   <span id="image-name" class="image-name"></span>
-                  <button id="remove-image" class="text-button" type="button">Remove</button>
+                  <button id="remove-image" class="text-button" type="button">移除</button>
                 </div>
               </div>
             </div>
 
-            <label class="field-label prompt-label" for="prompt">Your message</label>
-            <textarea id="prompt" name="prompt" rows="4" placeholder="Ask a question…" required></textarea>
+            <label class="field-label prompt-label" for="prompt">你的消息</label>
+            <textarea id="prompt" name="prompt" rows="4" placeholder="输入问题…" required></textarea>
             <div class="composer-footer">
-              <span id="chat-status" class="chat-status" role="status" aria-live="polite">Ready when you are</span>
+              <span id="chat-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
               <div class="composer-actions">
-                <button class="copy-request-button" id="copy-request" type="button" disabled>Copy curl</button>
-                <button class="copy-request-button" id="export-request" type="button" disabled>Export payload</button>
-                <button class="send-button" id="send-button" type="submit"><span>Send message</span><span aria-hidden="true">↗</span></button>
+                <button class="copy-request-button" id="copy-request" type="button" disabled>复制 curl</button>
+                <button class="copy-request-button" id="export-request" type="button" disabled>导出请求参数</button>
+                <button class="send-button" id="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
               </div>
             </div>
           </form>
 
-          <section class="response-wrap" aria-live="polite" aria-label="Model response">
+          <section class="response-wrap" aria-live="polite" aria-label="模型回答">
             <div class="response-heading">
               <span class="response-dot" aria-hidden="true"></span>
-              <span>Response</span>
+              <span>回答</span>
               <span id="response-model" class="response-model"></span>
               <span id="response-meta" class="response-meta"></span>
-              <span id="response-time" class="response-time" aria-label="Elapsed time"></span>
+              <span id="response-time" class="response-time" aria-label="耗时"></span>
             </div>
             <p id="response-error" class="response-error" role="alert" hidden></p>
-            <div id="response" class="response-content"><span class="response-placeholder">Your response will appear here.</span></div>
+            <div id="response" class="response-content"><span class="response-placeholder">模型回答会显示在这里。</span></div>
           </section>
         </div>
 
         <aside class="side-column">
           <section class="panel models-panel">
             <div class="panel-heading compact-heading">
-              <div><p class="eyebrow">Configuration</p><h2>Available models</h2></div>
+              <div><p class="eyebrow">配置</p><h2>可用模型</h2></div>
               <span class="count-pill" id="model-count">—</span>
             </div>
-            <div id="model-list" class="model-list"><p class="empty-state">Loading configured aliases…</p></div>
+            <div id="model-list" class="model-list"><p class="empty-state">正在加载已配置的模型别名…</p></div>
           </section>
 
           <section class="panel info-panel">
             <span class="info-glyph" aria-hidden="true">↗</span>
-            <h2>Bring your own client</h2>
-            <p>Point any OpenAI-compatible app to this gateway and choose a configured alias in the <code>model</code> field.</p>
+            <h2>连接自己的客户端</h2>
+            <p>将任何兼容 OpenAI API 的应用指向此网关，并在 <code>model</code> 字段中选择已配置的模型别名。</p>
             <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
           </section>
         </aside>
@@ -457,162 +457,165 @@
         </div>
       </section>
 
-      <section class="route-preview panel" id="route-preview" aria-label="Route preview">
+      <section class="route-preview panel" id="route-preview" aria-label="路由预览">
         <div class="panel-heading route-preview-heading">
           <div>
-            <p class="eyebrow">Before you send</p>
-            <h2>Route preview</h2>
-            <p class="route-preview-intro">Check the selected provider and fallback order without contacting a provider.</p>
+            <p class="eyebrow">发送前检查</p>
+            <h2>路由预览</h2>
+            <p class="route-preview-intro">查看选中的服务商和备用路由顺序，不会实际联系服务商。</p>
           </div>
         </div>
         <form id="route-preview-form" class="route-preview-form">
           <div class="route-preview-fields">
             <div>
-              <label class="field-label" for="route-preview-model">Requested model</label>
+              <label class="field-label" for="route-preview-model">请求的模型</label>
               <input id="route-preview-model" name="model" list="route-preview-models" placeholder="budget" autocomplete="off" required>
               <datalist id="route-preview-models"></datalist>
             </div>
             <div>
-              <label class="field-label" for="route-preview-profile">Routing profile</label>
+              <label class="field-label" for="route-preview-profile">路由配置</label>
               <select id="route-preview-profile" name="router_profile">
-                <option value="">Direct model selection</option>
+                <option value="">直接选择模型</option>
               </select>
             </div>
           </div>
-          <label class="field-label route-preview-message-label" for="route-preview-message">Representative message</label>
-          <textarea id="route-preview-message" name="message" rows="3" required>Hello!</textarea>
+          <label class="field-label route-preview-message-label" for="route-preview-message">示例消息</label>
+          <textarea id="route-preview-message" name="message" rows="3" required>你好！</textarea>
           <div class="route-preview-actions">
-            <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">Preview uses the current routing configuration.</span>
+            <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">预览使用当前的路由配置。</span>
             <div class="route-preview-buttons">
-              <button class="copy-request-button" id="copy-route-preview-request" type="button" disabled>Copy curl</button>
-              <button class="send-button" id="preview-route-button" type="submit"><span>Preview route</span><span aria-hidden="true">↗</span></button>
+              <button class="copy-request-button" id="copy-route-preview-request" type="button" disabled>复制 curl</button>
+              <button class="send-button" id="preview-route-button" type="submit"><span>预览路由</span><span aria-hidden="true">↗</span></button>
             </div>
           </div>
         </form>
         <section id="route-preview-result" class="route-preview-result" aria-live="polite" hidden>
           <div class="route-preview-outcome">
             <div>
-              <span class="route-preview-label">Matched rule</span>
+              <span class="route-preview-label">匹配规则</span>
               <strong id="route-preview-rule">—</strong>
             </div>
             <div>
-              <span class="route-preview-label">Selected route</span>
+              <span class="route-preview-label">选中的路由</span>
               <strong id="route-preview-selected">—</strong>
               <span id="route-preview-upstream" class="route-preview-upstream"></span>
             </div>
           </div>
           <div class="route-preview-fallback-wrap">
-            <span class="route-preview-label">Fallback path</span>
+            <span class="route-preview-label">备用路由顺序</span>
             <ol id="route-preview-fallback" class="route-preview-fallback"></ol>
           </div>
           <div class="route-preview-request-wrap">
-            <span class="route-preview-label">Request details</span>
+            <span class="route-preview-label">请求详情</span>
             <pre id="route-preview-curl" class="route-preview-curl"></pre>
           </div>
         </section>
       </section>
 
-      <section class="model-presets panel" id="model-presets" aria-label="Model presets">
+      <section class="model-presets panel" id="model-presets" aria-label="模型预设" lang="zh-CN">
         <div class="panel-heading presets-heading">
           <div>
-            <p class="eyebrow">Reusable defaults</p>
-            <h2>Model presets</h2>
-            <p class="presets-intro">Give a configured model a name your app can use, with temperature and output-token defaults.</p>
+            <p class="eyebrow">重复使用调用参数</p>
+            <h2>模型预设</h2>
+            <p class="presets-intro">保存模型、服务商和生成参数，在 Playground 中快速切换并发送请求。</p>
           </div>
         </div>
         <p id="preset-message" class="preset-message" role="status" aria-live="polite"></p>
         <div class="presets-layout">
           <form id="preset-form" class="preset-form">
             <div class="preset-form-heading">
-              <h3 id="preset-form-title">Create a preset</h3>
-              <button id="preset-cancel" class="text-button" type="button" hidden>Cancel edit</button>
+              <h3 id="preset-form-title">新建预设</h3>
+              <button id="preset-cancel" class="text-button" type="button" hidden>取消编辑</button>
             </div>
-            <label class="field-label" for="preset-name">Preset name</label>
+            <label class="field-label" for="preset-name">预设名称</label>
             <input id="preset-name" name="name" type="text" placeholder="writing-fast" autocomplete="off" required>
 
-            <label class="field-label" for="preset-provider">Provider</label>
+            <label class="field-label" for="preset-provider">服务商</label>
             <select id="preset-provider" name="provider" required disabled>
-              <option value="">Loading configured models…</option>
+              <option value="">正在加载已配置的模型…</option>
             </select>
 
-            <label class="field-label" for="preset-model">Configured model alias</label>
+            <label class="field-label" for="preset-model">已配置的模型别名</label>
             <select id="preset-model" name="model" required disabled>
-              <option value="">Choose a provider first</option>
+              <option value="">请先选择服务商</option>
             </select>
 
             <div class="preset-defaults">
               <div>
-                <label class="field-label" for="preset-temperature">Temperature</label>
+                <label class="field-label" for="preset-temperature">温度</label>
                 <input id="preset-temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
               </div>
               <div>
-                <label class="field-label" for="preset-max-tokens">Max output tokens</label>
+                <label class="field-label" for="preset-max-tokens">最大输出长度</label>
                 <input id="preset-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
               </div>
             </div>
-            <button id="preset-save" class="send-button preset-save" type="submit" disabled><span>Create preset</span><span aria-hidden="true">↗</span></button>
+            <label class="field-label" for="preset-system-prompt">系统提示词（可选）</label>
+            <textarea id="preset-system-prompt" name="system_prompt" rows="4" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
+            <p id="preset-no-models" class="preset-no-models" role="status" hidden>尚未配置可用模型。请先在网关配置中添加服务商和模型，再创建预设。</p>
+            <button id="preset-save" class="send-button preset-save" type="submit" disabled><span>新建预设</span><span aria-hidden="true">↗</span></button>
           </form>
           <div class="preset-list-wrap">
             <div class="preset-list-heading">
-              <h3>Saved presets</h3>
+              <h3>已保存的预设</h3>
               <span id="preset-count" class="count-pill">—</span>
             </div>
-            <div id="preset-list" class="preset-list"><p class="empty-state">Loading saved presets…</p></div>
+            <div id="preset-list" class="preset-list"><p class="empty-state">正在加载已保存的预设…</p></div>
           </div>
         </div>
       </section>
 
-      <section class="provider-health panel" id="provider-health" aria-label="Provider health board">
+      <section class="provider-health panel" id="provider-health" aria-label="服务商状态面板">
         <div class="panel-heading health-heading">
-          <div><p class="eyebrow">Live checks</p><h2>Provider health</h2><p class="health-intro">Reachability, response time, and capabilities for configured models.</p></div>
-          <button id="refresh-provider-health" class="text-button health-refresh" type="button">Run checks <span aria-hidden="true">↻</span></button>
+          <div><p class="eyebrow">实时检查</p><h2>服务商状态</h2><p class="health-intro">查看已配置模型的连通性、响应时间和能力。</p></div>
+          <button id="refresh-provider-health" class="text-button health-refresh" type="button">立即检查 <span aria-hidden="true">↻</span></button>
         </div>
-        <div class="health-summary" aria-label="Model availability summary">
-          <div><strong id="health-provider-count">—</strong><span>Providers</span></div>
-          <div><strong id="health-healthy-count">—</strong><span>Healthy</span></div>
-          <div><strong id="health-degraded-count">—</strong><span>Degraded</span></div>
-          <div><strong id="health-unavailable-count">—</strong><span>Unavailable</span></div>
+        <div class="health-summary" aria-label="模型可用性概览">
+          <div><strong id="health-provider-count">—</strong><span>服务商</span></div>
+          <div><strong id="health-healthy-count">—</strong><span>正常</span></div>
+          <div><strong id="health-degraded-count">—</strong><span>降级</span></div>
+          <div><strong id="health-unavailable-count">—</strong><span>不可用</span></div>
         </div>
         <div class="health-toolbar">
-          <div class="health-filters" aria-label="Filter models by status">
-            <span>Status</span>
-            <button class="health-filter active" type="button" data-filter="status" data-value="all" aria-pressed="true">All</button>
-            <button class="health-filter" type="button" data-filter="status" data-value="healthy" aria-pressed="false">Healthy</button>
-            <button class="health-filter" type="button" data-filter="status" data-value="degraded" aria-pressed="false">Degraded</button>
-            <button class="health-filter" type="button" data-filter="status" data-value="unavailable" aria-pressed="false">Unavailable</button>
+        <div class="health-filters" aria-label="按状态筛选模型">
+          <span>状态</span>
+          <button class="health-filter active" type="button" data-filter="status" data-value="all" aria-pressed="true">全部</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="healthy" aria-pressed="false">正常</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="degraded" aria-pressed="false">降级</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="unavailable" aria-pressed="false">不可用</button>
           </div>
-          <div class="health-filters" aria-label="Filter models by capability">
-            <span>Capability</span>
-            <button class="health-filter active" type="button" data-filter="capability" data-value="all" aria-pressed="true">All</button>
-            <button class="health-filter" type="button" data-filter="capability" data-value="text" aria-pressed="false">Text</button>
-            <button class="health-filter" type="button" data-filter="capability" data-value="vision" aria-pressed="false">Vision</button>
-            <button class="health-filter" type="button" data-filter="capability" data-value="tools" aria-pressed="false">Tools</button>
+        <div class="health-filters" aria-label="按能力筛选模型">
+          <span>能力</span>
+          <button class="health-filter active" type="button" data-filter="capability" data-value="all" aria-pressed="true">全部</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="text" aria-pressed="false">文本</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="vision" aria-pressed="false">视觉</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="tools" aria-pressed="false">工具</button>
           </div>
-          <span id="health-last-checked" class="health-last-checked">Last checked: never</span>
+        <span id="health-last-checked" class="health-last-checked">上次检查：从未</span>
         </div>
         <p id="health-message" class="health-message" role="status" aria-live="polite"></p>
         <div id="provider-health-list" class="provider-health-list"></div>
       </section>
 
-      <section class="activity panel" aria-label="Recent requests">
+      <section class="activity panel" aria-label="最近请求">
         <div class="panel-heading activity-heading">
-          <div><p class="eyebrow">Gateway activity</p><h2>Recent requests</h2></div>
+        <div><p class="eyebrow">网关活动</p><h2>最近请求</h2></div>
           <div class="activity-tools">
-            <span id="request-count" class="activity-count">Waiting for requests</span>
-            <label class="range-filter" for="request-range">Time range</label>
-            <select id="request-range" aria-label="Request time range">
-              <option value="1h">1 hour</option>
-              <option value="24h" selected>24 hours</option>
-              <option value="7d">7 days</option>
-              <option value="all">All</option>
+          <span id="request-count" class="activity-count">等待请求</span>
+          <label class="range-filter" for="request-range">时间范围</label>
+          <select id="request-range" aria-label="请求时间范围">
+            <option value="1h">1 小时</option>
+            <option value="24h" selected>24 小时</option>
+            <option value="7d">7 天</option>
+            <option value="all">全部</option>
             </select>
-            <button id="refresh-requests" class="text-button" type="button">Refresh <span aria-hidden="true">↻</span></button>
+          <button id="refresh-requests" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
           </div>
         </div>
         <div class="requests-table-wrap">
           <table class="requests-table">
-            <thead><tr><th>Time</th><th>Profile</th><th>Request model</th><th>Provider</th><th>Routed model</th><th>Latency</th><th>Tokens</th><th>Est. cost</th><th>Fallback</th><th>Status</th><th></th></tr></thead>
-            <tbody id="requests-body"><tr><td colspan="11" class="table-empty">No requests yet. Send a message to get started.</td></tr></tbody>
+        <thead><tr><th>时间</th><th>配置</th><th>请求模型</th><th>服务商</th><th>路由模型</th><th>延迟</th><th>令牌</th><th>估算费用</th><th>备用路由</th><th>状态</th><th></th></tr></thead>
+        <tbody id="requests-body"><tr><td colspan="11" class="table-empty">暂无请求。发送一条消息即可开始。</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -666,7 +669,7 @@
         </div>
       </section>
 
-      <footer class="footer"><span>Local and cloud models, through one OpenAI-compatible API.</span><span id="last-updated"> </span></footer>
+<footer class="footer"><span>通过一个兼容 OpenAI API 的接口，调用本地和云端模型。</span><span id="last-updated"> </span></footer>
     </main>
   </body>
 </html>

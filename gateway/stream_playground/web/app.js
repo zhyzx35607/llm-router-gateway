@@ -1,5 +1,17 @@
 const modelSelect = document.querySelector('#model-select');
 const modelStatus = document.querySelector('#model-status');
+const presetSelect = document.querySelector('#preset-select');
+const presetCurrent = document.querySelector('#preset-current');
+const presetStatus = document.querySelector('#preset-status');
+const presetDialog = document.querySelector('#preset-dialog');
+const presetForm = document.querySelector('#preset-form');
+const presetDialogTitle = document.querySelector('#preset-dialog-title');
+const presetNameInput = document.querySelector('#preset-name-input');
+const presetModelInput = document.querySelector('#preset-model-input');
+const presetTemperatureInput = document.querySelector('#preset-temperature-input');
+const presetMaxTokensInput = document.querySelector('#preset-max-tokens-input');
+const presetSystemPromptInput = document.querySelector('#preset-system-prompt-input');
+const presetFormError = document.querySelector('#preset-form-error');
 const conversation = document.querySelector('#conversation');
 const conversationEmpty = document.querySelector('#conversation-empty');
 const messageForm = document.querySelector('#message-form');
@@ -9,9 +21,21 @@ const sendButton = document.querySelector('#send-message');
 const stopButton = document.querySelector('#stop-generation');
 const copyCurlButton = document.querySelector('#copy-curl');
 const refreshModelsButton = document.querySelector('#refresh-models');
+const refreshPresetsButton = document.querySelector('#refresh-presets');
 const clearConversationButton = document.querySelector('#clear-conversation');
+const newPresetButton = document.querySelector('#new-preset');
+const editPresetButton = document.querySelector('#edit-preset');
+const duplicatePresetButton = document.querySelector('#duplicate-preset');
+const deletePresetButton = document.querySelector('#delete-preset');
+const exportPresetsButton = document.querySelector('#export-presets');
+const importPresetsButton = document.querySelector('#import-presets-button');
+const importPresetsFile = document.querySelector('#import-presets-file');
 
 let modelChoices = [];
+let presetModels = [];
+let presets = [];
+let manualModelSelection = '';
+let editingPreset = '';
 let messages = [];
 let generationController = null;
 let latestRequest = null;
@@ -34,18 +58,40 @@ function setRequestStatus(message, isError = false) {
 }
 
 function setBusy(busy) {
-  sendButton.disabled = busy || !modelSelect.value;
+  sendButton.disabled = busy || !hasRequestModel();
   stopButton.hidden = !busy;
   promptInput.disabled = busy;
-  modelSelect.disabled = busy || modelChoices.length === 0;
+  modelSelect.disabled = busy || modelChoices.length === 0 || Boolean(selectedPreset());
+  presetSelect.disabled = busy;
   refreshModelsButton.disabled = busy;
+  refreshPresetsButton.disabled = busy;
+  newPresetButton.disabled = busy;
+  editPresetButton.disabled = busy || !selectedPreset();
+  duplicatePresetButton.disabled = busy || !selectedPreset();
+  deletePresetButton.disabled = busy || !selectedPreset();
+  exportPresetsButton.disabled = busy || presets.length === 0;
+  importPresetsButton.disabled = busy;
   clearConversationButton.disabled = busy;
 }
 
+function selectedPreset() {
+  return presets.find((preset) => preset.name === presetSelect.value) || null;
+}
+
+function presetModelIsConfigured(preset) {
+  return Boolean(preset?.upstream_model && modelChoices.some((model) => model.id === preset.model));
+}
+
+function hasRequestModel() {
+  const preset = selectedPreset();
+  return preset ? presetModelIsConfigured(preset) : modelChoices.some((model) => model.id === modelSelect.value);
+}
+
 function buildRequest(prompt = promptInput.value.trim()) {
-  if (!modelSelect.value || !prompt) return null;
+  const preset = selectedPreset();
+  if (!hasRequestModel() || !prompt) return null;
   return {
-    model: modelSelect.value,
+    model: preset ? preset.name : modelSelect.value,
     messages: [...messages, { role: 'user', content: prompt }],
     stream: true,
   };
@@ -58,12 +104,19 @@ function updateCurlButton() {
 }
 
 function updateComposer() {
-  sendButton.disabled = Boolean(generationController) || !modelSelect.value || !promptInput.value.trim();
+  sendButton.disabled = Boolean(generationController) || !hasRequestModel() || !promptInput.value.trim();
+  modelSelect.disabled = Boolean(generationController) || modelChoices.length === 0 || Boolean(selectedPreset());
+  editPresetButton.disabled = Boolean(generationController) || !selectedPreset();
+  duplicatePresetButton.disabled = Boolean(generationController) || !selectedPreset();
+  deletePresetButton.disabled = Boolean(generationController) || !selectedPreset();
+  exportPresetsButton.disabled = Boolean(generationController) || presets.length === 0;
   updateCurlButton();
 }
 
 function renderModelChoices(models) {
-  const selected = modelSelect.value;
+  const activePreset = selectedPreset();
+  const previousManual = [manualModelSelection, modelSelect.value]
+    .find((candidate) => models.some((model) => model.id === candidate));
   modelSelect.replaceChildren();
   for (const model of models) {
     const option = node('option');
@@ -71,19 +124,21 @@ function renderModelChoices(models) {
     option.textContent = model.owned_by ? `${model.id} · ${model.owned_by}` : model.id;
     modelSelect.append(option);
   }
-  if (models.some((model) => model.id === selected)) modelSelect.value = selected;
-  else if (models.length) modelSelect.selectedIndex = 0;
-  modelSelect.disabled = models.length === 0 || Boolean(generationController);
+  manualModelSelection = previousManual || models[0]?.id || '';
   modelChoices = models;
+  if (activePreset && presetModelIsConfigured(activePreset)) modelSelect.value = activePreset.model;
+  else if (manualModelSelection) modelSelect.value = manualModelSelection;
+  modelSelect.disabled = models.length === 0 || Boolean(generationController) || Boolean(selectedPreset());
   if (!models.length) {
     modelSelect.add(new Option('没有可用的已配置模型', ''));
     modelSelect.disabled = true;
-    modelStatus.textContent = '网关没有返回可用模型。请先配置模型，再重新读取。';
+    modelStatus.textContent = '网关尚未配置模型。请返回仪表盘添加服务商和模型，再重新读取。';
     modelStatus.classList.add('error');
   } else {
     modelStatus.textContent = `已读取 ${models.length} 个网关模型`;
     modelStatus.classList.remove('error');
   }
+  renderCurrentPreset();
   updateComposer();
 }
 
@@ -101,6 +156,321 @@ async function loadModels() {
     modelStatus.classList.add('error');
   } finally {
     refreshModelsButton.disabled = Boolean(generationController);
+  }
+}
+
+function setPresetStatus(message, isError = false) {
+  presetStatus.textContent = message;
+  presetStatus.classList.toggle('error', isError);
+}
+
+function storeSelectedPreset(name) {
+  try {
+    if (name) localStorage.setItem('stream-playground:selected-preset', name);
+    else localStorage.removeItem('stream-playground:selected-preset');
+  } catch (_) {
+    // Presets remain usable when browser storage is unavailable.
+  }
+}
+
+function renderCurrentPreset() {
+  const preset = selectedPreset();
+  presetCurrent.replaceChildren();
+  if (!preset) {
+    if (!modelChoices.length) {
+      presetCurrent.append(document.createTextNode('尚未配置可用模型。'));
+      const link = node('a', '', '返回仪表盘添加服务商和模型');
+      link.href = '/#model-presets';
+      presetCurrent.append(document.createTextNode(' '), link, document.createTextNode('，完成后重新读取。'));
+    } else {
+      presetCurrent.textContent = '当前未选择预设；直接选择已配置模型发送请求。';
+    }
+    editPresetButton.disabled = true;
+    duplicatePresetButton.disabled = true;
+    deletePresetButton.disabled = true;
+    return;
+  }
+  const details = [`${preset.provider} / ${preset.model}`, `温度 ${preset.temperature}`, `最大输出 ${preset.max_tokens}`];
+  if (preset.system_prompt) details.push('已设置系统提示');
+  if (presetModelIsConfigured(preset)) {
+    presetCurrent.textContent = `当前预设：${preset.name} · ${details.join(' · ')}`;
+  } else {
+    presetCurrent.textContent = `预设“${preset.name}”引用的模型当前不可用，请编辑预设或重新配置服务商和模型。`;
+  }
+  editPresetButton.disabled = Boolean(generationController);
+  duplicatePresetButton.disabled = Boolean(generationController);
+  deletePresetButton.disabled = Boolean(generationController);
+}
+
+function selectPreset(name, persist = true) {
+  presetSelect.value = name;
+  const preset = selectedPreset();
+  if (preset && presetModelIsConfigured(preset)) modelSelect.value = preset.model;
+  else if (manualModelSelection && modelChoices.some((model) => model.id === manualModelSelection)) modelSelect.value = manualModelSelection;
+  else if (modelChoices.length) {
+    manualModelSelection = modelChoices[0].id;
+    modelSelect.value = manualModelSelection;
+  } else {
+    manualModelSelection = '';
+    modelSelect.value = '';
+  }
+  if (persist) storeSelectedPreset(preset?.name || '');
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('preset')) {
+    url.searchParams.delete('preset');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+  latestRequest = null;
+  renderCurrentPreset();
+  updateComposer();
+}
+
+function renderPresetChoices(preferredName = '') {
+  presetSelect.replaceChildren(new Option('不使用预设，直接选择模型', ''));
+  for (const preset of presets) {
+    const option = new Option(`${preset.name} · ${preset.provider} / ${preset.model}`, preset.name);
+    presetSelect.add(option);
+  }
+  const selected = presets.find((preset) => preset.name === preferredName);
+  presetSelect.value = selected ? selected.name : '';
+  if (selected && presetModelIsConfigured(selected)) {
+    if (modelChoices.some((model) => model.id === selected.model)) modelSelect.value = selected.model;
+  } else if (manualModelSelection && modelChoices.some((model) => model.id === manualModelSelection)) {
+    modelSelect.value = manualModelSelection;
+  } else if (modelChoices.length) {
+    manualModelSelection = modelChoices[0].id;
+    modelSelect.value = manualModelSelection;
+  }
+  renderCurrentPreset();
+}
+
+async function responseError(response, fallback) {
+  const body = await response.text();
+  try {
+    const payload = JSON.parse(body);
+    return payload.error || fallback;
+  } catch (_) {
+    return body || fallback;
+  }
+}
+
+async function loadPresets() {
+  refreshPresetsButton.disabled = true;
+  setPresetStatus('正在读取已保存预设…');
+  try {
+    const result = await fetch('/dashboard/api/model-presets', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, `读取预设失败（HTTP ${result.status}）`));
+    const payload = await result.json();
+    presets = Array.isArray(payload.presets) ? payload.presets : [];
+    const queryPreset = new URLSearchParams(window.location.search).get('preset');
+    let preferredName = queryPreset;
+    if (!preferredName) {
+      try { preferredName = localStorage.getItem('stream-playground:selected-preset') || ''; } catch (_) { preferredName = ''; }
+    }
+    if (!presets.some((preset) => preset.name === preferredName)) preferredName = '';
+    renderPresetChoices(preferredName);
+    if (preferredName) storeSelectedPreset(preferredName);
+    else storeSelectedPreset('');
+    setPresetStatus(presets.length ? `已读取 ${presets.length} 个预设` : '还没有已保存的预设，可以新建或导入 JSON。');
+  } catch (error) {
+    presets = [];
+    renderPresetChoices('');
+    setPresetStatus(error.message || '无法读取预设。', true);
+  } finally {
+    refreshPresetsButton.disabled = Boolean(generationController);
+    updateComposer();
+  }
+}
+
+async function loadPresetModels() {
+  const result = await fetch('/dashboard/api/model-presets/models', { headers: { Accept: 'application/json' } });
+  if (!result.ok) throw new Error(await responseError(result, `读取服务商模型失败（HTTP ${result.status}）`));
+  const payload = await result.json();
+  presetModels = Array.isArray(payload.models) ? payload.models : [];
+  return presetModels;
+}
+
+function renderPresetModelOptions(preferredProvider = '', preferredModel = '') {
+  presetModelInput.replaceChildren();
+  for (const model of presetModels) {
+    const option = new Option(`${model.id} · ${model.provider}${model.upstream_model ? `（${model.upstream_model}）` : ''}`, `${model.provider}\n${model.id}`);
+    presetModelInput.add(option);
+  }
+  const match = presetModels.find((model) => model.provider === preferredProvider && model.id === preferredModel);
+  if (match) presetModelInput.value = `${match.provider}\n${match.id}`;
+  else if (presetModels.length) presetModelInput.selectedIndex = 0;
+  presetModelInput.disabled = presetModels.length === 0;
+}
+
+async function openPresetDialog(preset = null) {
+  presetFormError.hidden = true;
+  presetFormError.textContent = '';
+  try {
+    if (!presetModels.length) await loadPresetModels();
+    renderPresetModelOptions(preset?.provider || '', preset?.model || manualModelSelection || '');
+    if (preset && !presetModels.some((model) => model.provider === preset.provider && model.id === preset.model)) {
+      throw new Error('此预设关联的模型已不在网关配置中，请先更新模型配置。');
+    }
+    editingPreset = preset?.name || '';
+    presetDialogTitle.textContent = preset ? '编辑预设' : '新建预设';
+    presetNameInput.value = preset?.name || '';
+    presetTemperatureInput.value = String(preset?.temperature ?? 0.7);
+    presetMaxTokensInput.value = String(preset?.max_tokens ?? 1024);
+    presetSystemPromptInput.value = preset?.system_prompt || '';
+    if (!preset && manualModelSelection) {
+      const target = presetModels.find((model) => model.id === manualModelSelection);
+      if (target) presetModelInput.value = `${target.provider}\n${target.id}`;
+    }
+    if (!presetModels.length) throw new Error('网关尚未配置模型，请先添加服务商和模型。');
+    presetDialog.showModal();
+    presetNameInput.focus();
+  } catch (error) {
+    setPresetStatus(error.message || '无法打开预设编辑器。', true);
+  }
+}
+
+function readPresetForm() {
+  const [provider, model] = presetModelInput.value.split('\n');
+  return {
+    name: presetNameInput.value.trim(),
+    provider,
+    model,
+    temperature: Number(presetTemperatureInput.value),
+    max_tokens: Number(presetMaxTokensInput.value),
+    system_prompt: presetSystemPromptInput.value,
+  };
+}
+
+async function savePreset(event) {
+  event.preventDefault();
+  if (!presetForm.reportValidity()) return;
+  const preset = readPresetForm();
+  const editingName = editingPreset;
+  const endpoint = editingName
+    ? `/dashboard/api/model-presets/${encodeURIComponent(editingName)}`
+    : '/dashboard/api/model-presets';
+  const method = editingName ? 'PUT' : 'POST';
+  const button = document.querySelector('#save-preset');
+  button.disabled = true;
+  presetFormError.hidden = true;
+  try {
+    const result = await fetch(endpoint, {
+      method,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(preset),
+    });
+    if (!result.ok) throw new Error(await responseError(result, `保存预设失败（HTTP ${result.status}）`));
+    presetDialog.close();
+    await loadPresets();
+    selectPreset(preset.name);
+    setPresetStatus(`已保存并选择预设“${preset.name}”。`);
+  } catch (error) {
+    presetFormError.textContent = error.message || '保存预设失败。';
+    presetFormError.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function duplicateSelectedPreset() {
+  const preset = selectedPreset();
+  if (!preset) return;
+  const name = window.prompt('请输入副本名称（英文、数字、连字符或下划线）：', `${preset.name}-copy`);
+  if (!name) return;
+  try {
+    const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}/duplicate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, `复制预设失败（HTTP ${result.status}）`));
+    await loadPresets();
+    selectPreset(name.trim());
+    setPresetStatus(`已复制并选择预设“${name.trim()}”。`);
+  } catch (error) {
+    setPresetStatus(error.message || '复制预设失败。', true);
+  }
+}
+
+async function deleteSelectedPreset() {
+  const preset = selectedPreset();
+  if (!preset || !window.confirm(`确定删除预设“${preset.name}”吗？`)) return;
+  try {
+    const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}`, { method: 'DELETE' });
+    if (!result.ok) throw new Error(await responseError(result, `删除预设失败（HTTP ${result.status}）`));
+    await loadPresets();
+    setPresetStatus(`已删除预设“${preset.name}”。`);
+  } catch (error) {
+    setPresetStatus(error.message || '删除预设失败。', true);
+  }
+}
+
+function exportPresets() {
+  const data = {
+    version: 1,
+    presets: presets.map(({ name, provider, model, temperature, max_tokens, system_prompt }) => ({
+      name, provider, model, temperature, max_tokens, system_prompt: system_prompt || '',
+    })),
+  };
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = node('a');
+  link.href = url;
+  link.download = 'model-presets.json';
+  link.click();
+  URL.revokeObjectURL(url);
+  setPresetStatus(`已导出 ${presets.length} 个预设为 JSON 文件。`);
+}
+
+function importedPreset(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('预设条目必须是 JSON 对象。');
+  const preset = {
+    name: String(value.name || '').trim(),
+    provider: String(value.provider || '').trim(),
+    model: String(value.model || value.model_alias || '').trim(),
+    temperature: Number(value.temperature),
+    max_tokens: Number(value.max_tokens ?? value.max_output_tokens),
+    system_prompt: String(value.system_prompt || ''),
+  };
+  if (!preset.name || !preset.provider || !preset.model || !Number.isFinite(preset.temperature) || !Number.isInteger(preset.max_tokens)) {
+    throw new Error('预设必须包含 name、provider、model、temperature 和 max_tokens。');
+  }
+  return preset;
+}
+
+async function importPresets(file) {
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    const entries = Array.isArray(payload) ? payload : Array.isArray(payload?.presets) ? payload.presets : [payload];
+    if (!entries.length) throw new Error('JSON 文件中没有预设。');
+    let imported = 0;
+    const failures = [];
+    for (const entry of entries) {
+      let preset;
+      try {
+        preset = importedPreset(entry);
+        const existing = presets.find((item) => item.name.toLowerCase() === preset.name.toLowerCase());
+        const result = await fetch(existing
+          ? `/dashboard/api/model-presets/${encodeURIComponent(existing.name)}`
+          : '/dashboard/api/model-presets', {
+          method: existing ? 'PUT' : 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(preset),
+        });
+        if (!result.ok) throw new Error(await responseError(result, `HTTP ${result.status}`));
+        imported += 1;
+      } catch (error) {
+        failures.push(`${entry?.name || '未命名'}：${error.message || '导入失败'}`);
+      }
+    }
+    await loadPresets();
+    if (failures.length) setPresetStatus(`已导入 ${imported} 个；${failures.join('；')}`, imported === 0);
+    else setPresetStatus(`已成功导入 ${imported} 个预设。`);
+  } catch (error) {
+    setPresetStatus(error.message || '无法读取 JSON 文件。', true);
+  } finally {
+    importPresetsFile.value = '';
   }
 }
 
@@ -368,8 +738,25 @@ promptInput.addEventListener('input', updateComposer);
 promptInput.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') messageForm.requestSubmit();
 });
-modelSelect.addEventListener('change', updateComposer);
+modelSelect.addEventListener('change', () => {
+  manualModelSelection = modelSelect.value;
+  latestRequest = null;
+  updateComposer();
+});
+presetSelect.addEventListener('change', () => selectPreset(presetSelect.value));
 refreshModelsButton.addEventListener('click', loadModels);
+refreshPresetsButton.addEventListener('click', loadPresets);
+newPresetButton.addEventListener('click', () => openPresetDialog());
+editPresetButton.addEventListener('click', () => openPresetDialog(selectedPreset()));
+duplicatePresetButton.addEventListener('click', duplicateSelectedPreset);
+deletePresetButton.addEventListener('click', deleteSelectedPreset);
+exportPresetsButton.addEventListener('click', exportPresets);
+importPresetsButton.addEventListener('click', () => importPresetsFile.click());
+importPresetsFile.addEventListener('change', () => importPresets(importPresetsFile.files?.[0]));
+presetForm.addEventListener('submit', savePreset);
+document.querySelector('#close-preset-dialog').addEventListener('click', () => presetDialog.close());
+document.querySelector('#cancel-preset-dialog').addEventListener('click', () => presetDialog.close());
+document.querySelector('#preset-dialog').addEventListener('close', () => { editingPreset = ''; });
 copyCurlButton.addEventListener('click', copyCurl);
 stopButton.addEventListener('click', () => generationController?.abort());
 clearConversationButton.addEventListener('click', () => {
@@ -384,4 +771,5 @@ clearConversationButton.addEventListener('click', () => {
 });
 
 loadModels();
+loadPresets();
 updateComposer();

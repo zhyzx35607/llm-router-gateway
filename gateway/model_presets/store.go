@@ -29,6 +29,7 @@ type Preset struct {
 	ModelAlias      string  `json:"model_alias"`
 	Temperature     float64 `json:"temperature"`
 	MaxOutputTokens int     `json:"max_output_tokens"`
+	SystemPrompt    string  `json:"system_prompt,omitempty"`
 }
 
 type fileData struct {
@@ -181,7 +182,8 @@ func (s *Store) Delete(name string) error {
 }
 
 // ApplyDefaults adds preset generation settings only when the request omitted
-// them. An explicit max_tokens or max_completion_tokens takes precedence.
+// them, and prepends the preset system prompt to the chat messages. An explicit
+// max_tokens or max_completion_tokens takes precedence.
 func ApplyDefaults(input map[string]json.RawMessage, preset Preset) error {
 	preset, err := normalize(preset)
 	if err != nil {
@@ -198,6 +200,17 @@ func ApplyDefaults(input map[string]json.RawMessage, preset Preset) error {
 			input["max_tokens"], _ = json.Marshal(preset.MaxOutputTokens)
 		}
 	}
+	if preset.SystemPrompt != "" {
+		var messages []json.RawMessage
+		if raw, exists := input["messages"]; exists {
+			if err := json.Unmarshal(raw, &messages); err != nil {
+				return fmt.Errorf("request messages must be an array: %w", err)
+			}
+		}
+		prompt, _ := json.Marshal(map[string]string{"role": "system", "content": preset.SystemPrompt})
+		messages = append([]json.RawMessage{prompt}, messages...)
+		input["messages"], _ = json.Marshal(messages)
+	}
 	return nil
 }
 
@@ -205,6 +218,9 @@ func normalize(preset Preset) (Preset, error) {
 	preset.Name = strings.TrimSpace(preset.Name)
 	preset.Provider = strings.TrimSpace(preset.Provider)
 	preset.ModelAlias = strings.TrimSpace(preset.ModelAlias)
+	if !validPrompt(preset.SystemPrompt) {
+		return Preset{}, errors.New("model preset system prompt contains an invalid control character")
+	}
 	if !validName.MatchString(preset.Name) {
 		return Preset{}, errors.New("model preset name must start with a letter or number and contain only letters, numbers, hyphens, or underscores (max 64 characters)")
 	}
@@ -229,6 +245,15 @@ func validText(value string) bool {
 	}
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validPrompt(value string) bool {
+	for _, r := range value {
+		if (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f {
 			return false
 		}
 	}

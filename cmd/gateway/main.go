@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	modelcompare "github.com/zhyzx35607/llm-router-gateway/gateway/model_compare"
 	requestpreview "github.com/zhyzx35607/llm-router-gateway/gateway/request_preview"
@@ -35,7 +37,7 @@ func runEstimate(args []string) error {
 	configPath := flags.String("config", demoConfig, "模型和价格配置 JSON 文件")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法：gateway estimate --messages 对话.json [选项]")
-		flags.PrintDefaults()
+		printFlagDefaults(flags)
 	}
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -82,7 +84,7 @@ func runServer(args []string) error {
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP 监听地址")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法：gateway [选项]")
-		flags.PrintDefaults()
+		printFlagDefaults(flags)
 	}
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -102,4 +104,13 @@ func runServer(args []string) error {
 		return err
 	}
 	return nil
+}
+
+func printFlagDefaults(flags *flag.FlagSet) {
+	var defaults bytes.Buffer
+	output := flags.Output()
+	flags.SetOutput(&defaults)
+	flags.PrintDefaults()
+	flags.SetOutput(output)
+	fmt.Fprint(output, strings.ReplaceAll(defaults.String(), "(default ", "(默认值："))
 }

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/internal/gateway"
@@ -24,7 +26,7 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件]")
 		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。语音生成接口为 POST /v1/audio/speech，语音转写接口为 POST /v1/audio/transcriptions（使用 multipart 字段 file、model 和可选的 language）。")
-		flag.PrintDefaults()
+		printFlagDefaults(flag.CommandLine)
 	}
 	flag.Parse()
 
@@ -42,4 +44,13 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+func printFlagDefaults(flags *flag.FlagSet) {
+	var defaults bytes.Buffer
+	output := flags.Output()
+	flags.SetOutput(&defaults)
+	flags.PrintDefaults()
+	flags.SetOutput(output)
+	fmt.Fprint(output, strings.ReplaceAll(defaults.String(), "(default ", "(默认值："))
 }

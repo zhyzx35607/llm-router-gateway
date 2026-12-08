@@ -33,6 +33,8 @@ const presetProviderSelect = document.querySelector('#preset-provider');
 const presetModelSelect = document.querySelector('#preset-model');
 const presetTemperatureInput = document.querySelector('#preset-temperature');
 const presetMaxTokensInput = document.querySelector('#preset-max-tokens');
+const presetSystemPromptInput = document.querySelector('#preset-system-prompt');
+const presetNoModelsMessage = document.querySelector('#preset-no-models');
 const presetFormTitle = document.querySelector('#preset-form-title');
 const presetSaveButton = document.querySelector('#preset-save');
 const presetCancelButton = document.querySelector('#preset-cancel');
@@ -215,7 +217,7 @@ function renderChatModelOptions(selectedModel = modelSelect.value) {
   modelSelect.replaceChildren();
 
   if (!models.length) {
-    modelSelect.add(new Option(attachedImage ? 'No vision-capable models' : 'No configured models', ''));
+    modelSelect.add(new Option(attachedImage ? '没有支持图片的模型' : '尚未配置模型', ''));
     modelSelect.disabled = true;
     return;
   }
@@ -236,7 +238,7 @@ function updateImagePreview() {
     imageName.textContent = '';
     imagePreview.hidden = true;
   }
-  attachImageButton.textContent = attachedImage ? 'Replace image' : 'Attach image';
+  attachImageButton.textContent = attachedImage ? '更换图片' : '添加图片';
   renderChatModelOptions();
   updateCopyRequestButton();
 }
@@ -245,12 +247,12 @@ function setAttachedImage(file) {
   if (!file) return;
   const readVersion = ++imageReadVersion;
   if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-    setChatStatus('Choose a PNG, JPEG, GIF, or WebP image', true);
+    setChatStatus('请选择 PNG、JPEG、GIF 或 WebP 图片。', true);
     imageFileInput.value = '';
     return;
   }
   if (file.size > 5 * 1024 * 1024) {
-    setChatStatus('Image must be 5 MB or smaller', true);
+    setChatStatus('图片大小不能超过 5 MB。', true);
     imageFileInput.value = '';
     return;
   }
@@ -261,10 +263,10 @@ function setAttachedImage(file) {
     attachedImage = { name: file.name, dataURL: reader.result };
     imageFileInput.value = '';
     updateImagePreview();
-    setChatStatus(modelSelect.disabled ? 'No vision-capable model is configured' : `Attached ${file.name}`, modelSelect.disabled);
+    setChatStatus(modelSelect.disabled ? '尚未配置支持图片的模型。' : `Attached ${file.name}`, modelSelect.disabled);
   });
   reader.addEventListener('error', () => {
-    if (readVersion === imageReadVersion) setChatStatus('Could not read this image', true);
+    if (readVersion === imageReadVersion) setChatStatus('无法读取此图片。', true);
   });
   reader.readAsDataURL(file);
 }
@@ -273,8 +275,12 @@ function healthStatus(value) {
   return ['healthy', 'degraded', 'unavailable'].includes(value) ? value : 'unavailable';
 }
 
+function healthStatusLabel(value) {
+  return ({ healthy: '健康', degraded: '状态降级', unavailable: '不可用' })[healthStatus(value)];
+}
+
 function healthTime(value) {
-  if (!value) return 'Never checked';
+  if (!value) return '尚未检查';
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : String(value);
 }
@@ -307,7 +313,7 @@ function filteredHealthModels(provider) {
 function requestExample(model) {
   const body = JSON.stringify({
     model: model.alias || model.id,
-    messages: [{ role: 'user', content: 'Hello!' }],
+    messages: [{ role: 'user', content: '你好！' }],
   }, null, 2);
   const quotedBody = `'${body.replaceAll("'", "'\\''")}'`;
   const continuation = String.fromCharCode(92);
@@ -322,11 +328,11 @@ async function copyHealthRequest(model, button) {
   const snippet = requestExample(model);
   const copied = await copyText(snippet);
   if (copied) {
-    button.textContent = 'Copied';
-    window.setTimeout(() => { button.textContent = 'Copy request'; }, 1400);
+    button.textContent = '已复制';
+    window.setTimeout(() => { button.textContent = '复制请求'; }, 1400);
   } else {
     healthMessage.classList.add('error');
-    healthMessage.textContent = 'Could not copy the request. Check browser clipboard permissions.';
+    healthMessage.textContent = '无法复制请求，请检查浏览器剪贴板权限。';
   }
 }
 
@@ -341,7 +347,7 @@ function renderProviderHealth(payload) {
   document.querySelector('#health-healthy-count').textContent = String(counts.healthy);
   document.querySelector('#health-degraded-count').textContent = String(counts.degraded);
   document.querySelector('#health-unavailable-count').textContent = String(counts.unavailable);
-  document.querySelector('#health-last-checked').textContent = `Last checked: ${healthTime(providerHealth.checked_at)}`;
+  document.querySelector('#health-last-checked').textContent = `上次检查：${healthTime(providerHealth.checked_at)}`;
   healthList.replaceChildren();
 
   let rendered = 0;
@@ -352,16 +358,16 @@ function renderProviderHealth(payload) {
     const card = element('article', 'health-provider-card');
     const head = element('div', 'health-provider-head');
     const info = element('div');
-    info.append(element('div', 'health-provider-name', provider.name || 'Provider'));
+    info.append(element('div', 'health-provider-name', provider.name || '服务商'));
     const meta = element('div', 'health-provider-meta');
     meta.append(
-      element('span', '', `Checked ${healthTime(provider.checked_at || providerHealth.checked_at)}`),
-      element('span', '', `Probe ${healthLatency(provider.latency_ms)}`),
+      element('span', '', `检查时间：${healthTime(provider.checked_at || providerHealth.checked_at)}`),
+      element('span', '', `探测耗时：${healthLatency(provider.latency_ms)}`),
     );
     info.append(meta);
     if (provider.error) info.append(element('p', 'health-failure', provider.error));
     const status = healthStatus(provider.status);
-    head.append(info, element('span', `health-badge ${status}`, status));
+    head.append(info, element('span', `health-badge ${status}`, healthStatusLabel(status)));
     card.append(head);
 
     const modelList = element('div', 'health-model-list');
@@ -369,8 +375,8 @@ function renderProviderHealth(payload) {
       const modelStatus = healthStatus(model.status || provider.status);
       const row = element('div', 'health-model');
       const modelInfo = element('div', 'health-model-info');
-      modelInfo.append(element('div', 'health-model-name', model.alias || model.id || 'Unknown model'));
-      const detail = element('div', 'health-model-detail', `${modelStatus} · ${healthLatency(model.latency_ms)}`);
+      modelInfo.append(element('div', 'health-model-name', model.alias || model.id || '未知模型'));
+      const detail = element('div', 'health-model-detail', `${healthStatusLabel(modelStatus)} · ${healthLatency(model.latency_ms)}`);
       if (model.error) {
         detail.textContent += ` · ${model.error}`;
         detail.title = model.error;
@@ -379,20 +385,20 @@ function renderProviderHealth(payload) {
 
       const capabilityList = element('div', 'health-capabilities');
       const capabilities = healthCapabilities(model);
-      for (const [key, label] of [['text', 'Text'], ['vision', 'Vision'], ['tools', 'Tools']]) {
+      for (const [key, label] of [['text', '文本'], ['vision', '图像'], ['tools', '工具调用']]) {
         if (capabilities[key]) capabilityList.append(element('span', 'health-capability', label));
       }
 
-      const copy = element('button', 'health-copy', 'Copy request');
+      const copy = element('button', 'health-copy', '复制请求');
       copy.type = 'button';
       copy.disabled = modelStatus === 'unavailable';
-      copy.title = copy.disabled ? 'This model is unavailable' : 'Copy an OpenAI-compatible request';
+      copy.title = copy.disabled ? '此模型不可用' : '复制兼容 OpenAI 格式的请求';
       copy.addEventListener('click', () => copyHealthRequest(model, copy));
       row.append(modelInfo, capabilityList, copy);
       modelList.append(row);
     }
     if (!(provider.models || []).length) {
-      modelList.append(element('p', 'health-empty', provider.error || 'No models were returned by this provider.'));
+      modelList.append(element('p', 'health-empty', provider.error || '此服务商未返回模型。'));
     }
     card.append(modelList);
     healthList.append(card);
@@ -400,8 +406,8 @@ function renderProviderHealth(payload) {
 
   if (!rendered) {
     const empty = element('div', 'health-empty');
-    const title = element('strong', '', providers.length ? 'No models match these filters' : 'No provider checks yet');
-    const hint = element('span', '', providers.length ? 'Choose another status or capability filter.' : 'Run checks to inspect configured providers and models.');
+    const title = element('strong', '', providers.length ? '没有符合筛选条件的模型' : '尚未检查服务商');
+    const hint = element('span', '', providers.length ? '请更换状态或能力筛选条件。' : '运行检查以查看已配置的服务商和模型。');
     empty.append(title, hint);
     healthList.append(empty);
   }
@@ -409,50 +415,50 @@ function renderProviderHealth(payload) {
 
 async function loadProviderHealth() {
   const result = await fetch('/dashboard/api/provider-health', { headers: { Accept: 'application/json' } });
-  if (!result.ok) throw new Error(`Provider health returned ${result.status}`);
+  if (!result.ok) throw new Error(`读取服务商状态失败（${result.status}）`);
   renderProviderHealth(await result.json());
 }
 
 async function checkProviders() {
   healthRefresh.disabled = true;
-  healthRefresh.textContent = 'Checking…';
+  healthRefresh.textContent = '检查中…';
   healthMessage.classList.remove('error');
-  healthMessage.textContent = 'Probing configured providers…';
+  healthMessage.textContent = '正在探测已配置的服务商…';
   try {
     const result = await fetch('/dashboard/api/provider-health/check', {
       method: 'POST',
       headers: { Accept: 'application/json' },
     });
-    if (!result.ok) throw new Error(`Provider check returned ${result.status}`);
+    if (!result.ok) throw new Error(`检查服务商失败（${result.status}）`);
     renderProviderHealth(await result.json());
-    healthMessage.textContent = 'Provider checks completed.';
+    healthMessage.textContent = '服务商检查完成。';
   } catch (error) {
     healthMessage.classList.add('error');
-    healthMessage.textContent = error.message || 'Provider checks failed.';
+    healthMessage.textContent = error.message || '服务商检查失败。';
   } finally {
     healthRefresh.disabled = false;
-    healthRefresh.innerHTML = 'Run checks <span aria-hidden="true">↻</span>';
+    healthRefresh.innerHTML = '运行检查 <span aria-hidden="true">↻</span>';
   }
 }
 
 function formatTokens(usage) {
   if (!usage || typeof usage !== 'object') return '用量未知';
   const total = Number(usage.total_tokens);
-  if (Number.isFinite(total)) return `${total.toLocaleString()} total`;
+  if (Number.isFinite(total)) return `${total.toLocaleString()} 合计`;
   const prompt = Number(usage.prompt_tokens);
   const completion = Number(usage.completion_tokens);
   const parts = [];
-  if (Number.isFinite(prompt)) parts.push(`${prompt.toLocaleString()} in`);
-  if (Number.isFinite(completion)) parts.push(`${completion.toLocaleString()} out`);
+  if (Number.isFinite(prompt)) parts.push(`${prompt.toLocaleString()} 输入`);
+  if (Number.isFinite(completion)) parts.push(`${completion.toLocaleString()} 输出`);
   return parts.length ? parts.join(' · ') : '用量未知';
 }
 
 function formatUsage(usage) {
   if (!usage || typeof usage !== 'object') return '';
   const fields = [
-    ['prompt_tokens', 'Prompt'],
-    ['completion_tokens', 'Completion'],
-    ['total_tokens', 'Total'],
+    ['prompt_tokens', '输入'],
+    ['completion_tokens', '输出'],
+    ['total_tokens', '合计'],
   ];
   const details = fields.flatMap(([key, label]) => {
     const value = usage[key];
@@ -461,7 +467,7 @@ function formatUsage(usage) {
       ? [`${label} ${count.toLocaleString()}`]
       : [];
   });
-  return details.length ? `${details.join(' · ')} tokens` : '';
+  return details.length ? `${details.join(' · ')} 令牌` : '';
 }
 
 function formatElapsed(milliseconds) {
@@ -514,11 +520,11 @@ async function copyCurrentRequest() {
   const hasImage = Boolean(attachedImage);
   const copied = await copyText(curlCommand(request, hasImage ? 'playground-request.json' : ''));
   if (copied) {
-    copyRequestButton.textContent = 'Copied';
-    setChatStatus(hasImage ? 'Curl copied. Export playground-request.json before running it.' : 'Curl request copied');
-    window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
+    copyRequestButton.textContent = '已复制';
+    setChatStatus(hasImage ? '已复制 curl 命令。运行前请先导出 playground-request.json。' : '已复制 curl 请求。');
+    window.setTimeout(() => { copyRequestButton.textContent = '复制 curl 命令'; }, 1400);
   } else {
-    setChatStatus('Could not copy the request', true);
+    setChatStatus('无法复制请求。', true);
   }
 }
 
@@ -532,7 +538,7 @@ function exportCurrentRequest() {
   link.download = 'playground-request.json';
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setChatStatus('Exported playground-request.json');
+  setChatStatus('已导出 playground-request.json。');
 }
 
 function currentRoutePreviewRequest() {
@@ -553,7 +559,7 @@ function updateRoutePreviewRequest() {
   copyRoutePreviewButton.disabled = request === null;
   routePreviewCurl.textContent = request
     ? curlCommand(request)
-    : 'Enter a model and representative message to prepare a request.';
+    : '请输入模型和示例消息以生成请求。';
 }
 
 function setRoutePreviewStatus(message, isError = false) {
@@ -563,21 +569,21 @@ function setRoutePreviewStatus(message, isError = false) {
 
 function renderRoutePreview(payload) {
   const selected = payload.selected || {};
-  document.querySelector('#route-preview-rule').textContent = payload.matched_rule || 'Direct model selection';
-  document.querySelector('#route-preview-selected').textContent = `${selected.provider || 'Unknown provider'} / ${selected.model || 'Unknown model'}`;
+  document.querySelector('#route-preview-rule').textContent = payload.matched_rule || '直接选择模型';
+  document.querySelector('#route-preview-selected').textContent = `${selected.provider || '未知服务商'} / ${selected.model || '未知模型'}`;
   document.querySelector('#route-preview-upstream').textContent = selected.upstream_model
-    ? `Upstream model ${selected.upstream_model}`
+    ? `上游模型：${selected.upstream_model}`
     : '';
 
   const fallbackList = document.querySelector('#route-preview-fallback');
   fallbackList.replaceChildren();
   for (const route of payload.fallback || []) {
     const item = element('li', '', `${route.provider} / ${route.model}`);
-    if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `Upstream model ${route.upstream_model}`));
+    if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `上游模型：${route.upstream_model}`));
     fallbackList.append(item);
   }
   if (!fallbackList.childElementCount) {
-    fallbackList.append(element('li', 'route-preview-no-fallback', 'No fallback route configured'));
+    fallbackList.append(element('li', 'route-preview-no-fallback', '未配置备用路由'));
   }
   routePreviewResult.hidden = false;
 }
@@ -589,18 +595,18 @@ async function previewRoute(event) {
 
   routePreviewButton.disabled = true;
   routePreviewResult.hidden = true;
-  setRoutePreviewStatus('Checking the current routing configuration…');
+  setRoutePreviewStatus('正在检查当前路由配置…');
   try {
     const result = await fetch('/dashboard/api/route-preview', {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not preview route'));
+    if (!result.ok) throw new Error(await responseError(result, '无法预览路由'));
     renderRoutePreview(await result.json());
-    setRoutePreviewStatus('Route preview completed without sending the request.');
+    setRoutePreviewStatus('路由预览已完成，未发送请求。');
   } catch (error) {
-    setRoutePreviewStatus(error.message || 'Could not preview route.', true);
+    setRoutePreviewStatus(error.message || '无法预览路由。', true);
   } finally {
     routePreviewButton.disabled = false;
   }
@@ -611,10 +617,10 @@ async function copyRoutePreviewRequest() {
   if (!request) return;
   const copied = await copyText(curlCommand(request));
   if (copied) {
-    copyRoutePreviewButton.textContent = 'Copied';
-    window.setTimeout(() => { copyRoutePreviewButton.textContent = 'Copy curl'; }, 1400);
+    copyRoutePreviewButton.textContent = '已复制';
+    window.setTimeout(() => { copyRoutePreviewButton.textContent = '复制 curl 命令'; }, 1400);
   } else {
-    setRoutePreviewStatus('Could not copy the request. Check browser clipboard permissions.', true);
+    setRoutePreviewStatus('无法复制请求，请检查浏览器剪贴板权限。', true);
   }
 }
 
@@ -634,7 +640,7 @@ async function loadRoutePreviewOptions() {
     }
 
     const previousProfile = routePreviewProfile.value;
-    routePreviewProfile.replaceChildren(new Option('Direct model selection', ''));
+    routePreviewProfile.replaceChildren(new Option('直接选择模型', ''));
     for (const profile of Array.isArray(payload.profiles) ? payload.profiles : []) {
       routePreviewProfile.add(new Option(profile.name, profile.name));
     }
@@ -643,7 +649,7 @@ async function loadRoutePreviewOptions() {
     }
     updateRoutePreviewRequest();
   } catch (error) {
-    setRoutePreviewStatus(error.message || 'Could not load route preview options.', true);
+    setRoutePreviewStatus(error.message || '无法读取路由预览选项。', true);
   }
 }
 
@@ -678,7 +684,7 @@ function renderModels(models) {
 
   if (!chatModels.length) {
     renderChatModelOptions();
-    modelList.replaceChildren(element('p', 'empty-state', 'No model aliases are configured yet.'));
+    modelList.replaceChildren(element('p', 'empty-state', '尚未配置模型别名。'));
     renderPresetModelChoices();
     updateCopyRequestButton();
     return;
@@ -690,7 +696,7 @@ function renderModels(models) {
     const row = element('div', 'model-row-item');
     const main = element('div', 'model-main');
     main.append(element('div', 'model-name', model.id));
-    main.append(element('div', 'model-description', healthCapabilities(model).vision ? 'Vision-capable model' : 'Configured alias'));
+    main.append(element('div', 'model-description', healthCapabilities(model).vision ? '支持图片的模型' : '已配置的别名'));
     row.append(main, element('span', 'model-provider', modelProvider(model)));
     modelList.append(row);
   }
@@ -983,7 +989,7 @@ function downloadAudioTranscription() {
 function renderBatchModelChoices(selected = batchModelSelect.value) {
   batchModelSelect.replaceChildren();
   if (!chatModels.length) {
-    batchModelSelect.add(new Option('No configured models', ''));
+    batchModelSelect.add(new Option('尚未配置模型', ''));
     batchModelSelect.disabled = true;
     batchRunButton.disabled = true;
     return;
@@ -997,10 +1003,11 @@ function renderBatchModelChoices(selected = batchModelSelect.value) {
 function renderPresetModelChoices(selectedProvider = presetProviderSelect.value, selectedModel = presetModelSelect.value) {
   const providers = [...new Set(configuredModels.map(modelProvider))];
   presetProviderSelect.replaceChildren();
+  presetNoModelsMessage.hidden = providers.length > 0;
   if (!providers.length) {
-    presetProviderSelect.add(new Option('No configured providers', ''));
+    presetProviderSelect.add(new Option('尚未配置服务商', ''));
     presetProviderSelect.disabled = true;
-    presetModelSelect.replaceChildren(new Option('No configured models', ''));
+    presetModelSelect.replaceChildren(new Option('尚未配置模型', ''));
     presetModelSelect.disabled = true;
     presetSaveButton.disabled = true;
     return;
@@ -1022,7 +1029,7 @@ function renderPresetModelChoices(selectedProvider = presetProviderSelect.value,
 function presetRequestExample(name) {
   return curlCommand({
     model: name,
-    messages: [{ role: 'user', content: 'Hello!' }],
+    messages: [{ role: 'user', content: '你好！' }],
   });
 }
 
@@ -1041,11 +1048,11 @@ function presetButton(label, className, onClick) {
 async function copyPresetExample(preset, button) {
   const copied = await copyText(presetRequestExample(preset.name));
   if (copied) {
-    button.textContent = 'Copied';
-    window.setTimeout(() => { button.textContent = 'Copy request'; }, 1400);
-    setPresetMessage(`Request example for “${preset.name}” copied.`);
+    button.textContent = '已复制';
+    window.setTimeout(() => { button.textContent = '复制请求示例'; }, 1400);
+    setPresetMessage(`已复制“${preset.name}”的请求示例。`);
   } else {
-    setPresetMessage('Could not copy the request. Check browser clipboard permissions.', true);
+    setPresetMessage('无法复制请求示例，请检查浏览器剪贴板权限。', true);
   }
 }
 
@@ -1054,7 +1061,7 @@ function renderPresets(presets) {
   presetCount.textContent = String(presets.length);
   presetList.replaceChildren();
   if (!presets.length) {
-    presetList.append(element('p', 'empty-state', 'No presets yet. Create one from a configured provider and model.'));
+    presetList.append(element('p', 'empty-state', '还没有预设。请先配置模型，然后填写左侧表单创建。'));
     return;
   }
 
@@ -1063,34 +1070,46 @@ function renderPresets(presets) {
     const heading = element('div', 'preset-card-heading');
     const identity = element('div', 'preset-identity');
     identity.append(element('h4', 'preset-name', preset.name));
-    identity.append(element('span', 'model-provider', preset.provider || 'configured'));
+    identity.append(element('span', 'model-provider', preset.provider || '已配置'));
     heading.append(identity);
 
     const routed = element('div', 'preset-routing');
-    routed.append(element('span', 'preset-detail-label', 'Configured model'));
+    routed.append(element('span', 'preset-detail-label', '已配置模型'));
     routed.append(element('code', 'preset-configured-model', preset.model || '—'));
-    routed.append(element('span', 'preset-detail-label', 'Resolved upstream'));
+    routed.append(element('span', 'preset-detail-label', '上游模型'));
     routed.append(element('code', 'preset-upstream-model', preset.upstream_model || '—'));
     const defaults = element('div', 'preset-defaults-summary');
-    defaults.append(element('span', '', `Temperature ${preset.temperature}`));
-    defaults.append(element('span', '', `Max tokens ${preset.max_tokens}`));
+    defaults.append(element('span', '', `温度 ${preset.temperature}`));
+    defaults.append(element('span', '', `最大输出 ${preset.max_tokens} 个令牌`));
+
+    if (preset.system_prompt) {
+      const systemPrompt = element('div', 'preset-system-prompt');
+      systemPrompt.append(element('span', 'preset-detail-label', '系统提示词'));
+      systemPrompt.append(element('pre', 'preset-system-prompt-content', preset.system_prompt));
+      card.append(heading, routed, defaults, systemPrompt);
+    } else {
+      card.append(heading, routed, defaults);
+    }
 
     const example = element('div', 'preset-example');
     const exampleHeading = element('div', 'preset-example-heading');
-    exampleHeading.append(element('span', '', 'Use as the request model'));
-    const copy = presetButton('Copy request', 'health-copy', () => copyPresetExample(preset, copy));
+    exampleHeading.append(element('span', '', '请求中的模型字段'));
+    const copy = presetButton('复制请求示例', 'health-copy', () => copyPresetExample(preset, copy));
     exampleHeading.append(copy);
     const code = element('pre', 'preset-example-code');
     code.textContent = presetRequestExample(preset.name);
     example.append(exampleHeading, code);
 
     const actions = element('div', 'preset-actions');
+    const usePreset = element('a', 'text-button preset-use', '在 Playground 中使用');
+    usePreset.href = `/stream-playground/?preset=${encodeURIComponent(preset.name)}`;
     actions.append(
-      presetButton('Edit', 'text-button', () => editPreset(preset)),
-      presetButton('Duplicate', 'text-button', () => duplicatePreset(preset)),
-      presetButton('Delete', 'text-button preset-delete', () => deletePreset(preset)),
+      usePreset,
+      presetButton('编辑', 'text-button', () => editPreset(preset)),
+      presetButton('复制', 'text-button', () => duplicatePreset(preset)),
+      presetButton('删除', 'text-button preset-delete', () => deletePreset(preset)),
     );
-    card.append(heading, routed, defaults, example, actions);
+    card.append(example, actions);
     presetList.append(card);
   }
 }
@@ -1098,13 +1117,13 @@ function renderPresets(presets) {
 async function loadPresets() {
   try {
     const result = await fetch('/dashboard/api/model-presets', { headers: { Accept: 'application/json' } });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not load model presets'));
+    if (!result.ok) throw new Error(await responseError(result, '无法读取模型预设'));
     const payload = await result.json();
     renderPresets(payload.presets);
   } catch (error) {
-    presetList.replaceChildren(element('p', 'empty-state', 'Could not load model presets. Check the gateway and refresh.'));
+    presetList.replaceChildren(element('p', 'empty-state', '无法读取预设，请检查网关状态后刷新页面。'));
     presetCount.textContent = '—';
-    setPresetMessage(error.message || 'Could not load model presets.', true);
+    setPresetMessage(error.message || '无法读取模型预设。', true);
   }
 }
 
@@ -1141,10 +1160,10 @@ function guessColumn(headers, candidates, fallback = '') {
 function showBatchPreview(rows) {
   batchPreviewRows = Array.isArray(rows) ? rows : [];
   batchPreviewBody.replaceChildren();
-  batchPreviewCount.textContent = `${batchPreviewRows.length} ${batchPreviewRows.length === 1 ? 'row' : 'rows'}`;
+  batchPreviewCount.textContent = `${batchPreviewRows.length} 行`;
   if (!batchPreviewRows.length) {
     batchPreviewBody.append(element('tr', '', ''));
-    const cell = element('td', 'batch-empty', batchPromptColumn.value ? 'No data rows found in this CSV.' : 'Choose the prompt column to preview rows.');
+    const cell = element('td', 'batch-empty', batchPromptColumn.value ? '此 CSV 中没有数据行。' : '请选择提示词列以预览数据行。');
     cell.colSpan = 3;
     batchPreviewBody.firstElementChild.append(cell);
     updateBatchRunButton();
@@ -1170,10 +1189,10 @@ async function previewBatchFile() {
   batchPromptColumn.disabled = true;
   batchIDColumn.disabled = true;
   batchRunButton.disabled = true;
-  setBatchMessage(batchPromptColumn.value ? 'Refreshing the exact prompt preview…' : 'Reading CSV columns…');
+  setBatchMessage(batchPromptColumn.value ? '正在刷新提示词预览…' : '正在读取 CSV 列…');
   try {
     const result = await fetch('/dashboard/api/prompt-batches/preview', { method: 'POST', body: formData, headers: { Accept: 'application/json' } });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not preview this CSV'));
+    if (!result.ok) throw new Error(await responseError(result, '无法预览此 CSV'));
     const payload = await result.json();
     if (version !== batchPreviewVersion) return;
     const headers = Array.isArray(payload.headers) ? payload.headers : [];
@@ -1185,7 +1204,7 @@ async function previewBatchFile() {
       batchPromptColumn.replaceChildren(...headers.map((header) => new Option(header, header)));
       batchPromptColumn.disabled = false;
       batchPromptColumn.value = headers.includes(previousPrompt) ? previousPrompt : promptColumn;
-      batchIDColumn.replaceChildren(new Option('Use row number', ''), ...headers.map((header) => new Option(header, header)));
+      batchIDColumn.replaceChildren(new Option('使用行号', ''), ...headers.map((header) => new Option(header, header)));
       batchIDColumn.disabled = false;
       if (idColumn) batchIDColumn.value = idColumn;
       await previewBatchFile();
@@ -1194,12 +1213,12 @@ async function previewBatchFile() {
     batchHeaders = headers.length ? headers : batchHeaders;
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     showBatchPreview(rows);
-    setBatchMessage(`${rows.length} prompts ready for ${batchModelSelect.value || 'a configured model'}.`);
+    setBatchMessage(`已准备好 ${rows.length} 条提示词，将使用 ${batchModelSelect.value || '已配置的模型'}。`);
   } catch (error) {
     if (version !== batchPreviewVersion) return;
     batchPreviewRows = [];
     showBatchPreview([]);
-    setBatchMessage(error.message || 'Could not preview this CSV.', true);
+    setBatchMessage(error.message || '无法预览此 CSV。', true);
   } finally {
     if (version === batchPreviewVersion) {
       batchPromptColumn.disabled = !batchHeaders.length;
@@ -1214,28 +1233,28 @@ function handleBatchFileChange() {
   batchPreviewVersion++;
   batchHeaders = [];
   batchPreviewRows = [];
-  batchPromptColumn.replaceChildren(new Option(batchFile ? 'Reading columns…' : 'Choose a CSV first', ''));
+  batchPromptColumn.replaceChildren(new Option(batchFile ? '正在读取列…' : '请先选择 CSV 文件', ''));
   batchPromptColumn.disabled = true;
-  batchIDColumn.replaceChildren(new Option('Use row number', ''));
+  batchIDColumn.replaceChildren(new Option('使用行号', ''));
   batchIDColumn.disabled = true;
-  batchPreviewCount.textContent = 'No rows';
+  batchPreviewCount.textContent = '暂无数据行';
   batchPreviewBody.replaceChildren();
-  const empty = element('td', 'batch-empty', batchFile ? 'Reading CSV columns…' : 'Choose a CSV file to inspect its prompts.');
+  const empty = element('td', 'batch-empty', batchFile ? '正在读取 CSV 列…' : '请选择 CSV 文件以查看提示词。');
   empty.colSpan = 3;
   const row = element('tr');
   row.append(empty);
   batchPreviewBody.append(row);
   updateBatchRunButton();
   if (batchFile) previewBatchFile();
-  else setBatchMessage('Choose a CSV file to map its columns.');
+  else setBatchMessage('请选择 CSV 文件并映射对应列。');
 }
 
 async function runPromptBatch(event) {
   event.preventDefault();
   if (!batchFile || !batchPreviewRows.length || !batchModelSelect.value) return;
   batchRunButton.disabled = true;
-  batchRunButton.querySelector('span').textContent = 'Starting…';
-  setBatchMessage(`Saving ${batchPreviewRows.length} prompts…`);
+  batchRunButton.querySelector('span').textContent = '正在启动…';
+  setBatchMessage(`正在保存 ${batchPreviewRows.length} 条提示词…`);
   try {
     const result = await fetch('/dashboard/api/prompt-batches', {
       method: 'POST',
@@ -1254,18 +1273,18 @@ async function runPromptBatch(event) {
         })),
       }),
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not start this batch'));
+    if (!result.ok) throw new Error(await responseError(result, '无法启动此批任务'));
     const payload = await result.json();
     const batch = payload.batch || payload;
-    if (!batch.id) throw new Error('The gateway did not return a batch ID.');
-    setBatchMessage(`Batch saved. ${batchPreviewRows.length} prompts are running.`);
+    if (!batch.id) throw new Error('网关未返回批任务编号。');
+    setBatchMessage(`批任务已保存，正在处理 ${batchPreviewRows.length} 条提示词。`);
     batchNameInput.value = '';
     await loadPromptBatches();
     await openPromptBatch(batch.id);
   } catch (error) {
-    setBatchMessage(error.message || 'Could not start this batch.', true);
+    setBatchMessage(error.message || '无法启动此批任务。', true);
   } finally {
-    batchRunButton.querySelector('span').textContent = 'Run batch';
+    batchRunButton.querySelector('span').textContent = '运行批任务';
     updateBatchRunButton();
   }
 }
@@ -1277,7 +1296,7 @@ function batchIsInProgress(batch) {
 }
 
 function formatBatchDate(value) {
-  if (!value) return 'Just now';
+  if (!value) return '刚刚';
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : String(value);
 }
@@ -1285,22 +1304,35 @@ function formatBatchDate(value) {
 function batchProgress(batch) {
   const rows = Array.isArray(batch.rows) ? batch.rows : [];
   const complete = rows.filter((row) => ['succeeded', 'failed'].includes(String(row.status || '').toLowerCase())).length;
-  return `${complete}/${rows.length} complete`;
+  return `${complete}/${rows.length} 已完成`;
+}
+
+function batchStatusLabel(value) {
+  return ({
+    saved: '已保存',
+    pending: '等待中',
+    queued: '排队中',
+    running: '运行中',
+    succeeded: '成功',
+    completed: '已完成',
+    completed_with_errors: '部分失败',
+    failed: '失败',
+  })[String(value || '').toLowerCase()] || '状态未知';
 }
 
 function renderPromptBatchList(batches) {
   batchList.replaceChildren();
   if (!batches.length) {
-    batchList.append(element('p', 'batch-empty-note', 'No saved batches yet. Upload a CSV to run your first one.'));
+    batchList.append(element('p', 'batch-empty-note', '尚无已保存的批任务。上传 CSV 文件即可运行第一个批任务。'));
     return;
   }
   for (const batch of batches) {
     const item = element('article', `batch-list-item${batch.id === activeBatchID ? ' active' : ''}`);
     item.dataset.batchId = batch.id;
-    const open = element('button', 'batch-list-open', batch.name || `Batch ${batch.id}`);
+    const open = element('button', 'batch-list-open', batch.name || `批任务 ${batch.id}`);
     open.type = 'button';
     open.addEventListener('click', () => openPromptBatch(batch.id));
-    const meta = element('span', 'batch-list-meta', `${batch.model || 'Model'} · ${batch.status || 'saved'} · ${formatBatchDate(batch.created_at)}`);
+    const meta = element('span', 'batch-list-meta', `${batch.model || '模型'} · ${batchStatusLabel(batch.status || 'saved')} · ${formatBatchDate(batch.created_at)}`);
     item.append(open, meta);
     batchList.append(item);
   }
@@ -1309,11 +1341,11 @@ function renderPromptBatchList(batches) {
 async function loadPromptBatches() {
   try {
     const result = await fetch('/dashboard/api/prompt-batches', { headers: { Accept: 'application/json' } });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not load batch history'));
+    if (!result.ok) throw new Error(await responseError(result, '无法读取批任务历史'));
     const payload = await result.json();
     renderPromptBatchList(Array.isArray(payload.batches) ? payload.batches : []);
   } catch (error) {
-    batchList.replaceChildren(element('p', 'batch-empty-note error', error.message || 'Could not load saved batches.'));
+    batchList.replaceChildren(element('p', 'batch-empty-note error', error.message || '无法读取已保存的批任务。'));
   }
 }
 
@@ -1324,20 +1356,20 @@ function batchRowCanRerun(row) {
 function updateBatchRerunButton() {
   batchRerunButton.disabled = selectedBatchRows.size === 0;
   batchRerunButton.textContent = selectedBatchRows.size
-    ? `Rerun ${selectedBatchRows.size} selected unsuccessful`
-    : 'Rerun selected unsuccessful';
+    ? `重新运行所选的 ${selectedBatchRows.size} 条失败记录`
+    : '重新运行所选失败记录';
 }
 
 function renderPromptBatch(batch) {
   const rows = Array.isArray(batch.rows) ? batch.rows : [];
   batchResults.hidden = false;
-  batchResultsTitle.textContent = batch.name || `Batch ${batch.id}`;
-  batchResultsMeta.textContent = `${batch.model || 'Configured model'} · ${batch.status || 'saved'} · ${formatBatchDate(batch.created_at)} · ${batchProgress(batch)}`;
+  batchResultsTitle.textContent = batch.name || `批任务 ${batch.id}`;
+  batchResultsMeta.textContent = `${batch.model || '已配置模型'} · ${batchStatusLabel(batch.status || 'saved')} · ${formatBatchDate(batch.created_at)} · ${batchProgress(batch)}`;
   batchExportCSV.href = `/dashboard/api/prompt-batches/${encodeURIComponent(batch.id)}/export.csv`;
   batchExportJSONL.href = `/dashboard/api/prompt-batches/${encodeURIComponent(batch.id)}/export.jsonl`;
   batchResultsBody.replaceChildren();
   if (!rows.length) {
-    const empty = element('td', 'batch-empty', 'This saved batch has no rows.');
+    const empty = element('td', 'batch-empty', '此批任务没有数据行。');
     empty.colSpan = 7;
     const tr = element('tr');
     tr.append(empty);
@@ -1352,7 +1384,7 @@ function renderPromptBatch(batch) {
       const checkbox = element('input', 'batch-row-select');
       checkbox.type = 'checkbox';
       checkbox.checked = selectedBatchRows.has(row.row_number);
-      checkbox.setAttribute('aria-label', `Select unsuccessful row ${row.id || row.row_number} to rerun`);
+      checkbox.setAttribute('aria-label', `选择失败记录 ${row.id || row.row_number} 并重新运行`);
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selectedBatchRows.add(row.row_number);
         else selectedBatchRows.delete(row.row_number);
@@ -1362,11 +1394,11 @@ function renderPromptBatch(batch) {
     }
     const status = String(row.status || 'pending').toLowerCase();
     const statusCell = element('td');
-    statusCell.append(element('span', `batch-status ${status}`, status));
+    statusCell.append(element('span', `batch-status ${status}`, batchStatusLabel(status)));
     const usage = row.usage || {};
-    let tokenText = usage.total_tokens === undefined || usage.total_tokens === null ? '—' : `${usage.total_tokens} total`;
-    if (usage.prompt_tokens !== undefined && usage.prompt_tokens !== null) tokenText += ` · ${usage.prompt_tokens} in`;
-    if (usage.completion_tokens !== undefined && usage.completion_tokens !== null) tokenText += ` · ${usage.completion_tokens} out`;
+    let tokenText = usage.total_tokens === undefined || usage.total_tokens === null ? '—' : `${usage.total_tokens} 合计`;
+    if (usage.prompt_tokens !== undefined && usage.prompt_tokens !== null) tokenText += ` · ${usage.prompt_tokens} 输入`;
+    if (usage.completion_tokens !== undefined && usage.completion_tokens !== null) tokenText += ` · ${usage.completion_tokens} 输出`;
     const cost = row.estimated_cost_usd === null || row.estimated_cost_usd === undefined
       ? '—'
       : `$${Number(row.estimated_cost_usd).toFixed(6)}`;
@@ -1379,8 +1411,8 @@ function renderPromptBatch(batch) {
       element('td', 'batch-metric', cost),
     );
     const contentCell = element('td', 'batch-answer-cell');
-    contentCell.append(element('div', 'batch-prompt-label', 'Prompt'), element('p', 'batch-prompt-text', String(row.prompt || '')));
-    if (row.response) contentCell.append(element('div', 'batch-response-label', 'Answer'), element('p', 'batch-response-text', String(row.response)));
+    contentCell.append(element('div', 'batch-prompt-label', '提示词'), element('p', 'batch-prompt-text', String(row.prompt || '')));
+    if (row.response) contentCell.append(element('div', 'batch-response-label', '回答'), element('p', 'batch-response-text', String(row.response)));
     if (row.error) contentCell.append(element('p', 'batch-error', String(row.error)));
     tr.append(contentCell);
     batchResultsBody.append(tr);
@@ -1394,9 +1426,9 @@ async function openPromptBatch(id, polling = false) {
     activeBatchID = id;
     selectedBatchRows = new Set();
     batchResults.hidden = false;
-    batchResultsTitle.textContent = 'Loading batch…';
+    batchResultsTitle.textContent = '正在加载批任务…';
     batchResultsMeta.textContent = '';
-    setBatchResultsMessage('Loading saved responses…');
+    setBatchResultsMessage('正在加载已保存的响应…');
     if (batchPollTimer) {
       window.clearInterval(batchPollTimer);
       batchPollTimer = null;
@@ -1406,12 +1438,12 @@ async function openPromptBatch(id, polling = false) {
   const request = ++promptBatchRequest;
   try {
     const result = await fetch(`/dashboard/api/prompt-batches/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not load batch results'));
+    if (!result.ok) throw new Error(await responseError(result, '无法读取批任务结果'));
     const payload = await result.json();
     const batch = payload.batch || payload;
     if (request !== promptBatchRequest || id !== activeBatchID) return;
     renderPromptBatch(batch);
-    setBatchResultsMessage(batchIsInProgress(batch) ? 'Running prompts through the configured model… Results refresh automatically.' : 'Saved responses are ready. Select failed rows to rerun them.');
+    setBatchResultsMessage(batchIsInProgress(batch) ? '正在使用已配置的模型处理提示词…结果会自动刷新。' : '响应已保存。选择失败记录即可重新运行。');
     renderPromptBatchListState();
     if (batchIsInProgress(batch) && !batchPollTimer) {
       batchPollTimer = window.setInterval(() => openPromptBatch(id, true), 1500);
@@ -1423,7 +1455,7 @@ async function openPromptBatch(id, polling = false) {
     if (!batchIsInProgress(batch)) await loadPromptBatches();
   } catch (error) {
     if (request !== promptBatchRequest) return;
-    setBatchResultsMessage(error.message || 'Could not load batch results.', true);
+    setBatchResultsMessage(error.message || '无法读取批任务结果。', true);
   }
 }
 
@@ -1435,20 +1467,20 @@ async function rerunSelectedBatchRows() {
   if (!activeBatchID || !selectedBatchRows.size) return;
   const rowNumbers = [...selectedBatchRows];
   batchRerunButton.disabled = true;
-  setBatchResultsMessage(`Rerunning ${rowNumbers.length} selected rows…`);
+  setBatchResultsMessage(`正在重新运行所选的 ${rowNumbers.length} 行…`);
   try {
     const result = await fetch(`/dashboard/api/prompt-batches/${encodeURIComponent(activeBatchID)}/rerun`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ row_numbers: rowNumbers }),
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not rerun selected rows'));
+    if (!result.ok) throw new Error(await responseError(result, '无法重新运行所选记录'));
     selectedBatchRows = new Set();
-    setBatchResultsMessage(`Rerunning ${rowNumbers.length} selected rows…`);
+    setBatchResultsMessage(`正在重新运行所选的 ${rowNumbers.length} 行…`);
     await loadPromptBatches();
     await openPromptBatch(activeBatchID);
   } catch (error) {
-    setBatchResultsMessage(error.message || 'Could not rerun selected rows.', true);
+    setBatchResultsMessage(error.message || '无法重新运行所选记录。', true);
     updateBatchRerunButton();
   }
 }
@@ -1456,8 +1488,8 @@ async function rerunSelectedBatchRows() {
 function resetPresetForm() {
   editingPreset = null;
   presetForm.reset();
-  presetFormTitle.textContent = 'Create a preset';
-  presetSaveButton.querySelector('span').textContent = 'Create preset';
+  presetFormTitle.textContent = '新建预设';
+  presetSaveButton.querySelector('span').textContent = '新建预设';
   presetCancelButton.hidden = true;
   renderPresetModelChoices();
 }
@@ -1468,11 +1500,12 @@ function editPreset(preset) {
   renderPresetModelChoices(preset.provider, preset.model);
   presetTemperatureInput.value = preset.temperature;
   presetMaxTokensInput.value = preset.max_tokens;
-  presetFormTitle.textContent = `Edit ${preset.name}`;
-  presetSaveButton.querySelector('span').textContent = 'Save changes';
+  presetSystemPromptInput.value = preset.system_prompt || '';
+  presetFormTitle.textContent = `编辑：${preset.name}`;
+  presetSaveButton.querySelector('span').textContent = '保存修改';
   presetCancelButton.hidden = false;
   presetNameInput.focus();
-  setPresetMessage(`Editing “${preset.name}”.`);
+  setPresetMessage(`正在编辑“${preset.name}”。`);
 }
 
 async function savePreset(event) {
@@ -1484,6 +1517,7 @@ async function savePreset(event) {
     model: presetModelSelect.value,
     temperature: Number(presetTemperatureInput.value),
     max_tokens: Number(presetMaxTokensInput.value),
+    system_prompt: presetSystemPromptInput.value,
   };
   const editing = editingPreset !== null;
   const path = editing
@@ -1496,19 +1530,19 @@ async function savePreset(event) {
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(preset),
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not save model preset'));
+    if (!result.ok) throw new Error(await responseError(result, '无法保存模型预设'));
     resetPresetForm();
     await loadPresets();
-    setPresetMessage(`Preset “${preset.name}” ${editing ? 'updated' : 'created'}.`);
+    setPresetMessage(`预设“${preset.name}”已${editing ? '更新' : '创建'}。`);
   } catch (error) {
-    setPresetMessage(error.message || 'Could not save model preset.', true);
+    setPresetMessage(error.message || '无法保存模型预设。', true);
   } finally {
     presetSaveButton.disabled = presetModelSelect.disabled;
   }
 }
 
 async function duplicatePreset(preset) {
-  const name = window.prompt(`Name the copy of “${preset.name}”:`, `${preset.name}-copy`);
+  const name = window.prompt(`请输入“${preset.name}”副本的名称：`, `${preset.name}-copy`);
   if (!name || !name.trim()) return;
   try {
     const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}/duplicate`, {
@@ -1516,27 +1550,27 @@ async function duplicatePreset(preset) {
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name.trim() }),
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not duplicate model preset'));
+    if (!result.ok) throw new Error(await responseError(result, '无法复制模型预设'));
     await loadPresets();
-    setPresetMessage(`Preset “${preset.name}” duplicated as “${name.trim()}”.`);
+    setPresetMessage(`已将预设“${preset.name}”复制为“${name.trim()}”。`);
   } catch (error) {
-    setPresetMessage(error.message || 'Could not duplicate model preset.', true);
+    setPresetMessage(error.message || '无法复制模型预设。', true);
   }
 }
 
 async function deletePreset(preset) {
-  if (!window.confirm(`Delete model preset “${preset.name}”?`)) return;
+  if (!window.confirm(`确定删除模型预设“${preset.name}”吗？`)) return;
   try {
     const result = await fetch(`/dashboard/api/model-presets/${encodeURIComponent(preset.name)}`, {
       method: 'DELETE',
       headers: { Accept: 'application/json' },
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not delete model preset'));
+    if (!result.ok) throw new Error(await responseError(result, '无法删除模型预设'));
     if (editingPreset === preset.name) resetPresetForm();
     await loadPresets();
-    setPresetMessage(`Preset “${preset.name}” deleted.`);
+    setPresetMessage(`预设“${preset.name}”已删除。`);
   } catch (error) {
-    setPresetMessage(error.message || 'Could not delete model preset.', true);
+    setPresetMessage(error.message || '无法删除模型预设。', true);
   }
 }
 
@@ -1547,14 +1581,14 @@ async function loadModels() {
       fetch('/v1/models', { headers: { Accept: 'application/json' } }),
       fetch('/dashboard/api/model-presets/models', { headers: { Accept: 'application/json' } }),
     ]);
-    if (!result.ok) throw new Error(`Model list returned ${result.status}`);
-    if (!presetModelsResult.ok) throw new Error(`Configured provider models returned ${presetModelsResult.status}`);
+    if (!result.ok) throw new Error(`读取模型列表失败（${result.status}）`);
+    if (!presetModelsResult.ok) throw new Error(`读取已配置的服务商模型失败（${presetModelsResult.status}）`);
     const payload = await result.json();
     const presetModels = await presetModelsResult.json();
     configuredModels = Array.isArray(presetModels.models) ? presetModels.models : [];
     renderModels(Array.isArray(payload.data) ? payload.data : []);
     renderPresetModelChoices();
-    setConnection('connected', 'Gateway connected');
+    setConnection('connected', '网关已连接');
   } catch (error) {
     configuredModels = [];
     chatModels = [];
@@ -1566,16 +1600,16 @@ async function loadModels() {
     newChatButton.disabled = true;
     updateCopyRequestButton();
     renderAudioTranscriptionModels();
-    modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
+    modelList.replaceChildren(element('p', 'empty-state', '无法读取已配置的模型，请检查网关后刷新页面。'));
     modelCount.textContent = '—';
-    setConnection('error', 'Gateway unavailable');
+    setConnection('error', '网关不可用');
     console.error('Could not load models:', error);
   }
 }
 
 function requestCell(model, subtitle = '') {
   const cell = element('td');
-  cell.append(element('div', 'request-model', model || 'Unknown model'));
+  cell.append(element('div', 'request-model', model || '未知模型'));
   if (subtitle) cell.append(element('div', 'request-sub', subtitle));
   return cell;
 }
@@ -1585,10 +1619,10 @@ function requestDetail(request) {
   const cell = element('td');
   cell.colSpan = 11;
   const detail = element('div', 'request-detail');
-  detail.append(element('div', 'request-detail-label', 'Response content'));
+  detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
     ? request.content
-    : 'No response content was recorded.';
+    : '未记录响应内容。';
   detail.append(element('p', 'request-detail-content', content));
   cell.append(detail);
   row.append(cell);
@@ -1605,13 +1639,13 @@ function renderRequests(items) {
   const fallbacks = items.filter((request) => request.fallback === true || request.fallback_event === true).length;
   const unknownCosts = items.length - ratedRequests.length;
   const costLabel = ratedRequests.length
-    ? `${formatCost(totalCost)} estimated${unknownCosts ? ` · ${unknownCosts} unknown` : ''}`
+    ? `预估费用 ${formatCost(totalCost)}${unknownCosts ? ` · ${unknownCosts} 次费用未知` : ''}`
     : (items.length ? '用量未知' : formatCost(0));
-  requestCount.textContent = `${items.length} ${items.length === 1 ? 'request' : 'requests'} · ${costLabel} · ${fallbacks} ${fallbacks === 1 ? 'fallback' : 'fallbacks'}`;
+  requestCount.textContent = `${items.length} 次请求 · ${costLabel} · ${fallbacks} 次回退`;
 
   if (!items.length) {
     const row = element('tr');
-    row.append(element('td', 'table-empty', 'No requests in this time range.'));
+    row.append(element('td', 'table-empty', '此时间范围内没有请求记录。'));
     row.firstChild.colSpan = 11;
     requestsBody.append(row);
     return;
@@ -1631,18 +1665,18 @@ function renderRequests(items) {
     row.append(element('td', 'request-tokens', formatTokens(request.usage)));
     const hasCompleteUsage = request.usage && Number.isFinite(Number(request.usage.prompt_tokens)) && Number.isFinite(Number(request.usage.completion_tokens));
     row.append(element('td', 'request-cost', hasCompleteUsage ? formatCost(request.estimated_cost_usd) : '用量未知'));
-    row.append(element('td', 'request-fallback', request.fallback === true || request.fallback_event === true ? 'Yes' : 'No'));
+    row.append(element('td', 'request-fallback', request.fallback === true || request.fallback_event === true ? '是' : '否'));
 
     const statusCode = Number(request.status_code);
     const status = request.status === 'failed' || (Number.isFinite(statusCode) && statusCode >= 400) ? 'failed' : 'completed';
     const statusCell = element('td');
-    statusCell.append(element('span', `status-pill${status === 'failed' ? ' failed' : ''}`, status));
+    statusCell.append(element('span', `status-pill${status === 'failed' ? ' failed' : ''}`, status === 'failed' ? '失败' : '已完成'));
     row.append(statusCell);
 
     const buttonCell = element('td');
     const button = element('button', 'detail-button', expandedRequest === request.id ? '⌄' : '›');
     button.type = 'button';
-    button.setAttribute('aria-label', expandedRequest === request.id ? 'Hide response content' : 'Show response content');
+    button.setAttribute('aria-label', expandedRequest === request.id ? '隐藏响应内容' : '显示响应内容');
     button.addEventListener('click', () => {
       expandedRequest = expandedRequest === request.id ? null : request.id;
       renderRequests(items);
@@ -1663,7 +1697,7 @@ async function loadRequests() {
     renderRequests(Array.isArray(payload.requests) ? payload.requests : []);
     document.querySelector('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
   } catch (error) {
-    requestCount.textContent = 'Request history unavailable';
+    requestCount.textContent = '请求历史暂不可用';
     console.error('Could not load recent requests:', error);
   }
 }
@@ -1945,7 +1979,7 @@ function appendSubmittedImage(image) {
   if (!image) return;
   const submittedImage = element('img', 'submitted-image');
   submittedImage.src = image.dataURL;
-  submittedImage.alt = `Submitted image: ${image.name}`;
+  submittedImage.alt = `已提交的图片：${image.name}`;
   response.append(submittedImage);
 }
 
@@ -1971,7 +2005,7 @@ function renderStreamEvent(rawEvent) {
 }
 
 async function streamResponse(result) {
-  if (!result.body) throw new Error('The upstream returned an empty response stream.');
+  if (!result.body) throw new Error('上游未返回响应数据流。');
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1998,11 +2032,11 @@ async function sendMessage(event) {
 
   const startedAt = performance.now();
   sendButton.disabled = true;
-  setChatStatus('Waiting for model…');
+  setChatStatus('正在等待模型响应…');
   response.replaceChildren();
   appendSubmittedImage(submittedImage);
-  response.append(element('span', 'response-placeholder', 'Waiting for response…'));
-  responseModel.textContent = `Model ${request.model}`;
+  response.append(element('span', 'response-placeholder', '正在等待响应…'));
+  responseModel.textContent = `模型：${request.model}`;
   responseMeta.textContent = '';
   responseTime.textContent = '';
   responseErrorPanel.textContent = '';
@@ -2017,7 +2051,7 @@ async function sendMessage(event) {
     });
     if (!result.ok) {
       const detail = await result.text();
-      throw new Error(detail || `Request returned ${result.status}`);
+      throw new Error(detail || `请求失败（${result.status}）`);
     }
 
     if (stream) {
@@ -2028,18 +2062,18 @@ async function sendMessage(event) {
       if (typeof content === 'string') appendResponse(content);
       if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
     }
-    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
-    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', 'The model returned no text.'));
-    setChatStatus('Response complete');
+    responseTime.textContent = `耗时：${formatElapsed(performance.now() - startedAt)}`;
+    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', '模型未返回文本内容。'));
+    setChatStatus('响应完成');
     await loadRequests();
   } catch (error) {
-    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
+    responseTime.textContent = `耗时：${formatElapsed(performance.now() - startedAt)}`;
     response.replaceChildren();
     appendSubmittedImage(submittedImage);
-    response.append(element('span', 'response-placeholder', 'The request failed. See the error above.'));
-    responseErrorPanel.textContent = error.message || 'The request could not be completed.';
+    response.append(element('span', 'response-placeholder', '请求失败，请查看上方错误信息。'));
+    responseErrorPanel.textContent = error.message || '无法完成此请求。';
     responseErrorPanel.hidden = false;
-    setChatStatus('Request failed', true);
+    setChatStatus('请求失败', true);
     console.error('Chat request failed:', error);
     await loadRequests();
   } finally {
@@ -2070,7 +2104,7 @@ function setTemplateEditorMessage(message, isError = false) {
 function renderTemplateModelChoices(selected = templateModel.value) {
   templateModel.replaceChildren();
   if (!chatModels.length) {
-    templateModel.add(new Option('No configured models', ''));
+    templateModel.add(new Option('尚未配置模型', ''));
     templateModel.disabled = true;
     return;
   }
@@ -2092,7 +2126,7 @@ function clearTemplatePreview() {
 function renderTemplateFields(names) {
   templateFields.replaceChildren();
   if (!names.length) {
-    templateFields.append(element('p', 'template-no-fields', 'This template has no fill-in fields.'));
+    templateFields.append(element('p', 'template-no-fields', '此模板没有可填写字段。'));
     return;
   }
   for (const name of names) {
@@ -2115,13 +2149,13 @@ function renderPromptTemplateLibrary() {
   templateCount.textContent = String(promptTemplates.length);
   templateList.replaceChildren();
   if (!promptTemplates.length) {
-    templateListStatus.textContent = 'No saved templates yet. Create one or import a JSON file.';
+    templateListStatus.textContent = '尚无已保存的提示词模板。请新建模板或导入 JSON 文件。';
     return;
   }
   templateListStatus.textContent = '';
   for (const template of promptTemplates) {
     const item = element('div', `template-list-item${template.id === selectedPromptTemplateID ? ' active' : ''}`);
-    const open = element('button', 'template-list-open', template.name || 'Untitled template');
+    const open = element('button', 'template-list-open', template.name || '未命名模板');
     open.type = 'button';
     open.addEventListener('click', () => selectPromptTemplate(template.id));
     item.append(open);
@@ -2138,7 +2172,7 @@ function renderSelectedPromptTemplate() {
   templateEditor.hidden = true;
   if (!template) return;
 
-  templateSelectedName.textContent = template.name || 'Untitled template';
+  templateSelectedName.textContent = template.name || '未命名模板';
   templateSelectedDescription.textContent = template.description || '';
   renderTemplateFields(template.fields || []);
   clearTemplatePreview();
@@ -2157,7 +2191,7 @@ function startPromptTemplateEditor(template = null) {
   templateEmpty.hidden = true;
   templateBuilder.hidden = true;
   templateEditor.hidden = false;
-  templateEditorTitle.textContent = template ? 'Edit template' : 'New template';
+  templateEditorTitle.textContent = template ? '编辑模板' : '新建模板';
   templateNameInput.value = template?.name || '';
   templateDescriptionInput.value = template?.description || '';
   templatePromptInput.value = template?.prompt || '';
@@ -2174,7 +2208,7 @@ function cancelPromptTemplateEditor() {
 async function loadPromptTemplates(selectedID = selectedPromptTemplateID) {
   try {
     const result = await promptTemplateRequest('/dashboard/api/prompt-templates');
-    if (!result.ok) throw new Error(await responseError(result, 'Could not load templates'));
+    if (!result.ok) throw new Error(await responseError(result, '无法读取模板'));
     const payload = await result.json();
     promptTemplates = Array.isArray(payload.templates) ? payload.templates : [];
     selectedPromptTemplateID = promptTemplates.some((item) => item.id === selectedID)
@@ -2187,7 +2221,7 @@ async function loadPromptTemplates(selectedID = selectedPromptTemplateID) {
     selectedPromptTemplateID = '';
     renderPromptTemplateLibrary();
     renderSelectedPromptTemplate();
-    templateListStatus.textContent = error.message || 'Could not load templates';
+    templateListStatus.textContent = error.message || '无法读取模板';
   }
 }
 
@@ -2203,13 +2237,13 @@ async function savePromptTemplate(event) {
     : '/dashboard/api/prompt-templates';
   try {
     const result = await promptTemplateRequest(path, editingPromptTemplateID ? 'PUT' : 'POST', body);
-    if (!result.ok) throw new Error(await responseError(result, 'Could not save template'));
+    if (!result.ok) throw new Error(await responseError(result, '无法保存模板'));
     const saved = await result.json();
     editingPromptTemplateID = '';
     await loadPromptTemplates(saved.id || selectedPromptTemplateID);
     setTemplateMessage(`Saved “${saved.name || body.name}”.`);
   } catch (error) {
-    setTemplateEditorMessage(error.message || 'Could not save template', true);
+    setTemplateEditorMessage(error.message || '无法保存模板', true);
   }
 }
 
@@ -2222,26 +2256,26 @@ async function duplicatePromptTemplate() {
       'POST',
       {},
     );
-    if (!result.ok) throw new Error(await responseError(result, 'Could not duplicate template'));
+    if (!result.ok) throw new Error(await responseError(result, '无法复制模板'));
     const duplicate = await result.json();
     await loadPromptTemplates(duplicate.id);
-    setTemplateMessage(`Duplicated “${template.name}”.`);
+    setTemplateMessage(`已复制“${template.name}”。`);
   } catch (error) {
-    setTemplateMessage(error.message || 'Could not duplicate template', true);
+    setTemplateMessage(error.message || '无法复制模板', true);
   }
 }
 
 async function deletePromptTemplate() {
   const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
-  if (!template || !window.confirm(`Delete template “${template.name}”?`)) return;
+  if (!template || !window.confirm(`确定删除模板“${template.name}”吗？`)) return;
   try {
     const result = await promptTemplateRequest(`/dashboard/api/prompt-templates/${encodeURIComponent(template.id)}`, 'DELETE');
-    if (!result.ok) throw new Error(await responseError(result, 'Could not delete template'));
+    if (!result.ok) throw new Error(await responseError(result, '无法删除模板'));
     selectedPromptTemplateID = '';
     await loadPromptTemplates();
-    setTemplateMessage(`Deleted “${template.name}”.`);
+    setTemplateMessage(`已删除“${template.name}”。`);
   } catch (error) {
-    setTemplateMessage(error.message || 'Could not delete template', true);
+    setTemplateMessage(error.message || '无法删除模板', true);
   }
 }
 
@@ -2260,19 +2294,19 @@ async function renderPromptTemplate() {
       prompt: template.prompt,
       values,
     });
-    if (!result.ok) throw new Error(await responseError(result, 'Could not render prompt'));
+    if (!result.ok) throw new Error(await responseError(result, '无法生成提示词'));
     const payload = await result.json();
     renderedTemplatePrompt = typeof payload.rendered_prompt === 'string' ? payload.rendered_prompt : '';
     templatePreviewText.textContent = renderedTemplatePrompt;
-    templatePreviewCount.textContent = `${renderedTemplatePrompt.length.toLocaleString()} characters`;
+    templatePreviewCount.textContent = `${renderedTemplatePrompt.length.toLocaleString()} 个字符`;
     templatePreview.hidden = false;
-    templateRenderStatus.textContent = 'Preview matches the prompt that will be opened in chat.';
+    templateRenderStatus.textContent = '预览内容与即将在对话中打开的提示词一致。';
     templateOpenChatButton.disabled = !templateModel.value;
   } catch (error) {
     renderedTemplatePrompt = null;
     templatePreview.hidden = false;
     templatePreviewText.textContent = '';
-    templateRenderStatus.textContent = error.message || 'Could not render prompt';
+    templateRenderStatus.textContent = error.message || '无法生成提示词';
     templateRenderStatus.classList.add('error');
     templateOpenChatButton.disabled = true;
   } finally {
@@ -2286,7 +2320,7 @@ function openRenderedTemplateInChat() {
   conversationModel.value = templateModel.value;
   conversationPrompt.value = renderedTemplatePrompt;
   preserveConversationPrompt = true;
-  setConversationStatus('Template prompt is ready to send');
+  setConversationStatus('模板提示词已准备就绪，可以发送。');
   document.querySelector('#chat-workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
   conversationPrompt.focus({ preventScroll: true });
 }
@@ -2297,12 +2331,12 @@ async function importPromptTemplates() {
   try {
     const imported = JSON.parse(await file.text());
     const result = await promptTemplateRequest('/dashboard/api/prompt-templates/import', 'POST', imported);
-    if (!result.ok) throw new Error(await responseError(result, 'Could not import templates'));
+    if (!result.ok) throw new Error(await responseError(result, '无法导入模板'));
     const payload = await result.json();
     await loadPromptTemplates(payload.templates?.[0]?.id || selectedPromptTemplateID);
     setTemplateMessage(`Imported ${payload.imported ?? payload.templates?.length ?? 'templates'}.`);
   } catch (error) {
-    setTemplateMessage(error.message || 'Could not import templates', true);
+    setTemplateMessage(error.message || '无法导入模板', true);
   } finally {
     templateImportFile.value = '';
   }
@@ -2318,7 +2352,7 @@ function exportPromptTemplates() {
 function renderConversationModelOptions(selectedModel = conversationModel.value) {
   conversationModel.replaceChildren();
   if (!chatModels.length) {
-    conversationModel.add(new Option('No configured models', ''));
+    conversationModel.add(new Option('尚未配置模型', ''));
     conversationModel.disabled = true;
     return;
   }
@@ -2335,7 +2369,7 @@ function setConversationStatus(message, isError = false) {
 
 function conversationPayload() {
   return {
-    title: conversationTitle.value.trim() || 'New conversation',
+    title: conversationTitle.value.trim() || '新对话',
     system_instruction: systemInstruction.value,
     model: conversationModel.value,
     messages: activeConversation?.messages || [],
@@ -2357,14 +2391,14 @@ function renderConversationMessages() {
   const messages = activeConversation?.messages || [];
   updateConversationExportButtons();
   if (!messages.length) {
-    conversationMessages.append(element('p', 'conversation-empty', 'Start a conversation with a configured model.'));
+    conversationMessages.append(element('p', 'conversation-empty', '请先配置模型，然后开始对话。'));
     return;
   }
 
   for (const message of messages) {
     const item = element('article', `conversation-message ${message.role === 'assistant' ? 'assistant' : 'user'}`);
     const heading = element('div', 'conversation-message-heading');
-    heading.append(element('span', '', message.role === 'assistant' ? 'Assistant' : 'You'));
+    heading.append(element('span', '', message.role === 'assistant' ? '助手' : '你'));
     if (message.model) heading.append(element('span', 'conversation-message-model', message.model));
     item.append(heading, element('p', 'conversation-message-text', message.content || ''));
     conversationMessages.append(item);
@@ -2375,25 +2409,25 @@ function renderConversationMessages() {
 function renderSavedConversations() {
   conversationList.replaceChildren();
   if (!savedConversations.length) {
-    conversationListStatus.textContent = 'No saved conversations yet';
+    conversationListStatus.textContent = '尚无已保存的对话';
     return;
   }
   conversationListStatus.textContent = '';
   for (const conversation of savedConversations) {
     const item = element('div', `conversation-item${conversation.id === activeConversation?.id ? ' active' : ''}`);
-    const open = element('button', 'conversation-open', conversation.title || 'New conversation');
+    const open = element('button', 'conversation-open', conversation.title || '新对话');
     open.type = 'button';
-    open.title = conversation.title || 'New conversation';
+    open.title = conversation.title || '新对话';
     open.addEventListener('click', () => openConversation(conversation.id));
     const updated = conversation.updated_at ? new Date(conversation.updated_at) : null;
     const updatedLabel = updated && Number.isFinite(updated.getTime()) ? updated.toLocaleDateString() : '';
     item.append(open, element('span', 'conversation-item-meta', updatedLabel));
 
     const actions = element('div', 'conversation-item-actions');
-    const rename = element('button', 'text-button', 'Rename');
+    const rename = element('button', 'text-button', '重命名');
     rename.type = 'button';
     rename.addEventListener('click', () => renameConversation(conversation));
-    const remove = element('button', 'text-button', 'Delete');
+    const remove = element('button', 'text-button', '删除');
     remove.type = 'button';
     remove.addEventListener('click', () => deleteConversation(conversation));
     actions.append(rename, remove);
@@ -2403,7 +2437,7 @@ function renderSavedConversations() {
 }
 
 function renderActiveConversation() {
-  conversationTitle.value = activeConversation?.title || 'New conversation';
+  conversationTitle.value = activeConversation?.title || '新对话';
   systemInstruction.value = activeConversation?.system_instruction || '';
   renderConversationModelOptions(activeConversation?.model || conversationModel.value);
   renderConversationMessages();
@@ -2419,15 +2453,15 @@ function updateConversationExportButtons() {
 async function loadSavedConversations() {
   try {
     const result = await conversationRequest('/dashboard/api/chats');
-    if (!result.ok) throw new Error(await responseError(result, 'Could not load conversations'));
+    if (!result.ok) throw new Error(await responseError(result, '无法读取对话'));
     const payload = await result.json();
     savedConversations = Array.isArray(payload.chats) ? payload.chats : [];
     renderSavedConversations();
     if (!activeConversation && savedConversations.length) await openConversation(savedConversations[0].id);
     else if (!activeConversation) renderActiveConversation();
   } catch (error) {
-    conversationListStatus.textContent = error.message || 'Could not load saved conversations';
-    setConversationStatus('Conversation storage is unavailable', true);
+    conversationListStatus.textContent = error.message || '无法读取已保存的对话';
+    setConversationStatus('对话存储不可用', true);
   }
 }
 
@@ -2435,45 +2469,45 @@ async function openConversation(id) {
   if (conversationBusy || !id) return;
   try {
     const result = await conversationRequest(`/dashboard/api/chats/${encodeURIComponent(id)}`);
-    if (!result.ok) throw new Error(await responseError(result, 'Could not open conversation'));
+    if (!result.ok) throw new Error(await responseError(result, '无法打开对话'));
     activeConversation = await result.json();
     renderActiveConversation();
-    setConversationStatus('Conversation reopened');
+    setConversationStatus('已重新打开对话');
   } catch (error) {
-    setConversationStatus(error.message || 'Could not open conversation', true);
+    setConversationStatus(error.message || '无法打开对话', true);
   }
 }
 
 async function createConversation() {
   const body = {
-    title: conversationTitle.value.trim() || 'New conversation',
+    title: conversationTitle.value.trim() || '新对话',
     system_instruction: systemInstruction.value,
     model: conversationModel.value,
     messages: [],
   };
   const result = await conversationRequest('/dashboard/api/chats', 'POST', body);
-  if (!result.ok) throw new Error(await responseError(result, 'Could not create conversation'));
+  if (!result.ok) throw new Error(await responseError(result, '无法创建对话'));
   activeConversation = await result.json();
   renderActiveConversation();
   await loadSavedConversations();
-  setConversationStatus('Conversation saved');
+  setConversationStatus('对话已保存');
   return activeConversation;
 }
 
 async function createNewConversation() {
   if (conversationBusy) return;
   if (!conversationModel.value) {
-    setConversationStatus('Configure a model before starting a chat', true);
+    setConversationStatus('请先配置模型，再开始对话。', true);
     return;
   }
   activeConversation = null;
-  conversationTitle.value = 'New conversation';
+  conversationTitle.value = '新对话';
   systemInstruction.value = '';
   renderConversationMessages();
   try {
     await createConversation();
   } catch (error) {
-    setConversationStatus(error.message || 'Could not create conversation', true);
+    setConversationStatus(error.message || '无法创建对话', true);
   }
 }
 
@@ -2485,7 +2519,7 @@ async function saveCurrentConversation() {
     'PUT',
     payload,
   );
-  if (!result.ok) throw new Error(await responseError(result, 'Could not save conversation'));
+  if (!result.ok) throw new Error(await responseError(result, '无法保存对话'));
   const saved = await result.json();
   activeConversation = { ...activeConversation, ...saved };
   const index = savedConversations.findIndex((conversation) => conversation.id === activeConversation.id);
@@ -2496,34 +2530,34 @@ async function saveCurrentConversation() {
 
 async function saveConversationFields() {
   if (!activeConversation?.id || conversationBusy) return;
-  activeConversation.title = conversationTitle.value.trim() || 'New conversation';
+  activeConversation.title = conversationTitle.value.trim() || '新对话';
   activeConversation.system_instruction = systemInstruction.value;
   activeConversation.model = conversationModel.value;
   try {
     await saveCurrentConversation();
-    setConversationStatus('Conversation saved');
+    setConversationStatus('对话已保存');
   } catch (error) {
-    setConversationStatus(error.message || 'Could not save conversation', true);
+    setConversationStatus(error.message || '无法保存对话', true);
   }
 }
 
 async function renameConversation(conversation) {
-  const title = window.prompt('Conversation name', conversation.title || 'New conversation');
+  const title = window.prompt('对话名称', conversation.title || '新对话');
   if (title === null || !title.trim()) return;
   if (activeConversation?.id === conversation.id) conversationTitle.value = title.trim();
   else {
     try {
       const path = `/dashboard/api/chats/${encodeURIComponent(conversation.id)}`;
       const detailsResult = await conversationRequest(path);
-      if (!detailsResult.ok) throw new Error(await responseError(detailsResult, 'Could not load conversation'));
+      if (!detailsResult.ok) throw new Error(await responseError(detailsResult, '无法读取对话'));
       const details = await detailsResult.json();
       const result = await conversationRequest(path, 'PUT', { ...details, title: title.trim() });
-      if (!result.ok) throw new Error(await responseError(result, 'Could not rename conversation'));
+      if (!result.ok) throw new Error(await responseError(result, '无法重命名对话'));
       await result.json();
       await loadSavedConversations();
       return;
     } catch (error) {
-      setConversationStatus(error.message || 'Could not rename conversation', true);
+      setConversationStatus(error.message || '无法重命名对话', true);
       return;
     }
   }
@@ -2531,16 +2565,16 @@ async function renameConversation(conversation) {
 }
 
 async function deleteConversation(conversation) {
-  if (!window.confirm(`Delete conversation “${conversation.title || 'New conversation'}”?`)) return;
+  if (!window.confirm(`确定删除对话“${conversation.title || '新对话'}”吗？`)) return;
   try {
     const result = await conversationRequest(`/dashboard/api/chats/${encodeURIComponent(conversation.id)}`, 'DELETE');
-    if (!result.ok) throw new Error(await responseError(result, 'Could not delete conversation'));
+    if (!result.ok) throw new Error(await responseError(result, '无法删除对话'));
     if (activeConversation?.id === conversation.id) activeConversation = null;
     await loadSavedConversations();
     renderActiveConversation();
-    setConversationStatus('Conversation deleted');
+    setConversationStatus('对话已删除');
   } catch (error) {
-    setConversationStatus(error.message || 'Could not delete conversation', true);
+    setConversationStatus(error.message || '无法删除对话', true);
   }
 }
 
@@ -2567,13 +2601,13 @@ function setConversationBusy(busy) {
 function conversationStreamDelta(chunk) {
   if (chunk?.error) {
     const message = typeof chunk.error === 'string' ? chunk.error : chunk.error.message;
-    throw new Error(message || 'The provider returned a streaming error.');
+    throw new Error(message || '服务商返回了流式响应错误。');
   }
   return chunk?.choices?.[0]?.delta?.content;
 }
 
 async function streamConversationResponse(result, assistant, responseNode) {
-  if (!result.body) throw new Error('The upstream returned an empty response stream.');
+  if (!result.body) throw new Error('上游未返回响应数据流。');
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -2610,9 +2644,9 @@ async function sendConversationMessage(event) {
 
   try {
     if (!activeConversation?.id) await createConversation();
-    activeConversation.title = conversationTitle.value.trim() || 'New conversation';
-    if (activeConversation.title === 'New conversation') {
-      activeConversation.title = content.split('\n')[0].slice(0, 60) || 'New conversation';
+    activeConversation.title = conversationTitle.value.trim() || '新对话';
+    if (activeConversation.title === '新对话') {
+      activeConversation.title = content.split('\n')[0].slice(0, 60) || '新对话';
       conversationTitle.value = activeConversation.title;
     }
     activeConversation.system_instruction = systemInstruction.value;
@@ -2635,7 +2669,7 @@ async function sendConversationMessage(event) {
     }
 
     setConversationBusy(true);
-    setConversationStatus('Waiting for model…');
+    setConversationStatus('正在等待模型响应…');
     generationController = new AbortController();
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
@@ -2643,13 +2677,13 @@ async function sendConversationMessage(event) {
       body: JSON.stringify({ model, messages, stream: true }),
       signal: generationController.signal,
     });
-    if (!result.ok) throw new Error(await responseError(result, `Request returned ${result.status}`));
+    if (!result.ok) throw new Error(await responseError(result, `请求失败（${result.status}）`));
     await streamConversationResponse(result, assistant, responseNode);
-    setConversationStatus(assistant.content ? 'Response complete' : 'The model returned no text');
+    setConversationStatus(assistant.content ? '响应完成' : '模型未返回文本内容。');
     await loadRequests();
   } catch (error) {
-    if (error.name === 'AbortError') setConversationStatus('Generation stopped');
-    else setConversationStatus(error.message || 'The request could not be completed', true);
+    if (error.name === 'AbortError') setConversationStatus('已停止生成');
+    else setConversationStatus(error.message || '无法完成此请求。', true);
   } finally {
     generationController = null;
     if (activeConversation?.messages?.at(-1)?.role === 'assistant' && !activeConversation.messages.at(-1).content) {
@@ -2659,7 +2693,7 @@ async function sendConversationMessage(event) {
     try {
       await saveCurrentConversation();
     } catch (error) {
-      setConversationStatus(error.message || 'Could not save conversation', true);
+      setConversationStatus(error.message || '无法保存对话', true);
     }
     setConversationBusy(false);
   }
@@ -2683,7 +2717,7 @@ batchFileInput.addEventListener('change', handleBatchFileChange);
 batchPromptColumn.addEventListener('change', previewBatchFile);
 batchIDColumn.addEventListener('change', previewBatchFile);
 batchModelSelect.addEventListener('change', () => {
-  if (batchPreviewRows.length) setBatchMessage(`${batchPreviewRows.length} prompts ready for ${batchModelSelect.value}.`);
+  if (batchPreviewRows.length) setBatchMessage(`${batchPreviewRows.length} 条提示词已就绪，模型：${batchModelSelect.value}。`);
   updateBatchRunButton();
 });
 batchForm.addEventListener('submit', runPromptBatch);
@@ -2704,7 +2738,7 @@ removeImageButton.addEventListener('click', () => {
   attachedImage = null;
   imageFileInput.value = '';
   updateImagePreview();
-  setChatStatus('Image removed');
+  setChatStatus('已移除图片。');
 });
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
@@ -2768,7 +2802,7 @@ usageTo.value = usageToday;
 loadUsageCosts();
 loadProviderHealth().catch((error) => {
   healthMessage.classList.add('error');
-  healthMessage.textContent = error.message || 'Could not load provider health.';
+  healthMessage.textContent = error.message || '无法读取服务商健康状态。';
   renderProviderHealth({ providers: [] });
 });
 window.setInterval(loadRequests, 5000);

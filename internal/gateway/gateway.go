@@ -566,6 +566,7 @@ type modelPresetView struct {
 	UpstreamModel string  `json:"upstream_model"`
 	Temperature   float64 `json:"temperature"`
 	MaxTokens     int     `json:"max_tokens"`
+	SystemPrompt  string  `json:"system_prompt,omitempty"`
 }
 
 func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
@@ -699,6 +700,7 @@ func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (mod
 		Temperature     float64 `json:"temperature"`
 		MaxTokens       int     `json:"max_tokens"`
 		MaxOutputTokens int     `json:"max_output_tokens"`
+		SystemPrompt    string  `json:"system_prompt"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
 		return model_presets.Preset{}, fmt.Errorf("invalid request body")
@@ -709,7 +711,7 @@ func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (mod
 	if input.MaxTokens == 0 {
 		input.MaxTokens = input.MaxOutputTokens
 	}
-	return model_presets.Preset{Name: input.Name, Provider: input.Provider, ModelAlias: input.Model, Temperature: input.Temperature, MaxOutputTokens: input.MaxTokens}, nil
+	return model_presets.Preset{Name: input.Name, Provider: input.Provider, ModelAlias: input.Model, Temperature: input.Temperature, MaxOutputTokens: input.MaxTokens, SystemPrompt: input.SystemPrompt}, nil
 }
 
 func (g *Gateway) validatePresetTarget(preset model_presets.Preset) error {
@@ -731,7 +733,7 @@ func (g *Gateway) hasConfiguredAlias(alias string) bool {
 
 func (g *Gateway) modelPresetView(preset model_presets.Preset) modelPresetView {
 	model := g.modelByProvider[preset.Provider][preset.ModelAlias]
-	return modelPresetView{Name: preset.Name, Provider: preset.Provider, Model: preset.ModelAlias, UpstreamModel: model.Model, Temperature: preset.Temperature, MaxTokens: preset.MaxOutputTokens}
+	return modelPresetView{Name: preset.Name, Provider: preset.Provider, Model: preset.ModelAlias, UpstreamModel: model.Model, Temperature: preset.Temperature, MaxTokens: preset.MaxOutputTokens, SystemPrompt: preset.SystemPrompt}
 }
 
 func (g *Gateway) writePresetError(w http.ResponseWriter, err error) {

@@ -10,7 +10,7 @@
 - 在仪表盘中把同一个问题并行发送给两到三个已配置模型，查看独立回答和耗时，复制回答或导出 Markdown。
 - 在仪表盘中查看请求状态、令牌用量、延迟和估算费用。
 - 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
-- 管理对话、提示词模板、批量提示词、模型预设、路由预览和上游健康状态。
+- 管理对话、提示词模板、批量提示词、模型调用预设、路由预览和上游健康状态。预设可保存服务商、模型、温度、最大输出长度和系统提示，并可在调试台切换、编辑、复制、删除、导入或导出。
 - 提供命令行批量请求和模型对比工具。
 
 ## 安装与一键启动
@@ -122,6 +122,52 @@ go run ./cmd/llm-router --config examples/openai.yaml
 ```
 
 访问 [http://127.0.0.1:8080/stream-playground/](http://127.0.0.1:8080/stream-playground/)，选择当前账号可用的模型，发送一个需要较长回答的问题，确认文字在生成过程中逐段出现；再在同一会话中追问并核对完整回答。测试停止按钮后发送新问题，确认会话仍可继续。最后复制页面提供的 `curl` 命令并在终端执行，检查请求地址仍为本地网关且模型别名与页面选择一致。该流程会调用真实上游并可能产生费用；没有可用密钥或上游服务时，真实模型冒烟未验证。
+
+## 模型调用预设
+
+模型调用预设可保存常用的服务商、模型别名、温度、最大输出长度和系统提示。在仪表盘打开“模型预设”管理区，可新建、编辑、复制和删除预设；在请求调试台选择预设后，当前选择会显示在页面中，并随请求发送到网关。未配置模型时，页面会提示先添加服务商和模型。预设名称也可直接作为兼容接口请求中的 `model` 值，网关会按预设选择上游服务商和模型；请求中明确提供的温度或输出长度优先于预设默认值。
+
+预设默认保存在网关 YAML 配置同目录下的 `model-presets.json`。可在 YAML 中通过 `model_presets` 指定其他文件路径。仪表盘支持导出及导入易读 JSON 文件，文件格式如下：
+
+```json
+{
+  "presets": [
+    {
+      "name": "writing-fast",
+      "provider": "openai",
+      "model": "fast",
+      "temperature": 0.7,
+      "max_tokens": 1024,
+      "system_prompt": "请用简洁、自然的中文回答。"
+    },
+    {
+      "name": "code-careful",
+      "provider": "openai",
+      "model": "reasoning",
+      "temperature": 0.2,
+      "max_tokens": 4096,
+      "system_prompt": "先分析问题，再给出可验证的解决方案。"
+    }
+  ]
+}
+```
+
+其中 `provider` 必须对应网关中已配置的服务商，`model` 必须对应该服务商下已配置的模型别名。该格式与调试台导出的 JSON 一致；导入时也兼容 `model_alias` 和 `max_output_tokens` 字段。准备好上游配置后，启动网关并打开仪表盘：
+
+```sh
+export OPENAI_API_KEY='你的 API 密钥'
+go run ./cmd/llm-router --config examples/openai.yaml
+```
+
+在请求调试台选择 `writing-fast` 并发送请求，或通过 OpenAI 兼容接口直接调用该预设：
+
+```sh
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"writing-fast","messages":[{"role":"user","content":"帮我写一封简短的感谢信。"}]}'
+```
+
+`temperature` 和 `max_tokens` 会分别映射为聊天请求的 `temperature` 与 `max_tokens`；有预设系统提示时，网关会将它作为系统消息加入对话。导入的 JSON 会按同一预设格式校验，导出文件可备份或复制到其他网关实例。
 
 ## 模型对照
 

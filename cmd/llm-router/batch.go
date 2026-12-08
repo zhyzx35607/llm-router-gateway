@@ -37,7 +37,7 @@ func runBatch(args []string) error {
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法：llm-router batch --input 提示词.csv --model 模型别名 --prompt-column 提示词列 [选项]")
 		fmt.Fprintln(flags.Output(), "将 CSV 中的提示词发送到本地网关，并保存 CSV 与 JSONL 结果。")
-		flags.PrintDefaults()
+		printFlagDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -46,16 +46,16 @@ func runBatch(args []string) error {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("batch does not accept positional arguments")
+		return errors.New("batch 命令不接受位置参数")
 	}
 	if *inputPath == "" || *model == "" || *promptColumn == "" {
-		return errors.New("batch requires --input, --model, and --prompt-column")
+		return errors.New("batch 命令需要 --input、--model 和 --prompt-column 参数")
 	}
 	if *rerun && (*previousPath == "" || strings.TrimSpace(*selected) == "") {
-		return errors.New("--rerun-unsuccessful requires --previous and --select")
+		return errors.New("使用 --rerun-unsuccessful 时必须同时指定 --previous 和 --select")
 	}
 	if !*rerun && (*previousPath != "" || *selected != "") {
-		return errors.New("--previous and --select require --rerun-unsuccessful")
+		return errors.New("--previous 和 --select 需要与 --rerun-unsuccessful 一起使用")
 	}
 	if err := validateBatchOutputPaths(*inputPath, *csvOutput, *jsonlOutput); err != nil {
 		return err
@@ -262,7 +262,7 @@ func completePrompt(ctx context.Context, client *http.Client, baseURL, model, pr
 func gatewayEndpoint(baseURL, path string) (string, error) {
 	parsed, err := url.Parse(strings.TrimRight(baseURL, "/"))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
-		return "", errors.New("--url must be an HTTP(S) gateway URL without credentials")
+		return "", errors.New("--url 必须是无凭据的 HTTP(S) 网关地址")
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + path
 	return parsed.String(), nil
@@ -281,7 +281,7 @@ type previousRow struct {
 func loadPreviousResults(path string, batch *prompt_batches.Batch, selection string) (map[int]bool, error) {
 	selectedIDs := splitSelection(selection)
 	if len(selectedIDs) == 0 {
-		return nil, errors.New("--select must include at least one row ID")
+		return nil, errors.New("--select 至少需要包含一个行标识")
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -468,10 +468,10 @@ func validateBatchOutputPaths(inputPath, csvPath, jsonlPath string) error {
 		return fmt.Errorf("resolve JSONL output path: %w", err)
 	}
 	if input == csvFile || input == jsonlFile {
-		return errors.New("batch output paths must not overwrite the input CSV")
+		return errors.New("batch 输出文件路径不能覆盖输入 CSV")
 	}
 	if csvFile == jsonlFile {
-		return errors.New("CSV and JSONL output paths must be different")
+		return errors.New("CSV 和 JSONL 输出文件路径必须不同")
 	}
 	return nil
 }

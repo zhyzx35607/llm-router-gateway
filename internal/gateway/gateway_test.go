@@ -371,7 +371,7 @@ func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 	server := httptest.NewServer(New(config))
 	defer server.Close()
 
-	created, err := http.Post(server.URL+"/dashboard/api/model-presets", "application/json", strings.NewReader(`{"name":"writing-fast","provider":"test-upstream","model":"local","temperature":0.7,"max_tokens":80}`))
+	created, err := http.Post(server.URL+"/dashboard/api/model-presets", "application/json", strings.NewReader(`{"name":"writing-fast","provider":"test-upstream","model":"local","temperature":0.7,"max_tokens":80,"system_prompt":"Answer clearly.\nKeep it brief."}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,17 @@ func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 		created.Body.Close()
 		t.Fatalf("create preset returned %d: %s", created.StatusCode, body)
 	}
+	var createdPreset struct {
+		SystemPrompt string `json:"system_prompt"`
+	}
+	if err := json.NewDecoder(created.Body).Decode(&createdPreset); err != nil {
+		created.Body.Close()
+		t.Fatal(err)
+	}
 	created.Body.Close()
+	if createdPreset.SystemPrompt != "Answer clearly.\nKeep it brief." {
+		t.Fatalf("created preset system prompt = %q", createdPreset.SystemPrompt)
+	}
 
 	post := func(body string) {
 		t.Helper()
@@ -394,8 +404,8 @@ func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 			t.Fatalf("completion returned %d", response.StatusCode)
 		}
 	}
-	post(`{"model":"writing-fast","messages":[]}`)
-	post(`{"model":"writing-fast","messages":[],"temperature":0.2,"max_completion_tokens":12}`)
+	post(`{"model":"writing-fast","messages":[{"role":"user","content":"hello"}]}`)
+	post(`{"model":"writing-fast","messages":[{"role":"user","content":"hello again"}],"temperature":0.2,"max_completion_tokens":12}`)
 	post(`{"model":"local","messages":[]}`)
 
 	if len(forwarded) != 3 {
@@ -403,6 +413,16 @@ func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 	}
 	if got := forwarded[0]; string(got["temperature"]) != "0.7" || string(got["max_tokens"]) != "80" {
 		t.Fatalf("preset defaults = temperature %s, max_tokens %s", got["temperature"], got["max_tokens"])
+	}
+	var firstMessages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(forwarded[0]["messages"], &firstMessages); err != nil {
+		t.Fatal(err)
+	}
+	if len(firstMessages) != 2 || firstMessages[0].Role != "system" || firstMessages[0].Content != "Answer clearly.\nKeep it brief." || firstMessages[1].Role != "user" {
+		t.Fatalf("preset system prompt mapping = %#v", firstMessages)
 	}
 	if got := forwarded[1]; string(got["temperature"]) != "0.2" || string(got["max_completion_tokens"]) != "12" {
 		t.Fatalf("explicit preset overrides = %#v", got)

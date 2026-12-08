@@ -13,7 +13,7 @@ func TestStoreCRUDAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := Preset{Name: "writing-fast", Provider: "openai", ModelAlias: "fast", Temperature: 0.7, MaxOutputTokens: 400}
+	original := Preset{Name: "writing-fast", Provider: "openai", ModelAlias: "fast", Temperature: 0.7, MaxOutputTokens: 400, SystemPrompt: "Be concise.\nUse plain language."}
 	if err := store.Create(original); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestStoreCRUDAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := reloaded.Get(original.Name)
-	if !ok || got.Temperature != original.Temperature {
+	if !ok || got.Temperature != original.Temperature || got.SystemPrompt != original.SystemPrompt {
 		t.Fatalf("persisted preset = %#v, found %v", got, ok)
 	}
 	if err := reloaded.Delete("writing-fast-copy"); err != nil {
@@ -45,7 +45,7 @@ func TestStoreCRUDAndPersistence(t *testing.T) {
 }
 
 func TestApplyDefaultsPreservesExplicitSettings(t *testing.T) {
-	preset := Preset{Name: "code-careful", Provider: "openai", ModelAlias: "careful", Temperature: 0.1, MaxOutputTokens: 900}
+	preset := Preset{Name: "code-careful", Provider: "openai", ModelAlias: "careful", Temperature: 0.1, MaxOutputTokens: 900, SystemPrompt: "Answer in concise steps."}
 	input := map[string]json.RawMessage{"temperature": json.RawMessage("0.8"), "max_tokens": json.RawMessage("100")}
 	if err := ApplyDefaults(input, preset); err != nil {
 		t.Fatal(err)
@@ -53,8 +53,18 @@ func TestApplyDefaultsPreservesExplicitSettings(t *testing.T) {
 	if string(input["temperature"]) != "0.8" || string(input["max_tokens"]) != "100" {
 		t.Fatalf("explicit settings were changed: %s / %s", input["temperature"], input["max_tokens"])
 	}
+	var messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(input["messages"], &messages); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].Role != "system" || messages[0].Content != preset.SystemPrompt {
+		t.Fatalf("preset system prompt = %#v", messages)
+	}
 
-	input = map[string]json.RawMessage{"max_completion_tokens": json.RawMessage("120")}
+	input = map[string]json.RawMessage{"max_completion_tokens": json.RawMessage("120"), "messages": json.RawMessage(`[{"role":"user","content":"hi"}]`)}
 	if err := ApplyDefaults(input, preset); err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +73,11 @@ func TestApplyDefaultsPreservesExplicitSettings(t *testing.T) {
 	}
 	if _, exists := input["max_tokens"]; exists {
 		t.Fatal("default max_tokens overrides explicit max_completion_tokens")
+	}
+	if err := json.Unmarshal(input["messages"], &messages); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 || messages[0].Role != "system" || messages[1].Role != "user" {
+		t.Fatalf("preset prompt should be prepended: %#v", messages)
 	}
 }
