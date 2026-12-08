@@ -116,17 +116,6 @@ const usageTo = document.querySelector('#usage-to');
 const usageMessage = document.querySelector('#usage-message');
 const usageSummaryBody = document.querySelector('#usage-summary-body');
 const usagePricesBody = document.querySelector('#usage-prices-body');
-const audioSpeechForm = document.querySelector('#audio-speech-form');
-const audioSpeechModel = document.querySelector('#audio-speech-model');
-const audioSpeechVoice = document.querySelector('#audio-speech-voice');
-const audioSpeechInput = document.querySelector('#audio-speech-input');
-const audioSpeechAvailability = document.querySelector('#audio-speech-availability');
-const audioSpeechStatus = document.querySelector('#audio-speech-status');
-const audioSpeechSubmit = document.querySelector('#audio-speech-submit');
-const audioSpeechPlayer = document.querySelector('#audio-speech-player');
-const audioSpeechDownload = document.querySelector('#audio-speech-download');
-const audioSpeechCurl = document.querySelector('#audio-speech-curl-code code');
-const audioSpeechCopyCurl = document.querySelector('#audio-speech-copy-curl');
 const audioTranscriptionForm = document.querySelector('#audio-transcription-form');
 const audioTranscriptionModel = document.querySelector('#audio-transcription-model');
 const audioTranscriptionLanguage = document.querySelector('#audio-transcription-language');
@@ -164,8 +153,6 @@ let batchPreviewVersion = 0;
 let selectedBatchRows = new Set();
 let audioPreviewURL = '';
 let audioTranscriptionBusy = false;
-let audioSpeechURL = '';
-let audioSpeechBusy = false;
 const healthFilters = { status: 'all', capability: 'all' };
 
 function element(tag, className, text) {
@@ -669,7 +656,6 @@ function renderModels(models) {
   const selectedModel = modelSelect.value;
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
   modelCount.textContent = String(chatModels.length);
-  renderAudioSpeechModels(audioSpeechModel.value);
   renderAudioTranscriptionModels(audioTranscriptionModel.value);
   renderConversationModelOptions(activeConversation?.model || conversationModel.value);
   renderTemplateModelChoices(templateModel.value);
@@ -711,164 +697,6 @@ function renderAudioTranscriptionModels(selected = '') {
   for (const model of chatModels) audioTranscriptionModel.add(new Option(model.id, model.id));
   audioTranscriptionModel.value = chatModels.some((model) => model.id === selected) ? selected : chatModels[0].id;
   updateAudioTranscriptionControls();
-}
-
-function speechModels() {
-  return configuredModels.filter((model) =>
-    typeof model.id === 'string' && model.id.length > 0
-      && typeof model.provider === 'string' && model.provider.length > 0
-      && Boolean(model.capabilities?.speech));
-}
-
-function speechModelKey(model) {
-  return JSON.stringify([model.provider, model.id]);
-}
-
-function selectedSpeechModel() {
-  const selectedKey = audioSpeechModel.value;
-  return speechModels().find((model) => speechModelKey(model) === selectedKey) || null;
-}
-
-function renderAudioSpeechModels(selected = '') {
-  const models = speechModels();
-  audioSpeechModel.replaceChildren();
-  if (!models.length) {
-    audioSpeechModel.add(new Option('暂无支持语音合成的模型', ''));
-    audioSpeechModel.disabled = true;
-    audioSpeechAvailability.textContent = chatModels.length
-      ? '当前已配置模型均不支持语音合成。请配置支持语音合成的上游模型。'
-      : '暂无已配置模型。请先配置支持语音合成的上游模型。';
-    updateAudioSpeechControls();
-    renderAudioSpeechCurl();
-    return;
-  }
-
-  audioSpeechModel.disabled = audioSpeechBusy;
-  for (const model of models) {
-    audioSpeechModel.add(new Option(`${model.id} · ${model.upstream_model || model.id} · ${modelProvider(model)}`, speechModelKey(model)));
-  }
-  const preferredModel = models.find((model) => model.id === 'speech') || models[0];
-  audioSpeechModel.value = models.some((model) => speechModelKey(model) === selected) ? selected : speechModelKey(preferredModel);
-  const unsupportedNotice = configuredModels.length > models.length
-    ? '其他已配置上游模型不支持语音合成，未显示在此列表中。'
-    : '';
-  audioSpeechAvailability.textContent = `已找到 ${models.length} 个支持语音合成的已配置模型。${unsupportedNotice}`;
-  updateAudioSpeechControls();
-  renderAudioSpeechCurl();
-}
-
-function updateAudioSpeechControls() {
-  const hasModel = Boolean(selectedSpeechModel());
-  const hasInput = Boolean(audioSpeechInput.value.trim());
-  audioSpeechModel.disabled = audioSpeechBusy || speechModels().length === 0;
-  audioSpeechVoice.disabled = audioSpeechBusy;
-  audioSpeechInput.disabled = audioSpeechBusy;
-  audioSpeechSubmit.disabled = audioSpeechBusy || !hasModel || !hasInput;
-  audioSpeechSubmit.querySelector('span').textContent = audioSpeechBusy ? '正在生成…' : '生成语音';
-  audioSpeechCopyCurl.disabled = !hasModel || !hasInput;
-}
-
-function audioSpeechCurlCommand() {
-  const model = selectedSpeechModel();
-  if (!model) return '';
-  const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
-  const body = JSON.stringify({
-    model: model.id,
-    input: audioSpeechInput.value,
-    voice: audioSpeechVoice.value,
-    response_format: 'mp3',
-  });
-  const endpoint = `${window.location.origin}/v1/audio/speech`;
-  const continuation = String.fromCharCode(92);
-  return [
-    `curl --fail --show-error ${quote(endpoint)}`,
-    `-H 'Content-Type: application/json'`,
-    `-H 'Accept: audio/mpeg'`,
-    `-H ${quote(`X-Router-Provider: ${model.provider}`)}`,
-    `-d ${quote(body)}`,
-    `-o 'speech.mp3'`,
-  ].join(` ${continuation}\n  `);
-}
-
-function renderAudioSpeechCurl() {
-  if (!audioSpeechModel.value) {
-    audioSpeechCurl.textContent = '请选择支持语音合成的模型后生成 curl 示例。';
-  } else if (!audioSpeechInput.value.trim()) {
-    audioSpeechCurl.textContent = '请输入试听文本后生成对应的 curl 示例。';
-  } else {
-    audioSpeechCurl.textContent = audioSpeechCurlCommand();
-  }
-  updateAudioSpeechControls();
-}
-
-function setAudioSpeechStatus(message, isError = false) {
-  audioSpeechStatus.textContent = message;
-  audioSpeechStatus.classList.toggle('error', isError);
-}
-
-function clearAudioSpeechOutput() {
-  if (audioSpeechURL) URL.revokeObjectURL(audioSpeechURL);
-  audioSpeechURL = '';
-  audioSpeechPlayer.removeAttribute('src');
-  audioSpeechPlayer.hidden = true;
-  audioSpeechDownload.removeAttribute('href');
-  audioSpeechDownload.hidden = true;
-}
-
-function handleAudioSpeechParameterChange() {
-  const hadAudio = Boolean(audioSpeechURL);
-  clearAudioSpeechOutput();
-  renderAudioSpeechCurl();
-  if (hadAudio) setAudioSpeechStatus('参数已更改，请重新生成语音。');
-}
-
-async function generateAudioSpeech(event) {
-  event.preventDefault();
-  const model = selectedSpeechModel();
-  if (!model || !audioSpeechInput.value.trim() || audioSpeechBusy) return;
-
-  const request = {
-    model: model.id,
-    input: audioSpeechInput.value,
-    voice: audioSpeechVoice.value,
-    response_format: 'mp3',
-  };
-  audioSpeechBusy = true;
-  clearAudioSpeechOutput();
-  updateAudioSpeechControls();
-  setAudioSpeechStatus('正在生成语音…');
-  try {
-    const result = await fetch('/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        Accept: 'audio/mpeg',
-        'Content-Type': 'application/json',
-        'X-Router-Provider': model.provider,
-      },
-      body: JSON.stringify(request),
-    });
-    if (!result.ok) throw new Error(await responseError(result, '语音生成失败'));
-    const audio = await result.blob();
-    if (!audio.size) throw new Error('语音服务返回了空文件。');
-
-    audioSpeechURL = URL.createObjectURL(audio);
-    audioSpeechPlayer.src = audioSpeechURL;
-    audioSpeechPlayer.hidden = false;
-    audioSpeechDownload.href = audioSpeechURL;
-    audioSpeechDownload.hidden = false;
-    setAudioSpeechStatus('生成完成，可以试听或下载 MP3。');
-  } catch (error) {
-    setAudioSpeechStatus(error.message || '语音生成失败，请检查模型和上游服务。', true);
-  } finally {
-    audioSpeechBusy = false;
-    updateAudioSpeechControls();
-  }
-}
-
-async function copyAudioSpeechCurl() {
-  if (audioSpeechCopyCurl.disabled) return;
-  const copied = await copyText(audioSpeechCurl.textContent);
-  setAudioSpeechStatus(copied ? '已复制对应当前参数的 curl 命令。' : '复制失败，请检查浏览器剪贴板权限。', !copied);
 }
 
 function updateAudioTranscriptionControls() {
@@ -1562,7 +1390,6 @@ async function loadModels() {
     renderChatModelOptions();
     renderConversationModelOptions();
     renderTemplateModelChoices();
-    renderAudioSpeechModels();
     newChatButton.disabled = true;
     updateCopyRequestButton();
     renderAudioTranscriptionModels();
@@ -2689,11 +2516,6 @@ batchModelSelect.addEventListener('change', () => {
 batchForm.addEventListener('submit', runPromptBatch);
 batchRerunButton.addEventListener('click', rerunSelectedBatchRows);
 requestRange.addEventListener('change', loadRequests);
-audioSpeechForm.addEventListener('submit', generateAudioSpeech);
-audioSpeechModel.addEventListener('change', handleAudioSpeechParameterChange);
-audioSpeechVoice.addEventListener('change', handleAudioSpeechParameterChange);
-audioSpeechInput.addEventListener('input', handleAudioSpeechParameterChange);
-audioSpeechCopyCurl.addEventListener('click', copyAudioSpeechCurl);
 promptInput.addEventListener('input', updateCopyRequestButton);
 modelSelect.addEventListener('change', updateCopyRequestButton);
 streamMode.addEventListener('change', updateCopyRequestButton);

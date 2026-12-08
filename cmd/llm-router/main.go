@@ -23,7 +23,7 @@ func main() {
 	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件]")
-		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。语音生成接口为 POST /v1/audio/speech，语音转写接口为 POST /v1/audio/transcriptions（使用 multipart 字段 file、model 和可选的 language）。")
+		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。语音转写接口为 POST /v1/audio/transcriptions（使用 multipart 字段 file、model 和可选的 language）。")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
