@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -z "${OPENAI_API_KEY:-}" ]]; then
-  echo "未设置 OPENAI_API_KEY，真实供应商冒烟未执行。" >&2
+if [[ -z "${OPENAI_API_KEY:-}" && -z "${USAGE_COSTS_API_KEY:-}" && -z "${USAGE_COSTS_BASE_URL:-}" && -z "${GOAL_PROXY_BASE_URL:-}" ]]; then
+  echo "请设置 OPENAI_API_KEY，或指定无需凭据的 USAGE_COSTS_BASE_URL。" >&2
   exit 2
 fi
 
 workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$workspace_root"
+provider_base_url="${USAGE_COSTS_BASE_URL:-${GOAL_PROXY_BASE_URL:-${OPENAI_BASE_URL:-https://api.openai.com/v1}}}"
+if [[ -n "${USAGE_COSTS_PROVIDER:-}" ]]; then
+  export USAGE_COSTS_PROVIDER
+elif [[ -n "${USAGE_COSTS_BASE_URL:-}" || -n "${GOAL_PROXY_BASE_URL:-}" ]]; then
+  export USAGE_COSTS_PROVIDER="openai-compatible"
+else
+  export USAGE_COSTS_PROVIDER="openai"
+fi
+export USAGE_COSTS_MODEL="${USAGE_COSTS_MODEL:-gpt-4o-mini}"
+if [[ -n "${USAGE_COSTS_API_KEY+x}" ]]; then
+  export USAGE_COSTS_API_KEY
+elif [[ -z "${USAGE_COSTS_BASE_URL:-}" && -z "${GOAL_PROXY_BASE_URL:-}" ]]; then
+  export USAGE_COSTS_API_KEY="${OPENAI_API_KEY:-}"
+else
+  export USAGE_COSTS_API_KEY=""
+fi
 verification_dir="$workspace_root/.tmp-verification"
 mkdir -p "$verification_dir"
 runtime_dir="$(mktemp -d "$verification_dir/usage-costs-live.XXXXXX")"
@@ -35,12 +51,12 @@ server:
   address: "127.0.0.1:$gateway_port"
 usage_costs: usage-costs.json
 providers:
-  - name: openai
-    base_url: https://api.openai.com/v1
-    api_key: "\${OPENAI_API_KEY}"
+  - name: ${USAGE_COSTS_PROVIDER}
+    base_url: "${provider_base_url}"
+    api_key: "\${USAGE_COSTS_API_KEY}"
     models:
-      - alias: live-gpt-4o-mini
-        model: gpt-4o-mini
+      - alias: live-usage-costs-smoke
+        model: ${USAGE_COSTS_MODEL}
 YAML
 
 go build -o "$runtime_dir/llm-router" ./cmd/llm-router
@@ -57,11 +73,12 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 python3 - "$base_url" "$workspace_root/docs/usage-costs-live-evidence.md" <<'PY'
-import csv, datetime, io, json, math, sys, urllib.error, urllib.parse, urllib.request
+import csv, datetime, io, json, math, os, sys, urllib.error, urllib.parse, urllib.request
 
 base, evidence_path = sys.argv[1:]
-model = "live-gpt-4o-mini"
-provider = "openai"
+model = "live-usage-costs-smoke"
+provider = os.environ["USAGE_COSTS_PROVIDER"]
+upstream_model = os.environ["USAGE_COSTS_MODEL"]
 rates = {"currency": "USD", "input_cost_per_1m_tokens": 1.0,
          "output_cost_per_1m_tokens": 2.0, "cached_input_cost_per_1m_tokens": 1.0}
 
@@ -133,6 +150,8 @@ if len(rows) != 1:
 row = rows[0]
 if row["requests"] != 2 or row["unknown_usage_requests"] != 0 or row["currency"] != "USD":
     raise RuntimeError("仪表盘汇总请求数、用量覆盖或币种不符")
+known_usage_requests = row["requests"] - row["unknown_usage_requests"]
+coverage = known_usage_requests * 100 / row["requests"]
 input_sum = normal_usage["prompt_tokens"] + stream_usage["prompt_tokens"]
 output_sum = normal_usage["completion_tokens"] + stream_usage["completion_tokens"]
 expected_cost = (input_sum * rates["input_cost_per_1m_tokens"] +
@@ -154,7 +173,7 @@ if not math.isclose(float(csv_rows[0]["估算费用"]), expected_cost, rel_tol=1
     raise RuntimeError("CSV 费用与按已知价格手算的结果不符")
 
 dashboard_status, dashboard_html = request("/dashboard")
-if dashboard_status != 200 or "用量账单" not in dashboard_html:
+if dashboard_status != 200 or "用量账单" not in dashboard_html or 'id="usage-coverage"' not in dashboard_html:
     raise RuntimeError("主仪表盘未提供用量账单页面")
 
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -163,18 +182,18 @@ formula = (f"(({normal_usage['prompt_tokens']} + {stream_usage['prompt_tokens']}
 report = f"""# 真实供应商用量账单冒烟证据
 
 - 执行时间：{now}
-- 供应商模型：OpenAI `gpt-4o-mini`
+- 供应商模型：{provider} `{upstream_model}`
 - 普通请求：HTTP {normal_status}；输入 {normal_usage['prompt_tokens']}、输出 {normal_usage['completion_tokens']}、合计 {normal_usage['total_tokens']} 令牌
 - 流式请求：HTTP {stream_status}；输入 {stream_usage['prompt_tokens']}、输出 {stream_usage['completion_tokens']}、合计 {stream_usage['total_tokens']} 令牌
 - 用于验收的单价：USD 1.0 / 百万输入令牌，USD 2.0 / 百万输出令牌；缓存输入单价与输入单价相同。此单价只用于验收计算，不表示供应商当前账单价格。
 - 手算：`{formula} = USD {expected_cost:.12f}`
-- 仪表盘 API：今日请求数 {row['requests']}，用量未知请求 {row['unknown_usage_requests']}，输入 {row['input_tokens']}、输出 {row['output_tokens']} 令牌，估算费用 USD {row['estimated_cost']:.12f}
-- CSV：HTTP {csv_status}；令牌数、币种和费用与仪表盘汇总一致
+- 仪表盘 API：今日已知用量覆盖率 {coverage:.1f}%（{known_usage_requests}/{row['requests']}），输入 {row['input_tokens']}、输出 {row['output_tokens']} 令牌，估算费用 USD {row['estimated_cost']:.12f}
+- CSV：HTTP {csv_status}，币种 USD；令牌数、币种和费用与仪表盘汇总一致
 - 页面：主仪表盘 HTTP {dashboard_status}，包含“用量账单”入口
 - 凭据与模型回答正文未写入此证据文件。
 """
 with open(evidence_path, "w", encoding="utf-8") as evidence:
     evidence.write(report)
-print("通过：真实 OpenAI 普通与流式请求、令牌汇总、手算费用及 CSV 均一致。")
+print("通过：真实供应商普通与流式请求、令牌汇总、手算费用及 CSV 均一致。")
 print("脱敏证据已保存到 docs/usage-costs-live-evidence.md")
 PY

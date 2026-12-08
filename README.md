@@ -134,7 +134,7 @@ bash scripts/smoke_usage_costs.sh
 
 账单验收脚本会启动真实网关进程和本地 OpenAI 兼容测试上游，分别发送普通与流式请求，检查用量未知处理、单价快照、按币种汇总、筛选和 CSV 导出。它验证网关集成，不代替真实供应商联调；没有可用密钥或模型权限时，应将真实供应商联调记为未验证。其他演示脚本位于 `scripts/` 目录。
 
-要用已配置的真实 OpenAI 凭据验证供应商普通与流式请求，可运行以下命令。它会向 `gpt-4o-mini` 各发送一条最多生成 8 个令牌的请求，可能产生少量供应商费用；脱敏验收结果保存在 `docs/usage-costs-live-evidence.md`，不保存密钥或回答正文。验收使用的演示单价仅用于核对计算，不代表供应商当前费率。
+要验证真实供应商的普通与流式请求，可运行以下命令。默认配置使用 `OPENAI_API_KEY` 和 `gpt-4o-mini`，各发送一条最多生成 8 个令牌的请求，可能产生少量供应商费用。使用其他 OpenAI 兼容服务时，可设置 `USAGE_COSTS_BASE_URL`、`USAGE_COSTS_PROVIDER`、`USAGE_COSTS_MODEL`，并按需设置 `USAGE_COSTS_API_KEY`。脱敏验收结果保存在 `docs/usage-costs-live-evidence.md`，不保存密钥或回答正文。验收使用的演示单价仅用于核对计算，不代表供应商当前费率。
 
 ```sh
 export OPENAI_API_KEY='你的 API 密钥'
