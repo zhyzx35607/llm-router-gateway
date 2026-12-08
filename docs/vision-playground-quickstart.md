@@ -93,3 +93,5 @@ MODEL=cloud bash scripts/smoke-vision-playground/run.sh
 4. 选择未配置图片能力的模型，确认页面明确提示图片能力限制。
 
 这些请求会调用上游并按供应商规则计费。没有可用视觉模型时，脚本返回非零状态，真实视觉验收记为未完成。
+
+最近一轮真实界面验收记录见[视觉调试台实测记录](vision-playground-live-acceptance.md)。
