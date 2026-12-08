@@ -748,7 +748,10 @@ function renderAudioSpeechModels(selected = '') {
   }
   const preferredModel = models.find((model) => model.id === 'speech') || models[0];
   audioSpeechModel.value = models.some((model) => speechModelKey(model) === selected) ? selected : speechModelKey(preferredModel);
-  audioSpeechAvailability.textContent = `已找到 ${models.length} 个支持语音合成的已配置模型。`;
+  const unsupportedNotice = configuredModels.length > models.length
+    ? '其他已配置上游模型不支持语音合成，未显示在此列表中。'
+    : '';
+  audioSpeechAvailability.textContent = `已找到 ${models.length} 个支持语音合成的已配置模型。${unsupportedNotice}`;
   updateAudioSpeechControls();
   renderAudioSpeechCurl();
 }
