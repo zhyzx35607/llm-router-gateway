@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,6 +96,77 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	}
 	if strings.Contains(history.Requests[0].Upstream, "test-key") {
 		t.Fatalf("upstream metadata exposed a credential: %q", history.Requests[0].Upstream)
+	}
+}
+
+func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/transcriptions" {
+			t.Errorf("upstream path = %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer transcription-key" {
+			t.Errorf("authorization header = %q", r.Header.Get("Authorization"))
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("parse upstream multipart form: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.FormValue("model") != "whisper-upstream" || r.FormValue("language") != "zh" {
+			t.Errorf("upstream fields = model %q, language %q", r.FormValue("model"), r.FormValue("language"))
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			t.Errorf("upstream audio file: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		audio, err := io.ReadAll(file)
+		if err != nil || string(audio) != "recorded phrase" {
+			t.Errorf("upstream audio = %q, error = %v", audio, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"转写结果"}`)
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "transcription-key")
+	config.Providers[0].Models[0].Model = "whisper-upstream"
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	file, err := writer.CreateFormFile("file", "sample.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("recorded phrase")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("model", "local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("language", "zh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/audio/transcriptions", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseBody, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || string(responseBody) != `{"text":"转写结果"}` {
+		t.Fatalf("transcription response = %d %s", response.StatusCode, responseBody)
 	}
 }
 
