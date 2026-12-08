@@ -137,6 +137,7 @@ const audioTranscriptionSubmit = document.querySelector('#audio-transcription-su
 const audioTranscriptionText = document.querySelector('#audio-transcription-text');
 const audioTranscriptionCopy = document.querySelector('#audio-transcription-copy');
 const audioTranscriptionDownload = document.querySelector('#audio-transcription-download');
+const maxAudioTranscriptionBytes = 25 * 1024 * 1024;
 
 let chatModels = [];
 let attachedImage = null;
@@ -871,11 +872,13 @@ async function copyAudioSpeechCurl() {
 }
 
 function updateAudioTranscriptionControls() {
-  const hasFile = Boolean(audioTranscriptionFile.files?.[0]);
+  const file = audioTranscriptionFile.files?.[0];
+  const hasFile = Boolean(file);
+  const fileIsWithinLimit = !file || file.size <= maxAudioTranscriptionBytes;
   audioTranscriptionFile.disabled = audioTranscriptionBusy;
   audioTranscriptionLanguage.disabled = audioTranscriptionBusy;
   audioTranscriptionModel.disabled = audioTranscriptionBusy || chatModels.length === 0;
-  audioTranscriptionSubmit.disabled = audioTranscriptionBusy || !hasFile || !audioTranscriptionModel.value;
+  audioTranscriptionSubmit.disabled = audioTranscriptionBusy || !hasFile || !fileIsWithinLimit || !audioTranscriptionModel.value;
   audioTranscriptionSubmit.querySelector('span').textContent = audioTranscriptionBusy ? '正在转写…' : '开始转写';
 }
 
@@ -904,7 +907,11 @@ function handleAudioTranscriptionFileChange() {
   audioTranscriptionText.value = '';
   audioTranscriptionCopy.disabled = true;
   audioTranscriptionDownload.disabled = true;
-  setAudioTranscriptionStatus(file ? `已选择 ${file.name}，可试听后开始转写。` : '请选择录音文件并提交。');
+  if (file && file.size > maxAudioTranscriptionBytes) {
+    setAudioTranscriptionStatus(`${file.name} 超过 25 MiB 限制，请选择更小的录音文件。`, true);
+  } else {
+    setAudioTranscriptionStatus(file ? `已选择 ${file.name}，可试听后开始转写。` : '请选择录音文件并提交。');
+  }
   updateAudioTranscriptionControls();
 }
 
@@ -912,6 +919,10 @@ async function transcribeAudio(event) {
   event.preventDefault();
   const file = audioTranscriptionFile.files?.[0];
   if (!file || !audioTranscriptionModel.value || audioTranscriptionBusy) return;
+  if (file.size > maxAudioTranscriptionBytes) {
+    setAudioTranscriptionStatus('录音文件超过 25 MiB 限制，请选择更小的文件。', true);
+    return;
+  }
 
   const formData = new FormData();
   formData.set('file', file);
