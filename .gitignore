@@ -1,5 +1,6 @@
 /.prompt-batch-*/
 /.factory-check/
+# Local verification output can include downloaded certificate material.
 /.tmp-verification/
 /.smoke-*/
 /.playground-smoke.*/
