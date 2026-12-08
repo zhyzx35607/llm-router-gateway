@@ -40,6 +40,11 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 本地 whisper.cpp 兼容服务的网关配置示例见 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)。在 whisper.cpp 仓库目录启动转写服务：
 
 ```sh
+git clone https://github.com/ggml-org/whisper.cpp.git
+cd whisper.cpp
+cmake -B build
+cmake --build build --config Release -j 2
+bash ./models/download-ggml-model.sh base
 ./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8081 \
   --request-path /v1 --inference-path /audio/transcriptions
 ```
@@ -48,6 +53,14 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ```sh
 go run ./cmd/llm-router --config examples/whisper-cpp.yaml
+```
+
+如要运行仓库提供的端到端联调脚本，不必预先启动网关或 whisper-server；脚本会启动指定的本地 whisper.cpp 服务和临时网关，上传自制中文录音并验证真实转写文本：
+
+```sh
+WHISPER_SERVER=/path/to/whisper.cpp/build/bin/whisper-server \
+WHISPER_MODEL=/path/to/whisper.cpp/models/ggml-base.bin \
+scripts/smoke-audio-transcription.sh
 ```
 
 在仪表盘的“音频转写”区域选择 `whisper-local`，上传录音并可选填写语言代码，例如 `zh`。页面提供原录音试听、转写文本复制和 TXT 下载。命令行客户端也可直接调用网关：
@@ -60,14 +73,6 @@ curl http://127.0.0.1:8080/v1/audio/transcriptions \
 ```
 
 网关将上游返回的转写文本以包含 `text` 字段的 JSON 返回。
-
-仓库提供了自制中文录音 `scripts/audio_transcription_sample.wav` 和真实服务联调脚本。安装并构建 whisper.cpp、下载其 GGML 模型后运行以下命令，脚本会启动临时网关，向真实 whisper.cpp 服务上传录音，并核对结果包含“请记住，周五下午三点，我们在图书馆门口见面。”：
-
-```sh
-WHISPER_SERVER=/path/to/whisper-server \
-WHISPER_MODEL=/path/to/ggml-base.bin \
-scripts/smoke-audio-transcription.sh
-```
 
 ## 语音生成
 

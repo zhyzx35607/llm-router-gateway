@@ -2,6 +2,11 @@
 /.factory-check/
 # Local verification output can include downloaded certificate material.
 /.tmp-verification/
+/.tmp-audio-whisper/
+/.audio-transcription-smoke.*/
+/.browser-cache/
+/.browser-tooling/
+/.pw-browsers/
 /.real-speech.*/
 /.smoke-*/
 /.playground-smoke.*/

@@ -70,7 +70,8 @@ gateway_pid=$!
 base_url="http://127.0.0.1:$gateway_port"
 ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail "$base_url/v1/models" >/dev/null; then
+  if curl --silent --fail "$base_url/v1/models" >/dev/null \
+    && curl --silent --fail --max-time 2 "http://127.0.0.1:$whisper_port/" >/dev/null; then
     ready=1
     break
   fi
