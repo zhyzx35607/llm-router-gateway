@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	internalgateway "github.com/zhyzx35607/llm-router-gateway/internal/gateway"
 	"gopkg.in/yaml.v3"
 )
 
@@ -283,6 +284,10 @@ func run() error {
 }
 
 func runLocal() error {
+	if err := checkDashboardEntryAndEmptyModelState(); err != nil {
+		return err
+	}
+
 	root, err := findRoot()
 	if err != nil {
 		return err
@@ -465,6 +470,10 @@ func runLocal() error {
 	if err := os.WriteFile(exportPath, exportData, 0600); err != nil {
 		return fmt.Errorf("写入预设 JSON 导出：%w", err)
 	}
+	exportData, err = os.ReadFile(exportPath)
+	if err != nil {
+		return fmt.Errorf("回读预设 JSON 导出文件：%w", err)
+	}
 	var verifiedExport presetExport
 	if err := json.Unmarshal(exportData, &verifiedExport); err != nil {
 		return fmt.Errorf("读取预设 JSON 导出：%w", err)
@@ -482,6 +491,82 @@ func runLocal() error {
 		}
 		if !found {
 			return fmt.Errorf("预设 JSON 导出中缺少或错误的预设 %q", expected.Name)
+		}
+	}
+
+	// Simulate importing the downloaded file into a fresh Playground state.
+	// Keep one name present with changed values to exercise PUT, and remove
+	// the other to exercise POST, matching the page's case-insensitive lookup.
+	changedPreset := want[0]
+	changedPreset.Temperature = 0.9
+	changedPreset.MaxTokens = 32
+	changedPreset.SystemPrompt = "临时修改"
+	if _, err := requestJSON[preset](client, http.MethodPut, base+"/dashboard/api/model-presets/"+url.PathEscape(changedPreset.Name), map[string]any{
+		"name": changedPreset.Name, "provider": changedPreset.Provider, "model": changedPreset.Model,
+		"temperature": changedPreset.Temperature, "max_tokens": changedPreset.MaxTokens, "system_prompt": changedPreset.SystemPrompt,
+	}); err != nil {
+		return fmt.Errorf("准备预设 JSON 导入更新路径：%w", err)
+	}
+	if err := requestNoContent(client, http.MethodDelete, base+"/dashboard/api/model-presets/"+url.PathEscape(want[1].Name)); err != nil {
+		return fmt.Errorf("准备预设 JSON 导入新建路径：%w", err)
+	}
+	beforeImport, err := requestJSON[presetList](client, http.MethodGet, base+"/dashboard/api/model-presets", nil)
+	if err != nil {
+		return fmt.Errorf("读取导入前的预设列表：%w", err)
+	}
+	createdOnImport, updatedOnImport := 0, 0
+	for _, entry := range verifiedExport.Presets {
+		method, endpoint := http.MethodPost, base+"/dashboard/api/model-presets"
+		for _, existing := range beforeImport.Presets {
+			if strings.EqualFold(existing.Name, entry.Name) {
+				method = http.MethodPut
+				endpoint += "/" + url.PathEscape(existing.Name)
+				break
+			}
+		}
+		imported, err := requestJSON[preset](client, method, endpoint, map[string]any{
+			"name": entry.Name, "provider": entry.Provider, "model": entry.Model,
+			"temperature": entry.Temperature, "max_tokens": entry.MaxTokens, "system_prompt": entry.SystemPrompt,
+		})
+		if err != nil {
+			return fmt.Errorf("通过 JSON 导入 API %s 预设 %q：%w", method, entry.Name, err)
+		}
+		if method == http.MethodPost {
+			createdOnImport++
+		} else {
+			updatedOnImport++
+		}
+		var expected preset
+		for _, item := range want {
+			if item.Name == entry.Name {
+				expected = item
+				break
+			}
+		}
+		if !samePreset(imported, expected) {
+			return fmt.Errorf("JSON 导入恢复的预设 %q 不匹配：%+v", entry.Name, imported)
+		}
+	}
+	if createdOnImport != 1 || updatedOnImport != 1 {
+		return fmt.Errorf("JSON 导入未覆盖新建和更新路径：POST %d 次，PUT %d 次", createdOnImport, updatedOnImport)
+	}
+	restored, err := requestJSON[presetList](client, http.MethodGet, base+"/dashboard/api/model-presets", nil)
+	if err != nil {
+		return fmt.Errorf("读取 JSON 导入后的预设列表：%w", err)
+	}
+	if len(restored.Presets) != len(want) {
+		return fmt.Errorf("JSON 导入后的预设数量不匹配：得到 %d 个，期望 %d 个", len(restored.Presets), len(want))
+	}
+	for _, expected := range want {
+		var found bool
+		for _, actual := range restored.Presets {
+			if actual.Name == expected.Name {
+				found = samePreset(actual, expected)
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("JSON 导入后缺少或错误的预设 %q", expected.Name)
 		}
 	}
 
@@ -508,7 +593,53 @@ func runLocal() error {
 	if err := assertProviderRequest(providerB, want[1]); err != nil {
 		return err
 	}
-	fmt.Println("本地模型预设冒烟验证通过：已创建、编辑、复制并删除预设，检查持久化和 JSON 导出，并确认请求按选择切换服务商、模型、温度、最大输出长度和系统提示。")
+	fmt.Println("本地模型预设冒烟验证通过：已检查仪表盘和无模型提示，创建、编辑、复制并删除预设，完成 JSON 导出和导入，并确认请求按预设切换服务商、模型、温度、最大输出长度和系统提示。")
+	return nil
+}
+
+func checkDashboardEntryAndEmptyModelState() error {
+	server := httptest.NewServer(internalgateway.New(internalgateway.Config{}))
+	defer server.Close()
+	client := server.Client()
+
+	pages := []struct {
+		path     string
+		contains []string
+	}{
+		{path: "/", contains: []string{`href="#model-presets"`, `id="model-presets"`, `lang="zh-CN"`, "尚未配置可用模型。请先在网关配置中添加服务商和模型，再创建预设。"}},
+		{path: "/dashboard.js", contains: []string{"presetNoModelsMessage.hidden = providers.length > 0;", "if (!providers.length)", "presetProviderSelect.disabled = true;", "presetModelSelect.disabled = true;", "presetSaveButton.disabled = true;"}},
+		{path: "/stream-playground/", contains: []string{`id="preset-select"`, `id="export-presets"`, `id="import-presets-button"`, `id="import-presets-file"`}},
+		{path: "/stream-playground/app.js", contains: []string{"function exportPresets()", "function importPresets(file)", "item.name.toLowerCase() === preset.name.toLowerCase()", "method: existing ? 'PUT' : 'POST'"}},
+	}
+	for _, page := range pages {
+		response, err := client.Get(server.URL + page.path)
+		if err != nil {
+			return fmt.Errorf("获取页面 %s：%w", page.path, err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+		_ = response.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("读取页面 %s：%w", page.path, readErr)
+		}
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("页面 %s 返回 HTTP %d", page.path, response.StatusCode)
+		}
+		for _, fragment := range page.contains {
+			if !strings.Contains(string(data), fragment) {
+				return fmt.Errorf("页面 %s 缺少预期内容 %q", page.path, fragment)
+			}
+		}
+	}
+
+	models, err := requestJSON[struct {
+		Models []json.RawMessage `json:"models"`
+	}](client, http.MethodGet, server.URL+"/dashboard/api/model-presets/models", nil)
+	if err != nil {
+		return fmt.Errorf("检查无模型预设接口：%w", err)
+	}
+	if len(models.Models) != 0 {
+		return fmt.Errorf("空配置预设接口返回了 %d 个模型", len(models.Models))
+	}
 	return nil
 }
 
