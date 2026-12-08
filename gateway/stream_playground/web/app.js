@@ -206,21 +206,45 @@ function makeMetric(label, value, extraClass = '') {
 }
 
 function usageText(usage) {
-  if (!usage || typeof usage !== 'object') return '未提供';
-  const names = [
-    ['prompt_tokens', '输入'],
-    ['completion_tokens', '输出'],
-    ['total_tokens', '合计'],
-    ['cached_tokens', '缓存输入'],
-  ];
-  const fields = names.flatMap(([key, label]) => {
-    if (!Object.prototype.hasOwnProperty.call(usage, key)) return [];
-    const value = usage[key];
-    if (value === null || value === undefined || value === '') return [];
-    const number = Number(value);
-    return Number.isFinite(number) ? [`${label} ${number.toLocaleString()}`] : [];
-  });
-  return fields.length ? `${fields.join(' · ')} 令牌` : '未提供';
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return '未提供';
+  const consumed = new Set();
+  const readCount = (keys) => {
+    for (const key of keys) {
+      consumed.add(key);
+      const value = usage[key];
+      if (value === null || value === undefined || value === '' || typeof value === 'boolean') continue;
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+    return null;
+  };
+  const fields = [];
+  for (const [keys, label] of [
+    [['prompt_tokens', 'input_tokens'], '输入令牌'],
+    [['completion_tokens', 'output_tokens'], '输出令牌'],
+    [['total_tokens'], '合计令牌'],
+    [['cached_tokens', 'cache_read_input_tokens', 'cached_input_tokens'], '缓存输入令牌'],
+  ]) {
+    const count = readCount(keys);
+    if (count !== null) fields.push(`${label} ${count.toLocaleString()}`);
+  }
+  for (const key of ['prompt_tokens_details', 'input_tokens_details']) {
+    consumed.add(key);
+    const cached = usage[key]?.cached_tokens;
+    if (cached !== null && cached !== undefined && fields.every((field) => !field.startsWith('缓存输入令牌 '))) {
+      const count = Number(cached);
+      if (Number.isFinite(count)) fields.push(`缓存输入 ${count.toLocaleString()}`);
+    }
+  }
+  consumed.add('completion_tokens_details');
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  if (reasoning !== null && reasoning !== undefined) {
+    const count = Number(reasoning);
+    if (Number.isFinite(count)) fields.push(`推理令牌 ${count.toLocaleString()}`);
+  }
+  const extras = Object.fromEntries(Object.entries(usage).filter(([key]) => !consumed.has(key)));
+  if (Object.keys(extras).length) fields.push(`其他字段 ${JSON.stringify(extras)}`);
+  return fields.length ? fields.join(' · ') : '未提供';
 }
 
 function parseEvent(rawEvent) {
