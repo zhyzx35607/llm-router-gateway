@@ -10,11 +10,22 @@ const stopButton = document.querySelector('#stop-generation');
 const copyCurlButton = document.querySelector('#copy-curl');
 const refreshModelsButton = document.querySelector('#refresh-models');
 const clearConversationButton = document.querySelector('#clear-conversation');
+const imageFileInput = document.querySelector('#image-file');
+const attachImageButton = document.querySelector('#attach-image');
+const removeImageButton = document.querySelector('#remove-image');
+const imagePreview = document.querySelector('#image-preview');
+const imagePreviewImg = document.querySelector('#image-preview-img');
+const imageName = document.querySelector('#image-name');
+const modelCapability = document.querySelector('#model-capability');
+const exportRequestButton = document.querySelector('#export-request');
 
 let modelChoices = [];
 let messages = [];
 let generationController = null;
 let latestRequest = null;
+let attachedImage = null;
+let imageReadVersion = 0;
+let imageReading = false;
 
 function node(tag, className = '', text = '') {
   const result = document.createElement(tag);
@@ -40,25 +51,53 @@ function setBusy(busy) {
   modelSelect.disabled = busy || modelChoices.length === 0;
   refreshModelsButton.disabled = busy;
   clearConversationButton.disabled = busy;
+  attachImageButton.disabled = busy;
+  removeImageButton.disabled = busy;
 }
 
 function buildRequest(prompt = promptInput.value.trim()) {
   if (!modelSelect.value || !prompt) return null;
+  if (imageReading || (conversationHasImage() && !selectedModelSupportsVision())) return null;
+  const content = attachedImage && !attachedImage.sent
+    ? [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: attachedImage.dataURL } },
+    ]
+    : prompt;
   return {
     model: modelSelect.value,
-    messages: [...messages, { role: 'user', content: prompt }],
+    messages: [...messages, { role: 'user', content }],
     stream: true,
   };
 }
 
+function selectedModelSupportsVision() {
+  return modelChoices.some((model) => model.id === modelSelect.value && modelSupportsVision(model));
+}
+
+function modelSupportsVision(model) {
+  return model.capabilities?.vision === true;
+}
+
+function conversationHasImage() {
+  return Boolean(attachedImage) || messages.some((message) => Array.isArray(message.content)
+    && message.content.some((part) => part.type === 'image_url'));
+}
+
 function updateCurlButton() {
-  const request = buildRequest() || latestRequest;
+  const request = promptInput.value.trim() ? buildRequest() : latestRequest;
   copyCurlButton.disabled = !request;
+  exportRequestButton.disabled = !request;
   copyCurlButton.dataset.request = request ? JSON.stringify(request) : '';
 }
 
 function updateComposer() {
-  sendButton.disabled = Boolean(generationController) || !modelSelect.value || !promptInput.value.trim();
+  const supportsVision = selectedModelSupportsVision();
+  modelCapability.textContent = supportsVision
+    ? '支持图片 · PNG、JPEG、GIF、WebP，单张不超过 5 MiB'
+    : '此模型未配置图片能力，仅支持文字。图片问答请选择支持图片的模型。';
+  modelCapability.classList.toggle('error', !supportsVision && conversationHasImage());
+  sendButton.disabled = Boolean(generationController) || !buildRequest();
   updateCurlButton();
 }
 
@@ -68,7 +107,8 @@ function renderModelChoices(models) {
   for (const model of models) {
     const option = node('option');
     option.value = model.id;
-    option.textContent = model.owned_by ? `${model.id} · ${model.owned_by}` : model.id;
+    const provider = model.owned_by ? ` · ${model.owned_by}` : '';
+    option.textContent = `${model.id}${provider} · ${modelSupportsVision(model) ? '支持图片' : '不支持图片'}`;
     modelSelect.append(option);
   }
   if (models.some((model) => model.id === selected)) modelSelect.value = selected;
@@ -127,13 +167,19 @@ async function copyText(text) {
   }
 }
 
-function addUserMessage(text) {
+function addUserMessage(text, image) {
   conversationEmpty.hidden = true;
   const article = node('article', 'message user');
   const heading = node('div', 'message-heading');
   heading.append(node('span', 'message-role', '你'));
   const body = node('div', 'message-body', text);
   article.append(heading, body);
+  if (image) {
+    const preview = node('img', 'submitted-image');
+    preview.src = image.dataURL;
+    preview.alt = `提问图片 · ${image.name}`;
+    article.append(preview);
+  }
   conversation.append(article);
   conversation.scrollTop = conversation.scrollHeight;
 }
@@ -296,12 +342,28 @@ async function readStream(result, onDelta, onUsage) {
 function curlCommand(request) {
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
+  const payload = JSON.stringify(request);
+  let delimiter = 'VISION_REQUEST_JSON';
+  while (payload.split('\n').includes(delimiter)) delimiter += '_END';
   return [
     `curl -N -sS ${quote(endpoint)}`,
     `-H 'Content-Type: application/json'`,
     `-H 'Accept: text/event-stream'`,
-    `-d ${quote(JSON.stringify(request))}`,
-  ].join(' \\\n  ');
+    `--data-binary @- <<'${delimiter}'`,
+  ].join(' \\\n  ') + `\n${payload}\n${delimiter}`;
+}
+
+function exportRequest() {
+  const serialized = copyCurlButton.dataset.request;
+  if (!serialized) return;
+  const payload = new Blob([JSON.stringify(JSON.parse(serialized), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(payload);
+  const link = node('a');
+  link.href = url;
+  link.download = 'vision-request.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setRequestStatus('已导出 vision-request.json');
 }
 
 async function copyCurl() {
@@ -322,8 +384,10 @@ async function sendMessage(event) {
   if (!request || generationController) return;
 
   latestRequest = request;
-  messages.push({ role: 'user', content: prompt });
-  addUserMessage(prompt);
+  const submittedImage = attachedImage && !attachedImage.sent ? attachedImage : null;
+  messages.push(request.messages.at(-1));
+  addUserMessage(prompt, submittedImage);
+  if (attachedImage) attachedImage.sent = true;
   promptInput.value = '';
   updateCurlButton();
   const assistant = addAssistantMessage(request.model);
@@ -398,14 +462,83 @@ copyCurlButton.addEventListener('click', copyCurl);
 stopButton.addEventListener('click', () => generationController?.abort());
 clearConversationButton.addEventListener('click', () => {
   if (generationController) return;
-  messages = [];
-  latestRequest = null;
-  conversation.querySelectorAll('.message').forEach((message) => message.remove());
-  conversationEmpty.hidden = false;
+  clearConversation();
+  promptInput.value = '';
   setRequestStatus('已新建对话');
   updateComposer();
   promptInput.focus();
 });
+
+function clearConversation() {
+  imageReadVersion++;
+  imageReading = false;
+  messages = [];
+  latestRequest = null;
+  attachedImage = null;
+  imageFileInput.value = '';
+  imagePreviewImg.removeAttribute('src');
+  imagePreview.hidden = true;
+  imageName.textContent = '';
+  conversation.querySelectorAll('.message').forEach((message) => message.remove());
+  conversationEmpty.hidden = false;
+}
+
+async function setAttachedImage(file) {
+  if (!file || generationController) return;
+  const version = ++imageReadVersion;
+  imageFileInput.value = '';
+  if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+    setRequestStatus('请选择 PNG、JPEG、GIF 或 WebP 图片。', true);
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    setRequestStatus('图片不能超过 5 MiB。', true);
+    return;
+  }
+  imageReading = true;
+  updateComposer();
+  const reader = new FileReader();
+  reader.addEventListener('load', async () => {
+    try {
+      const decoded = new Image();
+      decoded.src = reader.result;
+      await decoded.decode();
+      if (version !== imageReadVersion) return;
+      if (conversationHasImage()) clearConversation();
+      attachedImage = { name: file.name, dataURL: reader.result, sent: false };
+      imagePreviewImg.src = attachedImage.dataURL;
+      imageName.textContent = attachedImage.name;
+      imagePreview.hidden = false;
+      imageReading = false;
+      updateComposer();
+      setRequestStatus(selectedModelSupportsVision()
+        ? '图片已就绪，可提问并继续追问同一张图片。'
+        : '请选择支持图片的模型后提问。', !selectedModelSupportsVision());
+    } catch (_) {
+      if (version !== imageReadVersion) return;
+      imageReading = false;
+      updateComposer();
+      setRequestStatus('无法解码图片，请选择有效的图片文件。', true);
+    }
+  });
+  reader.addEventListener('error', () => {
+    if (version !== imageReadVersion) return;
+    imageReading = false;
+    updateComposer();
+    setRequestStatus('无法读取图片。', true);
+  });
+  reader.readAsDataURL(file);
+}
+
+imageFileInput.addEventListener('change', () => setAttachedImage(imageFileInput.files?.[0]));
+attachImageButton.addEventListener('click', () => imageFileInput.click());
+removeImageButton.addEventListener('click', () => {
+  if (generationController) return;
+  clearConversation();
+  setRequestStatus('已移除图片并新建对话');
+  updateComposer();
+});
+exportRequestButton.addEventListener('click', exportRequest);
 
 loadModels();
 updateComposer();

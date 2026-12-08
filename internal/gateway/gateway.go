@@ -28,6 +28,7 @@ import (
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
+	visionplayground "github.com/zhyzx35607/llm-router-gateway/gateway/vision_playground"
 )
 
 //go:embed web/*
@@ -203,6 +204,10 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/vision-playground" || strings.HasPrefix(r.URL.Path, "/vision-playground/"):
+		pageRequest := r.Clone(r.Context())
+		pageRequest.URL.Path = "/stream-playground" + strings.TrimPrefix(r.URL.Path, "/vision-playground")
+		streamplayground.NewHandler().ServeHTTP(w, pageRequest)
 	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
 		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
@@ -876,7 +881,12 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		var sizeError *http.MaxBytesError
+		if errors.As(err, &sizeError) {
+			http.Error(w, "完整请求不能超过 8 MiB，请缩小图片或新建对话", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "请求内容读取失败", http.StatusBadRequest)
 		return
 	}
 	var input map[string]json.RawMessage
@@ -932,6 +942,24 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	hasImages, err := visionplayground.CheckMessages(input["messages"])
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if hasImages {
+		if !routes[0].Capabilities.Vision {
+			http.Error(w, fmt.Sprintf("模型 %q 未配置图片能力，请选择已配置 capabilities.vision 为 true 的视觉模型", routes[0].Alias), http.StatusBadRequest)
+			return
+		}
+		visionRoutes := make([]Model, 0, len(routes))
+		for _, model := range routes {
+			if model.Capabilities.Vision {
+				visionRoutes = append(visionRoutes, model)
+			}
+		}
+		routes = visionRoutes
 	}
 	var stream bool
 	_ = json.Unmarshal(input["stream"], &stream)

@@ -19,6 +19,8 @@ func TestHandlerServesPageAssetsAndRejectsUnknownPaths(t *testing.T) {
 		{path: "/app.css", contentType: "text/css; charset=utf-8", contains: ".conversation"},
 		{path: "/stream-playground", contentType: "text/html; charset=utf-8", contains: "流式调试台"},
 		{path: "/stream-playground/app.js", contentType: "text/javascript; charset=utf-8", contains: "stream: true"},
+		{path: "/vision-playground", contentType: "text/html; charset=utf-8", contains: "视觉与流式调试台"},
+		{path: "/vision-playground/app.js", contentType: "text/javascript; charset=utf-8", contains: "image_url"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, test.path, nil)

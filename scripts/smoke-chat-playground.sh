@@ -84,14 +84,14 @@ script = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 assert 'id="playground"' in html, "dashboard does not expose the playground"
 for field in ("chat-form", "model-select", "prompt", "send-button", "response-model", "response-time", "response-error", "copy-request"):
     assert f'id="{field}"' in html, f"playground is missing {field}"
-assert "Copy curl" in html, "dashboard does not expose the curl action"
+assert "复制 curl" in html, "dashboard does not expose the curl action"
 for wiring in (
     "fetch('/v1/chat/completions'",
     "chatForm.addEventListener('submit', sendMessage)",
     "copyRequestButton.addEventListener('click', copyCurrentRequest)",
     "copyText(curlCommand(request",
     "function curlCommand(request",
-    "responseModel.textContent = `Model ${request.model}`",
+    "responseModel.textContent = `模型 ${request.model}`",
     "responseErrorPanel.hidden = false",
 ):
     assert wiring in script, f"playground is missing {wiring}"

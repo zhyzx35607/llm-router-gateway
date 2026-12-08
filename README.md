@@ -45,6 +45,12 @@ go run ./cmd/llm-router --config examples/openai.yaml
 
 本次真实模型冒烟结果记录在[流式调试台真实模型验收](docs/stream-playground-live-acceptance.md)。
 
+## 图片问答调试台
+
+在模型配置中为支持图片的上游模型设置 `capabilities.vision: true`，然后打开 [视觉调试台](http://127.0.0.1:8080/vision-playground/)。调试台支持 PNG、JPEG、GIF 和 WebP 图片，可流式回答并在同一会话中追问同一张图片；未声明图片能力的模型会显示提示。
+
+页面可复制包含图片数据和对话历史的可运行 curl，也可导出请求 JSON。请求内容不包含页面凭据，图片编码和真实模型验收步骤见[图片问答指南](docs/vision-playground-quickstart.md)。本轮真实验收记录见[视觉调试台实测记录](docs/vision-playground-live-acceptance.md)。
+
 ## 模型对照
 
 在主仪表盘顶部选择“模型对照”，勾选两到三个已配置模型，输入共同的问题，也可填写系统提示，然后开始对照。每个模型都通过主网关当前加载的上游地址和凭据独立调用；一个调用失败时，其他模型的回答仍会显示。回答卡片展示模型和上游名称、完整回答及耗时，可单独复制，也可将整次对照保存为 Markdown 文件。

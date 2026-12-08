@@ -13,6 +13,7 @@ const responseTime = document.querySelector('#response-time');
 const responseErrorPanel = document.querySelector('#response-error');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
+const newPlaygroundChatButton = document.querySelector('#new-playground-chat');
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -24,6 +25,7 @@ const imagePreview = document.querySelector('#image-preview');
 const imagePreviewImg = document.querySelector('#image-preview-img');
 const imageName = document.querySelector('#image-name');
 const removeImageButton = document.querySelector('#remove-image');
+const imageCapabilityStatus = document.querySelector('#image-capability-status');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
 const healthRefresh = document.querySelector('#refresh-provider-health');
@@ -122,6 +124,10 @@ const usagePricesBody = document.querySelector('#usage-prices-body');
 let chatModels = [];
 let attachedImage = null;
 let imageReadVersion = 0;
+let playgroundMessages = [];
+let playgroundController = null;
+let imageReading = false;
+let playgroundAnswer = '';
 let configuredModels = [];
 let editingPreset = null;
 let expandedRequest = null;
@@ -159,9 +165,9 @@ function setConnection(state, label) {
 
 function currentChatRequest() {
   const prompt = promptInput.value.trim();
-  if (!modelSelect.value || !prompt) return null;
-  if (attachedImage && !selectedModelSupportsVision()) return null;
-  const content = attachedImage
+  if (!modelSelect.value || !prompt || playgroundController || imageReading) return null;
+  if (conversationHasImage() && !selectedModelSupportsVision()) return null;
+  const content = attachedImage && !attachedImage.sent
     ? [
       { type: 'text', text: prompt },
       { type: 'image_url', image_url: { url: attachedImage.dataURL } },
@@ -169,36 +175,49 @@ function currentChatRequest() {
     : prompt;
   return {
     model: modelSelect.value,
-    messages: [{ role: 'user', content }],
+    messages: [...playgroundMessages, { role: 'user', content }],
     stream: streamMode.checked,
   };
+}
+
+function conversationHasImage() {
+  return Boolean(attachedImage) || playgroundMessages.some((message) => Array.isArray(message.content)
+    && message.content.some((part) => part.type === 'image_url'));
 }
 
 function updateCopyRequestButton() {
   const available = currentChatRequest() !== null;
   copyRequestButton.disabled = !available;
   exportRequestButton.disabled = !available;
+  sendButton.disabled = !available;
+  imageCapabilityStatus.textContent = selectedModelSupportsVision()
+    ? '当前模型支持图片问答。PNG、JPEG、GIF、WebP，单张不超过 5 MiB。'
+    : '当前模型未配置图片能力，只能进行文字对话。请选择支持图片的模型。';
+  imageCapabilityStatus.classList.toggle('error', conversationHasImage() && !selectedModelSupportsVision());
 }
 
 function selectedModelSupportsVision() {
-  return chatModels.some((model) => model.id === modelSelect.value && healthCapabilities(model).vision);
+  return chatModels.some((model) => model.id === modelSelect.value && modelSupportsVision(model));
+}
+
+function modelSupportsVision(model) {
+  return healthCapabilities(model).vision;
 }
 
 function renderChatModelOptions(selectedModel = modelSelect.value) {
-  const models = attachedImage
-    ? chatModels.filter((model) => healthCapabilities(model).vision)
-    : chatModels;
   modelSelect.replaceChildren();
 
-  if (!models.length) {
-    modelSelect.add(new Option(attachedImage ? 'No vision-capable models' : 'No configured models', ''));
+  if (!chatModels.length) {
+    modelSelect.add(new Option('暂无已配置模型', ''));
     modelSelect.disabled = true;
     return;
   }
 
   modelSelect.disabled = false;
-  for (const model of models) modelSelect.add(new Option(model.id, model.id));
-  if (models.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
+  for (const model of chatModels) {
+    modelSelect.add(new Option(`${model.id} · ${modelSupportsVision(model) ? '支持图片' : '仅支持文字'}`, model.id));
+  }
+  if (chatModels.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
   else modelSelect.selectedIndex = 0;
 }
 
@@ -212,7 +231,7 @@ function updateImagePreview() {
     imageName.textContent = '';
     imagePreview.hidden = true;
   }
-  attachImageButton.textContent = attachedImage ? 'Replace image' : 'Attach image';
+  attachImageButton.textContent = attachedImage ? '更换图片' : '选择图片';
   renderChatModelOptions();
   updateCopyRequestButton();
 }
@@ -221,26 +240,38 @@ function setAttachedImage(file) {
   if (!file) return;
   const readVersion = ++imageReadVersion;
   if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-    setChatStatus('Choose a PNG, JPEG, GIF, or WebP image', true);
+    imageReading = false;
+    updateCopyRequestButton();
+    setChatStatus('请选择 PNG、JPEG、GIF 或 WebP 图片。', true);
     imageFileInput.value = '';
     return;
   }
   if (file.size > 5 * 1024 * 1024) {
-    setChatStatus('Image must be 5 MB or smaller', true);
+    imageReading = false;
+    updateCopyRequestButton();
+    setChatStatus('图片不能超过 5 MiB。', true);
     imageFileInput.value = '';
     return;
   }
 
+  imageReading = true;
+  updateCopyRequestButton();
   const reader = new FileReader();
   reader.addEventListener('load', () => {
     if (readVersion !== imageReadVersion) return;
-    attachedImage = { name: file.name, dataURL: reader.result };
+    imageReading = false;
+    if (conversationHasImage()) newPlaygroundChat();
+    attachedImage = { name: file.name, dataURL: reader.result, sent: false };
     imageFileInput.value = '';
     updateImagePreview();
-    setChatStatus(modelSelect.disabled ? 'No vision-capable model is configured' : `Attached ${file.name}`, modelSelect.disabled);
+    setChatStatus(selectedModelSupportsVision() ? '图片已就绪，可提问并继续追问同一张图片。' : '请先选择支持图片的模型。', !selectedModelSupportsVision());
   });
   reader.addEventListener('error', () => {
-    if (readVersion === imageReadVersion) setChatStatus('Could not read this image', true);
+    if (readVersion === imageReadVersion) {
+      imageReading = false;
+      updateCopyRequestButton();
+      setChatStatus('无法读取图片。', true);
+    }
   });
   reader.readAsDataURL(file);
 }
@@ -445,20 +476,20 @@ function formatElapsed(milliseconds) {
   return elapsed < 1000 ? `${Math.round(elapsed).toLocaleString()} ms` : `${(elapsed / 1000).toFixed(2)} s`;
 }
 
-function curlCommand(request, payloadFile = '') {
+function curlCommand(request) {
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
   const accept = request.stream ? 'text/event-stream' : 'application/json';
   const continuation = String.fromCharCode(92);
-  const bodyArgument = payloadFile
-    ? `--data-binary @${payloadFile}`
-    : `-d ${quote(JSON.stringify(request))}`;
+  const payload = JSON.stringify(request);
+  let delimiter = 'VISION_REQUEST_JSON_7F3A9C21';
+  while (payload.split('\n').includes(delimiter)) delimiter += '_END';
   return [
     `curl ${request.stream ? '-N ' : ''}${quote(endpoint)}`,
     `-H 'Content-Type: application/json'`,
     `-H ${quote(`Accept: ${accept}`)}`,
-    bodyArgument,
-  ].join(` ${continuation}\n  `);
+    `--data-binary @- <<'${delimiter}'`,
+  ].join(` ${continuation}\n  `) + `\n${payload}\n${delimiter}`;
 }
 
 async function copyText(text) {
@@ -487,14 +518,13 @@ async function copyText(text) {
 async function copyCurrentRequest() {
   const request = currentChatRequest();
   if (!request) return;
-  const hasImage = Boolean(attachedImage);
-  const copied = await copyText(curlCommand(request, hasImage ? 'playground-request.json' : ''));
+  const copied = await copyText(curlCommand(request));
   if (copied) {
-    copyRequestButton.textContent = 'Copied';
-    setChatStatus(hasImage ? 'Curl copied. Export playground-request.json before running it.' : 'Curl request copied');
-    window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
+    copyRequestButton.textContent = '已复制 curl';
+    setChatStatus('已复制可直接运行的 curl 请求，未包含界面凭据。');
+    window.setTimeout(() => { copyRequestButton.textContent = '复制 curl'; }, 1400);
   } else {
-    setChatStatus('Could not copy the request', true);
+    setChatStatus('无法复制请求，请检查浏览器剪贴板权限。', true);
   }
 }
 
@@ -508,7 +538,7 @@ function exportCurrentRequest() {
   link.download = 'playground-request.json';
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setChatStatus('Exported playground-request.json');
+  setChatStatus('已导出 playground-request.json');
 }
 
 function currentRoutePreviewRequest() {
@@ -1685,6 +1715,7 @@ function setChatStatus(message, isError = false) {
 }
 
 function appendResponse(text) {
+  playgroundAnswer += text;
   const placeholder = response.querySelector('.response-placeholder');
   if (placeholder) placeholder.remove();
   response.append(document.createTextNode(text));
@@ -1744,15 +1775,22 @@ async function sendMessage(event) {
   event.preventDefault();
   const request = currentChatRequest();
   if (!request) return;
-  const submittedImage = attachedImage;
+  const submittedImage = attachedImage && !attachedImage.sent ? attachedImage : null;
+  playgroundMessages.push(request.messages.at(-1));
+  if (attachedImage) attachedImage.sent = true;
+  playgroundAnswer = '';
 
   const startedAt = performance.now();
+  playgroundController = new AbortController();
   sendButton.disabled = true;
-  setChatStatus('Waiting for model…');
+  newPlaygroundChatButton.disabled = true;
+  attachImageButton.disabled = true;
+  removeImageButton.disabled = true;
+  setChatStatus('正在等待模型回答…');
   response.replaceChildren();
   appendSubmittedImage(submittedImage);
-  response.append(element('span', 'response-placeholder', 'Waiting for response…'));
-  responseModel.textContent = `Model ${request.model}`;
+  response.append(element('span', 'response-placeholder', '正在等待模型回答…'));
+  responseModel.textContent = `模型 ${request.model}`;
   responseMeta.textContent = '';
   responseTime.textContent = '';
   responseErrorPanel.textContent = '';
@@ -1764,6 +1802,7 @@ async function sendMessage(event) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify(request),
+      signal: playgroundController.signal,
     });
     if (!result.ok) {
       const detail = await result.text();
@@ -1778,23 +1817,48 @@ async function sendMessage(event) {
       if (typeof content === 'string') appendResponse(content);
       if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
     }
-    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
-    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', 'The model returned no text.'));
-    setChatStatus('Response complete');
+    if (playgroundAnswer) playgroundMessages.push({ role: 'assistant', content: playgroundAnswer });
+    responseTime.textContent = `耗时 ${formatElapsed(performance.now() - startedAt)}`;
+    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', '模型没有返回文字。'));
+    setChatStatus('回答完成，可继续追问。');
     await loadRequests();
   } catch (error) {
-    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
+    responseTime.textContent = `耗时 ${formatElapsed(performance.now() - startedAt)}`;
     response.replaceChildren();
     appendSubmittedImage(submittedImage);
-    response.append(element('span', 'response-placeholder', 'The request failed. See the error above.'));
-    responseErrorPanel.textContent = error.message || 'The request could not be completed.';
+    response.append(element('span', 'response-placeholder', '请求失败，请查看上方错误信息。'));
+    responseErrorPanel.textContent = error.message || '请求未能完成。';
     responseErrorPanel.hidden = false;
-    setChatStatus('Request failed', true);
+    setChatStatus('请求失败。', true);
     console.error('Chat request failed:', error);
     await loadRequests();
   } finally {
-    sendButton.disabled = false;
+    playgroundController = null;
+    newPlaygroundChatButton.disabled = false;
+    updateCopyRequestButton();
   }
+}
+
+function newPlaygroundChat() {
+  imageReadVersion++;
+  imageReading = false;
+  attachedImage = null;
+  playgroundMessages = [];
+  playgroundController = null;
+  promptInput.value = '';
+  imageFileInput.value = '';
+  imagePreviewImg.removeAttribute('src');
+  imageName.textContent = '';
+  imagePreview.hidden = true;
+  response.replaceChildren(element('span', 'response-placeholder', '模型回答会显示在这里。'));
+  responseModel.textContent = '';
+  responseMeta.textContent = '';
+  responseTime.textContent = '';
+  responseErrorPanel.textContent = '';
+  responseErrorPanel.hidden = true;
+  updateImagePreview();
+  setChatStatus('已新建对话');
+  updateCopyRequestButton();
 }
 
 function promptTemplateRequest(path, method = 'GET', body) {
@@ -2437,12 +2501,12 @@ streamMode.addEventListener('change', updateCopyRequestButton);
 imageFileInput.addEventListener('change', () => setAttachedImage(imageFileInput.files?.[0]));
 attachImageButton.addEventListener('click', () => imageFileInput.click());
 removeImageButton.addEventListener('click', () => {
+  if (playgroundController) return;
   imageReadVersion++;
-  attachedImage = null;
-  imageFileInput.value = '';
-  updateImagePreview();
-  setChatStatus('Image removed');
+  newPlaygroundChat();
+  setChatStatus('已移除图片并新建对话');
 });
+newPlaygroundChatButton.addEventListener('click', newPlaygroundChat);
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);

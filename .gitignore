@@ -1,1 +1,9 @@
 /.prompt-batch-*/
+/.factory-check/
+/.tmp-verification/
+/.smoke-*/
+/.playground-smoke.*/
+/.usage-cost-smoke.*/
+node_modules/
+.venv/
+target/
