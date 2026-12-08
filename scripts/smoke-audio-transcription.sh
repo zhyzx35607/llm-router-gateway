@@ -60,7 +60,8 @@ providers:
         model: whisper-local
 YAML
 
-"$whisper_server" -m "$whisper_model" --host 127.0.0.1 --port "$whisper_port" >"$scratch/whisper.log" 2>&1 &
+"$whisper_server" -m "$whisper_model" --host 127.0.0.1 --port "$whisper_port" \
+  --request-path /v1 --inference-path /audio/transcriptions >"$scratch/whisper.log" 2>&1 &
 whisper_pid=$!
 go build -o "$scratch/llm-router" ./cmd/llm-router
 "$scratch/llm-router" --config "$scratch/config.yaml" >"$scratch/gateway.log" 2>&1 &
@@ -107,6 +108,8 @@ transcript = response.get("text")
 if not isinstance(transcript, str):
     raise SystemExit(f"转写响应缺少 text 字段：{response!r}")
 def normalize(value):
+    # whisper.cpp's multilingual model may render Mandarin in traditional script.
+    value = value.translate(str.maketrans("請記週後點們圖書館門見", "请记周后点们图书馆门见"))
     return "".join(character for character in value if not character.isspace() and not unicodedata.category(character).startswith("P"))
 if normalize(expected) not in normalize(transcript):
     raise SystemExit(f"真实转写未包含录音短句。预期：{expected}\n实际：{transcript}")

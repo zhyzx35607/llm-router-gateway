@@ -38,7 +38,8 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 本地 whisper.cpp 兼容服务的网关配置示例见 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)。在 whisper.cpp 仓库目录启动转写服务：
 
 ```sh
-./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8081
+./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8081 \
+  --request-path /v1 --inference-path /audio/transcriptions
 ```
 
 该服务在 `http://127.0.0.1:8081/v1/audio/transcriptions` 提供 OpenAI 兼容接口。再在另一终端启动网关：

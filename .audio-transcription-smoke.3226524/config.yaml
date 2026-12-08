@@ -1,0 +1,9 @@
+server:
+  address: "127.0.0.1:49219"
+providers:
+  - name: whisper-cpp
+    base_url: "http://127.0.0.1:38887/v1"
+    api_key: "local-whisper"
+    models:
+      - alias: smoke-whisper
+        model: whisper-local
