@@ -525,7 +525,7 @@
           <div>
             <p class="eyebrow">费用统计</p>
             <h2>用量账单</h2>
-            <p class="usage-intro">按 UTC 日期和模型汇总输入、输出与缓存令牌，并用你填写的单价估算费用。币种：美元（USD）。</p>
+            <p class="usage-intro">按 UTC 日期查看真实上游用量。费用按请求发生时保存的单价估算；不同币种分别汇总。</p>
           </div>
           <div class="usage-actions">
             <button id="usage-export" class="text-button" type="button">下载 CSV</button>
@@ -537,6 +537,7 @@
           <div><span>今天</span><strong id="usage-today-cost">—</strong><small id="usage-today-detail">等待统计</small></div>
           <div><span>本月</span><strong id="usage-month-cost">—</strong><small id="usage-month-detail">等待统计</small></div>
           <div><span>所选日期</span><strong id="usage-range-cost">—</strong><small id="usage-range-detail">等待统计</small></div>
+          <div><span>已知用量覆盖率</span><strong id="usage-coverage">—</strong><small id="usage-coverage-detail">等待统计</small></div>
         </div>
 
         <div class="usage-filters">
@@ -544,26 +545,30 @@
           <input id="usage-from" type="date">
           <label for="usage-to">结束日期</label>
           <input id="usage-to" type="date">
-          <button id="usage-apply" class="text-button" type="button">筛选日期</button>
+          <label for="usage-provider-filter">服务商</label>
+          <select id="usage-provider-filter"><option value="">全部服务商</option></select>
+          <label for="usage-model-filter">模型</label>
+          <select id="usage-model-filter"><option value="">全部模型</option></select>
+          <button id="usage-apply" class="text-button" type="button">应用筛选</button>
         </div>
         <p id="usage-message" class="usage-message" role="status" aria-live="polite"></p>
-        <p id="usage-pricing-basis" class="usage-pricing-basis">费用按当前填写的单价回算；缓存单价留空时按输入单价计。</p>
+        <p id="usage-pricing-basis" class="usage-pricing-basis">费用按请求发生时保存的单价计算；当前修改的单价只用于后续请求。缓存单价留空时按输入单价计。</p>
 
         <div class="usage-table-wrap">
           <table class="usage-table">
-            <thead><tr><th>日期</th><th>模型</th><th>输入令牌</th><th>输出令牌</th><th>缓存输入</th><th>请求数</th><th>用量未知</th><th>估算费用（USD）</th></tr></thead>
-            <tbody id="usage-summary-body"><tr><td class="table-empty" colspan="8">正在加载用量账单…</td></tr></tbody>
+            <thead><tr><th>日期（UTC）</th><th>服务商</th><th>模型</th><th>输入令牌</th><th>输出令牌</th><th>缓存输入</th><th>请求数</th><th>已知用量</th><th>估算费用</th></tr></thead>
+            <tbody id="usage-summary-body"><tr><td class="table-empty" colspan="9">正在加载用量账单…</td></tr></tbody>
           </table>
         </div>
 
         <div class="usage-prices">
           <div class="usage-prices-heading">
-            <div><h3>模型单价</h3><p>每 1,000 个令牌的价格；留空表示未设置。缓存输入单价可选。</p></div>
+            <div><h3>模型单价</h3><p>填写每百万令牌单价和币种；留空表示未设置。缓存输入单价可选。</p></div>
           </div>
           <div class="usage-table-wrap">
             <table class="usage-table price-table">
-              <thead><tr><th>模型</th><th>输入单价（USD / 1K）</th><th>输出单价（USD / 1K）</th><th>缓存输入单价（USD / 1K）</th><th></th></tr></thead>
-              <tbody id="usage-prices-body"><tr><td class="table-empty" colspan="5">正在加载模型单价…</td></tr></tbody>
+              <thead><tr><th>服务商与模型</th><th>币种</th><th>输入单价（每百万）</th><th>输出单价（每百万）</th><th>缓存输入单价（每百万）</th><th></th></tr></thead>
+              <tbody id="usage-prices-body"><tr><td class="table-empty" colspan="6">正在加载模型单价…</td></tr></tbody>
             </table>
           </div>
         </div>

@@ -113,6 +113,8 @@ const batchExportCSV = document.querySelector('#batch-export-csv');
 const batchExportJSONL = document.querySelector('#batch-export-jsonl');
 const usageFrom = document.querySelector('#usage-from');
 const usageTo = document.querySelector('#usage-to');
+const usageProviderFilter = document.querySelector('#usage-provider-filter');
+const usageModelFilter = document.querySelector('#usage-model-filter');
 const usageMessage = document.querySelector('#usage-message');
 const usageSummaryBody = document.querySelector('#usage-summary-body');
 const usagePricesBody = document.querySelector('#usage-prices-body');
@@ -1363,10 +1365,12 @@ function localDateValue(date) {
   return `${year}-${month}-${day}`;
 }
 
-function usageQuery(from, to) {
+function usageQuery(from, to, includeFilters = true) {
   const query = new URLSearchParams();
   if (from) query.set('from', from);
   if (to) query.set('to', to);
+  if (includeFilters && usageProviderFilter.value) query.set('provider', usageProviderFilter.value);
+  if (includeFilters && usageModelFilter.value) query.set('model', usageModelFilter.value);
   return query.toString();
 }
 
@@ -1384,25 +1388,21 @@ function usageNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function formatUSD(value) {
+function formatUsageCost(value, currency) {
   const amount = usageNumber(value);
-  return amount === null ? '—' : `USD ${amount.toFixed(6)}`;
+  return amount === null ? '—' : `${currency || '币种未标记'} ${amount.toFixed(6)}`;
 }
 
 function usageTotals(rows) {
-  const totals = { requests: 0, unknown: 0, unpriced: 0, input: 0, output: 0, cached: 0, cost: 0, hasCost: false };
+  const totals = { requests: 0, unknown: 0, unpriced: 0, currencies: new Map() };
   for (const row of rows) {
     totals.requests += Number(row.requests) || 0;
     totals.unknown += Number(row.unknown_usage_requests) || 0;
     totals.unpriced += Number(row.unpriced_requests) || 0;
-    for (const [key, target] of [['input_tokens', 'input'], ['output_tokens', 'output'], ['cached_input_tokens', 'cached']]) {
-      const number = usageNumber(row[key]);
-      if (number !== null) totals[target] += number;
-    }
-    const cost = usageNumber(row.estimated_cost_usd);
+    const cost = usageNumber(row.estimated_cost);
     if (cost !== null) {
-      totals.cost += cost;
-      totals.hasCost = true;
+      const currency = row.currency || '币种未标记';
+      totals.currencies.set(currency, (totals.currencies.get(currency) || 0) + cost);
     }
   }
   return totals;
@@ -1411,7 +1411,9 @@ function usageTotals(rows) {
 function usageSummaryLabel(rows) {
   if (!rows.length) return { cost: '无记录', detail: '0 笔请求' };
   const totals = usageTotals(rows);
-  const cost = totals.hasCost ? formatUSD(totals.cost) : (totals.unknown ? '用量未知' : '价格未设置');
+  const currencies = [...totals.currencies.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const cost = currencies.length ? currencies.map(([currency, amount]) => formatUsageCost(amount, currency)).join(' · ')
+    : (totals.unknown ? '用量未知' : (totals.unpriced ? '价格未设置' : '—'));
   const notes = [];
   if (totals.unknown) notes.push(`${totals.unknown} 笔用量未知`);
   if (totals.unpriced) notes.push(`${totals.unpriced} 笔价格未设置`);
@@ -1431,38 +1433,69 @@ function renderUsageSummary(selectedRows, monthRows, today) {
   document.querySelector('#usage-month-detail').textContent = month.detail;
   document.querySelector('#usage-range-cost').textContent = selected.cost;
   document.querySelector('#usage-range-detail').textContent = selected.detail;
+  const totals = usageTotals(selectedRows);
+  const known = Math.max(0, totals.requests - totals.unknown);
+  document.querySelector('#usage-coverage').textContent = totals.requests ? `${(known * 100 / totals.requests).toFixed(1)}%` : '—';
+  document.querySelector('#usage-coverage-detail').textContent = `${known.toLocaleString()} / ${totals.requests.toLocaleString()} 笔请求有完整用量`;
+}
+
+function renderUsageFilters(models, rows) {
+  const providers = new Set();
+  const aliases = new Set();
+  for (const model of models) {
+    if (model?.provider) providers.add(model.provider);
+    if (model?.alias) aliases.add(model.alias);
+  }
+  for (const row of rows) {
+    if (row?.provider) providers.add(row.provider);
+    if (row?.model) aliases.add(row.model);
+  }
+
+  const fill = (select, label, values, current) => {
+    select.replaceChildren();
+    select.append(new Option(label, ''));
+    const options = new Set(values);
+    if (current) options.add(current);
+    for (const value of [...options].sort((a, b) => a.localeCompare(b))) select.append(new Option(value, value));
+    select.value = current;
+  };
+  fill(usageProviderFilter, '全部服务商', providers, usageProviderFilter.value);
+  fill(usageModelFilter, '全部模型', aliases, usageModelFilter.value);
 }
 
 function renderUsageRows(rows) {
   usageSummaryBody.replaceChildren();
   if (!rows.length) {
     const empty = element('td', 'table-empty', '所选日期没有用量记录。');
-    empty.colSpan = 8;
+    empty.colSpan = 9;
     const tr = element('tr');
     tr.append(empty);
     usageSummaryBody.append(tr);
     return;
   }
 
-  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.provider || '').localeCompare(String(b.provider || '')));
+  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.provider || '').localeCompare(String(b.provider || '')) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.currency || '').localeCompare(String(b.currency || '')));
   for (const item of sorted) {
     const row = element('tr');
     row.append(element('td', 'usage-date', item.date || '—'));
-    const modelCell = element('td');
-    modelCell.append(element('div', 'usage-model', item.model || '未知模型'));
-    if (item.provider) modelCell.append(element('div', 'usage-provider', item.provider));
-    row.append(modelCell);
+    row.append(element('td', 'usage-provider-cell', item.provider || '未知服务商'));
+    row.append(element('td', 'usage-model', item.model || '未知模型'));
     const unknown = Number(item.unknown_usage_requests) || 0;
     for (const key of ['input_tokens', 'output_tokens', 'cached_input_tokens']) {
       const count = usageNumber(item[key]);
-      row.append(element('td', 'usage-token-count', count === null ? (unknown ? '用量未知' : '—') : count.toLocaleString()));
+      row.append(element('td', count === null ? 'usage-unknown' : 'usage-token-count', count === null ? '未知' : count.toLocaleString()));
     }
-    row.append(element('td', 'usage-token-count', String(Number(item.requests) || 0)));
-    row.append(element('td', unknown ? 'usage-unknown' : 'usage-token-count', unknown ? `${unknown} 笔用量未知` : '0'));
-    const cost = usageNumber(item.estimated_cost_usd);
+    const requests = Number(item.requests) || 0;
+    const known = Math.max(0, requests - unknown);
+    row.append(element('td', 'usage-token-count', requests.toLocaleString()));
+    const coverage = requests ? `${(known * 100 / requests).toFixed(1)}%` : '—';
+    const coverageCell = element('td', unknown ? 'usage-unknown' : 'usage-token-count', `${known.toLocaleString()} / ${requests.toLocaleString()} (${coverage})`);
+    if (unknown) coverageCell.append(element('div', 'usage-provider', `${unknown.toLocaleString()} 笔用量未知`));
+    row.append(coverageCell);
+    const cost = usageNumber(item.estimated_cost);
     const unpriced = Number(item.unpriced_requests) || 0;
     const costCell = element('td', 'usage-cost-value');
-    costCell.append(element('div', '', cost !== null ? formatUSD(cost) : (unknown ? '用量未知' : (unpriced ? '价格未设置' : '—'))));
+    costCell.append(element('div', '', cost !== null ? formatUsageCost(cost, item.currency) : (unknown ? '用量未知' : (unpriced ? '价格未设置' : '—'))));
     if (unpriced && cost !== null) costCell.append(element('div', 'usage-provider', `${unpriced} 笔价格未设置`));
     row.append(costCell);
     usageSummaryBody.append(row);
@@ -1486,6 +1519,18 @@ function makePriceInput(label, value) {
   return input;
 }
 
+function makeCurrencyInput(label, value) {
+  const input = element('input', 'usage-currency-input');
+  input.type = 'text';
+  input.maxLength = 3;
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', label);
+  input.placeholder = 'USD';
+  input.value = value || 'USD';
+  return input;
+}
+
 function usagePriceKey(model, provider = '') {
   return `${provider}\u0000${model}`;
 }
@@ -1504,7 +1549,7 @@ function renderUsagePrices(models, prices) {
   const sorted = [...entries.values()].sort((a, b) => a.model.localeCompare(b.model) || a.provider.localeCompare(b.provider));
   if (!sorted.length) {
     const empty = element('td', 'table-empty', '没有可配置单价的模型。');
-    empty.colSpan = 5;
+    empty.colSpan = 6;
     const row = element('tr');
     row.append(empty);
     usagePricesBody.append(row);
@@ -1518,10 +1563,13 @@ function renderUsagePrices(models, prices) {
     name.append(element('div', 'usage-model', model.model));
     if (model.provider) name.append(element('div', 'usage-provider', model.provider));
     row.append(name);
+    const currencyCell = element('td');
+    currencyCell.append(makeCurrencyInput(`${model.model} 计价币种`, price.currency));
+    row.append(currencyCell);
     for (const [label, value] of [
-      ['输入单价（USD / 1K）', price.input_usd_per_1k],
-      ['输出单价（USD / 1K）', price.output_usd_per_1k],
-      ['缓存输入单价（USD / 1K）', price.cached_input_usd_per_1k],
+      ['输入单价（每百万令牌）', price.input_cost_per_1m_tokens],
+      ['输出单价（每百万令牌）', price.output_cost_per_1m_tokens],
+      ['缓存输入单价（每百万令牌）', price.cached_input_cost_per_1m_tokens],
     ]) {
       const cell = element('td');
       cell.append(makePriceInput(`${model.model} ${label}`, value));
@@ -1548,6 +1596,17 @@ async function saveUsagePrice(model, row, button) {
     usageMessage.textContent = '单价必须是大于或等于零的数字，或留空。';
     return;
   }
+  if ((input === null) !== (output === null) || (cached !== null && input === null)) {
+    usageMessage.classList.add('error');
+    usageMessage.textContent = '输入和输出单价请同时填写或同时留空；缓存单价需要先填写输入单价。';
+    return;
+  }
+  const currency = row.querySelector('.usage-currency-input').value.trim().toUpperCase();
+  if ((input !== null || output !== null || cached !== null) && !/^[A-Z]{3}$/.test(currency)) {
+    usageMessage.classList.add('error');
+    usageMessage.textContent = '请输入三个字母的币种代码，例如 USD 或 CNY。';
+    return;
+  }
   button.disabled = true;
   usageMessage.classList.remove('error');
   usageMessage.textContent = `正在保存 ${model.model} 的单价…`;
@@ -1555,10 +1614,10 @@ async function saveUsagePrice(model, row, button) {
     const result = await fetch('/dashboard/api/usage-costs/prices', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ model: model.model, provider: model.provider, input_usd_per_1k: input, output_usd_per_1k: output, cached_input_usd_per_1k: cached }),
+      body: JSON.stringify({ model: model.model, provider: model.provider, currency, input_cost_per_1m_tokens: input, output_cost_per_1m_tokens: output, cached_input_cost_per_1m_tokens: cached }),
     });
     if (!result.ok) throw new Error(await responseError(result, '保存模型单价失败'));
-    usageMessage.textContent = `已保存 ${model.model} 的单价，所选日期账单已按当前价格重新估算。`;
+    usageMessage.textContent = `已保存 ${model.model} 的未来单价；历史费用仍按请求发生时保存的单价计算。`;
     await loadUsageCosts();
   } catch (error) {
     usageMessage.classList.add('error');
@@ -1581,25 +1640,28 @@ async function loadUsageCosts() {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const monthFrom = `${today.slice(0, 7)}-01`;
+    const modelsPromise = fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } });
     const [selected, month, routeResult] = await Promise.all([
       getUsageCosts(from, to),
       from === monthFrom && to === today ? getUsageCosts(from, to) : getUsageCosts(monthFrom, today),
-      fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } }),
+      modelsPromise,
     ]);
     const routePayload = routeResult.ok ? await routeResult.json() : { models: [] };
+    const models = Array.isArray(routePayload.models) ? routePayload.models : [];
+    renderUsageFilters(models, Array.isArray(selected.days) ? selected.days : []);
     const selectedRows = Array.isArray(selected.days) ? selected.days : [];
     const monthRows = Array.isArray(month.days) ? month.days : [];
     renderUsageSummary(selectedRows, monthRows, today);
     renderUsageRows(selectedRows);
-    renderUsagePrices(Array.isArray(routePayload.models) ? routePayload.models : [], Array.isArray(selected.prices) ? selected.prices : []);
-    document.querySelector('#usage-pricing-basis').textContent = selected.pricing_basis || '费用按当前填写的单价回算；缓存单价留空时按输入单价计。';
-    usageMessage.textContent = selectedRows.length ? `已读取 ${selectedRows.length} 条按日、按模型汇总记录。` : '所选日期暂无用量记录。';
+    renderUsagePrices(models, Array.isArray(selected.prices) ? selected.prices : []);
+    document.querySelector('#usage-pricing-basis').textContent = selected.pricing_basis || '费用按请求发生时保存的单价计算；当前修改的单价只用于后续请求。缓存单价留空时按输入单价计。';
+    usageMessage.textContent = selectedRows.length ? `已读取 ${selectedRows.length} 条按日、按服务商、模型和币种汇总记录。` : '所选筛选条件下暂无用量记录。';
   } catch (error) {
     usageMessage.classList.add('error');
     usageMessage.textContent = error.message || '读取用量账单失败。';
     usageSummaryBody.replaceChildren();
     const empty = element('td', 'table-empty', '账单暂时无法读取，请刷新重试。');
-    empty.colSpan = 8;
+    empty.colSpan = 9;
     const row = element('tr');
     row.append(empty);
     usageSummaryBody.append(row);

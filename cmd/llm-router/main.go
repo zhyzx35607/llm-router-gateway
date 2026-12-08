@@ -20,7 +20,11 @@ func main() {
 		return
 	}
 
-	configPath := flag.String("config", "examples/ollama.yaml", "path to gateway YAML configuration")
+	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法：llm-router [--config 配置文件]")
+		fmt.Fprintf(os.Stderr, "  --config：网关 YAML 配置文件（默认：%q）\n", flag.Lookup("config").DefValue)
+	}
 	flag.Parse()
 
 	cfg, err := gateway.LoadConfig(*configPath)

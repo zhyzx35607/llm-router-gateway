@@ -40,9 +40,14 @@ type ModelConfig struct {
 	Alias                      string                       `yaml:"alias"`
 	Model                      string                       `yaml:"model"`
 	Capabilities               provider_health.Capabilities `yaml:"capabilities"`
-	InputCostPer1KTokens       *float64                     `yaml:"input_cost_per_1k_tokens"`
-	OutputCostPer1KTokens      *float64                     `yaml:"output_cost_per_1k_tokens"`
-	CachedInputCostPer1KTokens *float64                     `yaml:"cached_input_cost_per_1k_tokens"`
+	Currency                   string                       `yaml:"currency"`
+	InputCostPer1MTokens       *float64                     `yaml:"input_cost_per_1m_tokens"`
+	OutputCostPer1MTokens      *float64                     `yaml:"output_cost_per_1m_tokens"`
+	CachedInputCostPer1MTokens *float64                     `yaml:"cached_input_cost_per_1m_tokens"`
+	// The per-1K fields remain readable for existing configurations.
+	InputCostPer1KTokens       *float64 `yaml:"input_cost_per_1k_tokens"`
+	OutputCostPer1KTokens      *float64 `yaml:"output_cost_per_1k_tokens"`
+	CachedInputCostPer1KTokens *float64 `yaml:"cached_input_cost_per_1k_tokens"`
 }
 
 type fileConfig struct {
@@ -103,13 +108,32 @@ func LoadConfig(path string) (Config, error) {
 			if strings.TrimSpace(model.Alias) == "" || strings.TrimSpace(model.Model) == "" {
 				return Config{}, fmt.Errorf("provider %q models require alias and model", provider.Name)
 			}
-			for _, rate := range []*float64{model.InputCostPer1KTokens, model.OutputCostPer1KTokens, model.CachedInputCostPer1KTokens} {
+			newRates := []*float64{model.InputCostPer1MTokens, model.OutputCostPer1MTokens, model.CachedInputCostPer1MTokens}
+			legacyRates := []*float64{model.InputCostPer1KTokens, model.OutputCostPer1KTokens, model.CachedInputCostPer1KTokens}
+			hasNewRates, hasLegacyRates := false, false
+			for _, rate := range newRates {
+				hasNewRates = hasNewRates || rate != nil
+			}
+			for _, rate := range legacyRates {
+				hasLegacyRates = hasLegacyRates || rate != nil
+			}
+			if hasNewRates && hasLegacyRates {
+				return Config{}, fmt.Errorf("provider %q model %q cannot mix per-million and legacy per-thousand prices", provider.Name, model.Alias)
+			}
+			rates := newRates
+			if hasLegacyRates {
+				rates = legacyRates
+			}
+			for _, rate := range rates {
 				if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
 					return Config{}, fmt.Errorf("provider %q model %q token costs must be finite and non-negative", provider.Name, model.Alias)
 				}
 			}
-			if model.CachedInputCostPer1KTokens != nil && (model.InputCostPer1KTokens == nil || model.OutputCostPer1KTokens == nil) {
+			if rates[2] != nil && (rates[0] == nil || rates[1] == nil) {
 				return Config{}, fmt.Errorf("provider %q model %q cached input cost requires input and output costs", provider.Name, model.Alias)
+			}
+			if (rates[0] == nil) != (rates[1] == nil) {
+				return Config{}, fmt.Errorf("provider %q model %q input and output costs must be provided together", provider.Name, model.Alias)
 			}
 			if seenAliases[model.Alias] {
 				return Config{}, fmt.Errorf("model alias %q is configured more than once for provider %q", model.Alias, provider.Name)
@@ -217,7 +241,20 @@ func seedUsagePrices(store *usage_costs.Store, providers []Provider) error {
 	prices := store.Prices()
 	for _, provider := range providers {
 		for _, model := range provider.Models {
-			if model.InputCostPer1KTokens == nil || model.OutputCostPer1KTokens == nil {
+			inputRate, outputRate, cachedRate := model.InputCostPer1MTokens, model.OutputCostPer1MTokens, model.CachedInputCostPer1MTokens
+			if inputRate == nil && model.InputCostPer1KTokens != nil {
+				converted := *model.InputCostPer1KTokens * 1000
+				inputRate = &converted
+			}
+			if outputRate == nil && model.OutputCostPer1KTokens != nil {
+				converted := *model.OutputCostPer1KTokens * 1000
+				outputRate = &converted
+			}
+			if cachedRate == nil && model.CachedInputCostPer1KTokens != nil {
+				converted := *model.CachedInputCostPer1KTokens * 1000
+				cachedRate = &converted
+			}
+			if inputRate == nil || outputRate == nil {
 				continue
 			}
 			exists := false
@@ -231,10 +268,9 @@ func seedUsagePrices(store *usage_costs.Store, providers []Provider) error {
 				continue
 			}
 			price := usage_costs.Price{
-				Model: model.Alias, Provider: provider.Name,
-				InputUSDPer1K:       model.InputCostPer1KTokens,
-				OutputUSDPer1K:      model.OutputCostPer1KTokens,
-				CachedInputUSDPer1K: model.CachedInputCostPer1KTokens,
+				Model: model.Alias, Provider: provider.Name, Currency: model.Currency,
+				InputCostPer1MTokens: inputRate, OutputCostPer1MTokens: outputRate,
+				CachedInputCostPer1MTokens: cachedRate,
 			}
 			if err := store.SetPrice(price); err != nil {
 				return err

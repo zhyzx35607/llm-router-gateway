@@ -369,20 +369,20 @@ textarea::placeholder { color: #66717c; }
 .usage-heading { align-items: center; }
 .usage-intro { max-width: 700px; margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
 .usage-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.usage-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 19px; }
+.usage-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-top: 19px; }
 .usage-summary > div { min-width: 0; padding: 12px 14px; border: 1px solid #252c33; border-radius: 6px; background: #0c1014; }
 .usage-summary span, .usage-summary small { display: block; color: #77828d; font-size: 9px; }
 .usage-summary strong { display: block; overflow: hidden; margin: 5px 0 4px; color: #e3e9ed; font: 16px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .usage-summary small { font: 9px/1.5 var(--mono); }
 .usage-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .usage-filters label { color: #87929c; font-size: 10px; }
-.usage-filters input { height: 31px; padding: 0 8px; color: #c4cbd1; border: 1px solid #303740; border-radius: 5px; background: #0c1014; font: 10px var(--mono); color-scheme: dark; }
+.usage-filters input, .usage-filters select { height: 31px; padding: 0 8px; color: #c4cbd1; border: 1px solid #303740; border-radius: 5px; background: #0c1014; font: 10px var(--mono); color-scheme: dark; }
 .usage-message { min-height: 15px; margin: 10px 0 0; color: #9ba7a0; font-size: 10px; }
 .usage-message:empty { display: none; }
 .usage-message.error { color: #ef9785; }
 .usage-pricing-basis { margin: 9px 0 0; color: #78838e; font-size: 10px; line-height: 1.5; }
 .usage-table-wrap { margin-top: 12px; overflow-x: auto; }
-.usage-table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.usage-table { width: 100%; min-width: 940px; border-collapse: collapse; text-align: left; white-space: nowrap; }
 .usage-table th { padding: 0 10px 10px; color: #727d88; font: 9px var(--mono); font-weight: 400; }
 .usage-table th:first-child, .usage-table td:first-child { padding-left: 0; }
 .usage-table td { padding: 11px 10px; border-top: 1px solid #242a31; color: #c4cbd1; font-size: 10px; }
@@ -394,8 +394,9 @@ textarea::placeholder { color: #66717c; }
 .usage-prices-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .usage-prices-heading h3 { margin: 0; color: #dce4e9; font-size: 12px; }
 .usage-prices-heading p { margin: 5px 0 0; color: #78838e; font-size: 10px; }
-.price-table { min-width: 720px; }
+.price-table { min-width: 900px; }
 .usage-price-input { width: 130px; height: 31px; padding: 0 8px; color: #d7e0e5; border: 1px solid #303740; border-radius: 5px; background: #0c1014; font: 10px var(--mono); }
+.usage-currency-input { width: 76px; height: 31px; padding: 0 7px; color: #d7e0e5; border: 1px solid #303740; border-radius: 5px; background: #0c1014; font: 10px var(--mono); text-transform: uppercase; }
 .usage-price-input::placeholder { color: #66717c; }
 .usage-price-save { white-space: nowrap; }
 .usage-price-save:disabled { opacity: .55; cursor: wait; }
@@ -404,11 +405,11 @@ textarea::placeholder { color: #66717c; }
   .usage-costs { padding: 18px 15px 0; }
   .usage-heading { align-items: flex-start; flex-direction: column; }
   .usage-actions { width: 100%; }
-  .usage-summary { grid-template-columns: 1fr; }
+  .usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .usage-summary > div { padding: 10px 12px; }
   .usage-filters { align-items: flex-start; }
   .usage-filters label { align-self: center; }
-  .usage-filters input { width: calc(50% - 5px); }
+  .usage-filters input, .usage-filters select { width: calc(50% - 5px); }
   .usage-filters button { margin-left: auto; }
 }
 .provider-health { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }

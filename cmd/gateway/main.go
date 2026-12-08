@@ -30,10 +30,23 @@ func run(args []string) error {
 
 func runEstimate(args []string) error {
 	flags := flag.NewFlagSet("estimate", flag.ContinueOnError)
-	messagesPath := flags.String("messages", "", "JSON file containing an OpenAI-style message array")
-	maxOutput := flags.Int("max-output", 500, "maximum requested output tokens")
-	configPath := flags.String("config", demoConfig, "JSON model and pricing configuration")
-	if err := flags.Parse(args); err != nil {
+	flags.SetOutput(os.Stderr)
+	messagesPath := flags.String("messages", "", "OpenAI 格式消息数组的 JSON 文件")
+	maxOutput := flags.Int("max-output", 500, "预估的最大输出令牌数")
+	configPath := flags.String("config", demoConfig, "模型与价格 JSON 配置文件")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "用法：gateway estimate --messages 对话.json [--max-output 令牌数] [--config 配置.json]")
+		flags.VisitAll(func(item *flag.Flag) {
+			defaultValue := ""
+			if item.DefValue != "" {
+				defaultValue = fmt.Sprintf("（默认值：%q）", item.DefValue)
+			}
+			fmt.Fprintf(flags.Output(), "  --%s：%s %s\n", item.Name, item.Usage, defaultValue)
+		})
+	}
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if len(flags.Args()) != 0 {
@@ -72,9 +85,22 @@ func runEstimate(args []string) error {
 
 func runServer(args []string) error {
 	flags := flag.NewFlagSet("gateway", flag.ContinueOnError)
-	configPath := flags.String("config", "gateway/model_compare/config.json", "JSON model configuration")
-	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
-	if err := flags.Parse(args); err != nil {
+	flags.SetOutput(os.Stderr)
+	configPath := flags.String("config", "gateway/model_compare/config.json", "JSON 模型配置文件")
+	addr := flags.String("addr", "127.0.0.1:8080", "HTTP 监听地址")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "用法：gateway [--config 配置.json] [--addr 主机:端口]")
+		flags.VisitAll(func(item *flag.Flag) {
+			defaultValue := ""
+			if item.DefValue != "" {
+				defaultValue = fmt.Sprintf("（默认值：%q）", item.DefValue)
+			}
+			fmt.Fprintf(flags.Output(), "  --%s：%s %s\n", item.Name, item.Usage, defaultValue)
+		})
+	}
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if len(flags.Args()) != 0 {
