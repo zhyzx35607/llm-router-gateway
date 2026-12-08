@@ -1,0 +1,11 @@
+server:
+  address: ":8080"
+
+providers:
+  - name: whisper-cpp
+    # 指向兼容 OpenAI 音频转写接口的本地服务 API 根地址。
+    base_url: http://127.0.0.1:8081/v1
+    api_key: ""
+    models:
+      - alias: whisper-local
+        model: whisper-1

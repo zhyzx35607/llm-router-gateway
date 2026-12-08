@@ -11,7 +11,7 @@ import (
 var assets embed.FS
 
 // NewHandler serves the standalone page and its static assets. Mount it below
-// /stream-playground or /vision-playground.
+// /stream-playground with that prefix stripped.
 func NewHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -21,11 +21,10 @@ func NewHandler() http.Handler {
 		}
 
 		path := r.URL.Path
-		for _, prefix := range []string{"/stream-playground", "/vision-playground"} {
-			if path == prefix || strings.HasPrefix(path, prefix+"/") {
-				path = strings.TrimPrefix(path, prefix)
-				break
-			}
+		if path == "/stream-playground" {
+			path = "/"
+		} else {
+			path = strings.TrimPrefix(path, "/stream-playground")
 		}
 		path = strings.TrimPrefix(path, "/")
 		if path == "" {

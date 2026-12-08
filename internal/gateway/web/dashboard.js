@@ -13,7 +13,6 @@ const responseTime = document.querySelector('#response-time');
 const responseErrorPanel = document.querySelector('#response-error');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
-const newPlaygroundChatButton = document.querySelector('#new-playground-chat');
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -25,7 +24,6 @@ const imagePreview = document.querySelector('#image-preview');
 const imagePreviewImg = document.querySelector('#image-preview-img');
 const imageName = document.querySelector('#image-name');
 const removeImageButton = document.querySelector('#remove-image');
-const imageCapabilityStatus = document.querySelector('#image-capability-status');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
 const healthRefresh = document.querySelector('#refresh-provider-health');
@@ -115,19 +113,23 @@ const batchExportCSV = document.querySelector('#batch-export-csv');
 const batchExportJSONL = document.querySelector('#batch-export-jsonl');
 const usageFrom = document.querySelector('#usage-from');
 const usageTo = document.querySelector('#usage-to');
-const usageProviderFilter = document.querySelector('#usage-provider-filter');
-const usageModelFilter = document.querySelector('#usage-model-filter');
 const usageMessage = document.querySelector('#usage-message');
 const usageSummaryBody = document.querySelector('#usage-summary-body');
 const usagePricesBody = document.querySelector('#usage-prices-body');
+const audioTranscriptionForm = document.querySelector('#audio-transcription-form');
+const audioTranscriptionModel = document.querySelector('#audio-transcription-model');
+const audioTranscriptionLanguage = document.querySelector('#audio-transcription-language');
+const audioTranscriptionFile = document.querySelector('#audio-transcription-file');
+const audioTranscriptionPlayer = document.querySelector('#audio-transcription-player');
+const audioTranscriptionStatus = document.querySelector('#audio-transcription-status');
+const audioTranscriptionSubmit = document.querySelector('#audio-transcription-submit');
+const audioTranscriptionText = document.querySelector('#audio-transcription-text');
+const audioTranscriptionCopy = document.querySelector('#audio-transcription-copy');
+const audioTranscriptionDownload = document.querySelector('#audio-transcription-download');
 
 let chatModels = [];
 let attachedImage = null;
 let imageReadVersion = 0;
-let playgroundMessages = [];
-let playgroundController = null;
-let imageReading = false;
-let playgroundAnswer = '';
 let configuredModels = [];
 let editingPreset = null;
 let expandedRequest = null;
@@ -148,6 +150,8 @@ let activeBatchID = '';
 let batchPollTimer = null;
 let batchPreviewVersion = 0;
 let selectedBatchRows = new Set();
+let audioPreviewURL = '';
+let audioTranscriptionBusy = false;
 const healthFilters = { status: 'all', capability: 'all' };
 
 function element(tag, className, text) {
@@ -165,9 +169,9 @@ function setConnection(state, label) {
 
 function currentChatRequest() {
   const prompt = promptInput.value.trim();
-  if (!modelSelect.value || !prompt || playgroundController || imageReading) return null;
-  if (conversationHasImage() && !selectedModelSupportsVision()) return null;
-  const content = attachedImage && !attachedImage.sent
+  if (!modelSelect.value || !prompt) return null;
+  if (attachedImage && !selectedModelSupportsVision()) return null;
+  const content = attachedImage
     ? [
       { type: 'text', text: prompt },
       { type: 'image_url', image_url: { url: attachedImage.dataURL } },
@@ -175,49 +179,36 @@ function currentChatRequest() {
     : prompt;
   return {
     model: modelSelect.value,
-    messages: [...playgroundMessages, { role: 'user', content }],
+    messages: [{ role: 'user', content }],
     stream: streamMode.checked,
   };
-}
-
-function conversationHasImage() {
-  return Boolean(attachedImage) || playgroundMessages.some((message) => Array.isArray(message.content)
-    && message.content.some((part) => part.type === 'image_url'));
 }
 
 function updateCopyRequestButton() {
   const available = currentChatRequest() !== null;
   copyRequestButton.disabled = !available;
   exportRequestButton.disabled = !available;
-  sendButton.disabled = !available;
-  imageCapabilityStatus.textContent = selectedModelSupportsVision()
-    ? '当前模型支持图片问答。PNG、JPEG、GIF、WebP，单张不超过 5 MiB。'
-    : '当前模型未配置图片能力，只能进行文字对话。请选择支持图片的模型。';
-  imageCapabilityStatus.classList.toggle('error', conversationHasImage() && !selectedModelSupportsVision());
 }
 
 function selectedModelSupportsVision() {
-  return chatModels.some((model) => model.id === modelSelect.value && modelSupportsVision(model));
-}
-
-function modelSupportsVision(model) {
-  return healthCapabilities(model).vision;
+  return chatModels.some((model) => model.id === modelSelect.value && healthCapabilities(model).vision);
 }
 
 function renderChatModelOptions(selectedModel = modelSelect.value) {
+  const models = attachedImage
+    ? chatModels.filter((model) => healthCapabilities(model).vision)
+    : chatModels;
   modelSelect.replaceChildren();
 
-  if (!chatModels.length) {
-    modelSelect.add(new Option('暂无已配置模型', ''));
+  if (!models.length) {
+    modelSelect.add(new Option(attachedImage ? 'No vision-capable models' : 'No configured models', ''));
     modelSelect.disabled = true;
     return;
   }
 
   modelSelect.disabled = false;
-  for (const model of chatModels) {
-    modelSelect.add(new Option(`${model.id} · ${modelSupportsVision(model) ? '支持图片' : '仅支持文字'}`, model.id));
-  }
-  if (chatModels.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
+  for (const model of models) modelSelect.add(new Option(model.id, model.id));
+  if (models.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
   else modelSelect.selectedIndex = 0;
 }
 
@@ -231,7 +222,7 @@ function updateImagePreview() {
     imageName.textContent = '';
     imagePreview.hidden = true;
   }
-  attachImageButton.textContent = attachedImage ? '更换图片' : '选择图片';
+  attachImageButton.textContent = attachedImage ? 'Replace image' : 'Attach image';
   renderChatModelOptions();
   updateCopyRequestButton();
 }
@@ -240,38 +231,26 @@ function setAttachedImage(file) {
   if (!file) return;
   const readVersion = ++imageReadVersion;
   if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
-    imageReading = false;
-    updateCopyRequestButton();
-    setChatStatus('请选择 PNG、JPEG、GIF 或 WebP 图片。', true);
+    setChatStatus('Choose a PNG, JPEG, GIF, or WebP image', true);
     imageFileInput.value = '';
     return;
   }
   if (file.size > 5 * 1024 * 1024) {
-    imageReading = false;
-    updateCopyRequestButton();
-    setChatStatus('图片不能超过 5 MiB。', true);
+    setChatStatus('Image must be 5 MB or smaller', true);
     imageFileInput.value = '';
     return;
   }
 
-  imageReading = true;
-  updateCopyRequestButton();
   const reader = new FileReader();
   reader.addEventListener('load', () => {
     if (readVersion !== imageReadVersion) return;
-    imageReading = false;
-    if (conversationHasImage()) newPlaygroundChat();
-    attachedImage = { name: file.name, dataURL: reader.result, sent: false };
+    attachedImage = { name: file.name, dataURL: reader.result };
     imageFileInput.value = '';
     updateImagePreview();
-    setChatStatus(selectedModelSupportsVision() ? '图片已就绪，可提问并继续追问同一张图片。' : '请先选择支持图片的模型。', !selectedModelSupportsVision());
+    setChatStatus(modelSelect.disabled ? 'No vision-capable model is configured' : `Attached ${file.name}`, modelSelect.disabled);
   });
   reader.addEventListener('error', () => {
-    if (readVersion === imageReadVersion) {
-      imageReading = false;
-      updateCopyRequestButton();
-      setChatStatus('无法读取图片。', true);
-    }
+    if (readVersion === imageReadVersion) setChatStatus('Could not read this image', true);
   });
   reader.readAsDataURL(file);
 }
@@ -476,20 +455,20 @@ function formatElapsed(milliseconds) {
   return elapsed < 1000 ? `${Math.round(elapsed).toLocaleString()} ms` : `${(elapsed / 1000).toFixed(2)} s`;
 }
 
-function curlCommand(request) {
+function curlCommand(request, payloadFile = '') {
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
   const accept = request.stream ? 'text/event-stream' : 'application/json';
   const continuation = String.fromCharCode(92);
-  const payload = JSON.stringify(request);
-  let delimiter = 'VISION_REQUEST_JSON_7F3A9C21';
-  while (payload.split('\n').includes(delimiter)) delimiter += '_END';
+  const bodyArgument = payloadFile
+    ? `--data-binary @${payloadFile}`
+    : `-d ${quote(JSON.stringify(request))}`;
   return [
     `curl ${request.stream ? '-N ' : ''}${quote(endpoint)}`,
     `-H 'Content-Type: application/json'`,
     `-H ${quote(`Accept: ${accept}`)}`,
-    `--data-binary @- <<'${delimiter}'`,
-  ].join(` ${continuation}\n  `) + `\n${payload}\n${delimiter}`;
+    bodyArgument,
+  ].join(` ${continuation}\n  `);
 }
 
 async function copyText(text) {
@@ -518,13 +497,14 @@ async function copyText(text) {
 async function copyCurrentRequest() {
   const request = currentChatRequest();
   if (!request) return;
-  const copied = await copyText(curlCommand(request));
+  const hasImage = Boolean(attachedImage);
+  const copied = await copyText(curlCommand(request, hasImage ? 'playground-request.json' : ''));
   if (copied) {
-    copyRequestButton.textContent = '已复制 curl';
-    setChatStatus('已复制可直接运行的 curl 请求，未包含界面凭据。');
-    window.setTimeout(() => { copyRequestButton.textContent = '复制 curl'; }, 1400);
+    copyRequestButton.textContent = 'Copied';
+    setChatStatus(hasImage ? 'Curl copied. Export playground-request.json before running it.' : 'Curl request copied');
+    window.setTimeout(() => { copyRequestButton.textContent = 'Copy curl'; }, 1400);
   } else {
-    setChatStatus('无法复制请求，请检查浏览器剪贴板权限。', true);
+    setChatStatus('Could not copy the request', true);
   }
 }
 
@@ -538,7 +518,7 @@ function exportCurrentRequest() {
   link.download = 'playground-request.json';
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setChatStatus('已导出 playground-request.json');
+  setChatStatus('Exported playground-request.json');
 }
 
 function currentRoutePreviewRequest() {
@@ -675,6 +655,7 @@ function renderModels(models) {
   const selectedModel = modelSelect.value;
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
   modelCount.textContent = String(chatModels.length);
+  renderAudioTranscriptionModels(audioTranscriptionModel.value);
   renderConversationModelOptions(activeConversation?.model || conversationModel.value);
   renderTemplateModelChoices(templateModel.value);
   renderBatchModelChoices();
@@ -700,6 +681,120 @@ function renderModels(models) {
   }
   renderPresetModelChoices();
   updateCopyRequestButton();
+}
+
+function renderAudioTranscriptionModels(selected = '') {
+  audioTranscriptionModel.replaceChildren();
+  if (!chatModels.length) {
+    audioTranscriptionModel.add(new Option('暂无已配置模型', ''));
+    audioTranscriptionModel.disabled = true;
+    updateAudioTranscriptionControls();
+    return;
+  }
+
+  audioTranscriptionModel.disabled = audioTranscriptionBusy;
+  for (const model of chatModels) audioTranscriptionModel.add(new Option(model.id, model.id));
+  audioTranscriptionModel.value = chatModels.some((model) => model.id === selected) ? selected : chatModels[0].id;
+  updateAudioTranscriptionControls();
+}
+
+function updateAudioTranscriptionControls() {
+  const hasFile = Boolean(audioTranscriptionFile.files?.[0]);
+  audioTranscriptionFile.disabled = audioTranscriptionBusy;
+  audioTranscriptionLanguage.disabled = audioTranscriptionBusy;
+  audioTranscriptionModel.disabled = audioTranscriptionBusy || chatModels.length === 0;
+  audioTranscriptionSubmit.disabled = audioTranscriptionBusy || !hasFile || !audioTranscriptionModel.value;
+  audioTranscriptionSubmit.querySelector('span').textContent = audioTranscriptionBusy ? '正在转写…' : '开始转写';
+}
+
+function setAudioTranscriptionStatus(message, isError = false) {
+  audioTranscriptionStatus.textContent = message;
+  audioTranscriptionStatus.classList.toggle('error', isError);
+}
+
+function setAudioPreview(file) {
+  if (audioPreviewURL) URL.revokeObjectURL(audioPreviewURL);
+  audioPreviewURL = '';
+  if (!file) {
+    audioTranscriptionPlayer.removeAttribute('src');
+    audioTranscriptionPlayer.hidden = true;
+    return;
+  }
+
+  audioPreviewURL = URL.createObjectURL(file);
+  audioTranscriptionPlayer.src = audioPreviewURL;
+  audioTranscriptionPlayer.hidden = false;
+}
+
+function handleAudioTranscriptionFileChange() {
+  const file = audioTranscriptionFile.files?.[0];
+  setAudioPreview(file);
+  audioTranscriptionText.value = '';
+  audioTranscriptionCopy.disabled = true;
+  audioTranscriptionDownload.disabled = true;
+  setAudioTranscriptionStatus(file ? `已选择 ${file.name}，可试听后开始转写。` : '请选择录音文件并提交。');
+  updateAudioTranscriptionControls();
+}
+
+async function transcribeAudio(event) {
+  event.preventDefault();
+  const file = audioTranscriptionFile.files?.[0];
+  if (!file || !audioTranscriptionModel.value || audioTranscriptionBusy) return;
+
+  const formData = new FormData();
+  formData.set('file', file);
+  formData.set('model', audioTranscriptionModel.value);
+  const language = audioTranscriptionLanguage.value.trim();
+  if (language) formData.set('language', language);
+
+  audioTranscriptionBusy = true;
+  audioTranscriptionText.value = '';
+  audioTranscriptionCopy.disabled = true;
+  audioTranscriptionDownload.disabled = true;
+  updateAudioTranscriptionControls();
+  setAudioTranscriptionStatus('正在上传录音并转写…');
+  try {
+    const result = await fetch('/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Accept: 'application/json, text/plain' },
+      body: formData,
+    });
+    if (!result.ok) throw new Error(await responseError(result, '转写请求失败'));
+    const body = await result.text();
+    let text = body;
+    if (result.headers.get('content-type')?.includes('application/json')) {
+      const payload = JSON.parse(body);
+      text = payload.text;
+    }
+    if (typeof text !== 'string') throw new Error('转写服务未返回文本结果。');
+
+    audioTranscriptionText.value = text;
+    audioTranscriptionCopy.disabled = !text;
+    audioTranscriptionDownload.disabled = !text;
+    setAudioTranscriptionStatus(text ? '转写完成，可以复制文本或下载 TXT。' : '转写完成，结果为空。');
+  } catch (error) {
+    setAudioTranscriptionStatus(error.message || '转写失败，请检查模型和上游服务。', true);
+  } finally {
+    audioTranscriptionBusy = false;
+    updateAudioTranscriptionControls();
+  }
+}
+
+async function copyAudioTranscription() {
+  if (!audioTranscriptionText.value) return;
+  const copied = await copyText(audioTranscriptionText.value);
+  setAudioTranscriptionStatus(copied ? '已复制转写文本。' : '复制失败，请检查浏览器剪贴板权限。', !copied);
+}
+
+function downloadAudioTranscription() {
+  if (!audioTranscriptionText.value) return;
+  const file = new Blob([audioTranscriptionText.value], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(file);
+  const link = element('a');
+  link.href = url;
+  link.download = '语音转写.txt';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function renderBatchModelChoices(selected = batchModelSelect.value) {
@@ -1286,6 +1381,7 @@ async function loadModels() {
     renderTemplateModelChoices();
     newChatButton.disabled = true;
     updateCopyRequestButton();
+    renderAudioTranscriptionModels();
     modelList.replaceChildren(element('p', 'empty-state', 'Could not load configured models. Check the gateway and refresh.'));
     modelCount.textContent = '—';
     setConnection('error', 'Gateway unavailable');
@@ -1395,12 +1491,10 @@ function localDateValue(date) {
   return `${year}-${month}-${day}`;
 }
 
-function usageQuery(from, to, includeFilters = true) {
+function usageQuery(from, to) {
   const query = new URLSearchParams();
   if (from) query.set('from', from);
   if (to) query.set('to', to);
-  if (includeFilters && usageProviderFilter.value) query.set('provider', usageProviderFilter.value);
-  if (includeFilters && usageModelFilter.value) query.set('model', usageModelFilter.value);
   return query.toString();
 }
 
@@ -1418,21 +1512,25 @@ function usageNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function formatUsageCost(value, currency) {
+function formatUSD(value) {
   const amount = usageNumber(value);
-  return amount === null ? '—' : `${currency || '币种未标记'} ${amount.toFixed(6)}`;
+  return amount === null ? '—' : `USD ${amount.toFixed(6)}`;
 }
 
 function usageTotals(rows) {
-  const totals = { requests: 0, unknown: 0, unpriced: 0, currencies: new Map() };
+  const totals = { requests: 0, unknown: 0, unpriced: 0, input: 0, output: 0, cached: 0, cost: 0, hasCost: false };
   for (const row of rows) {
     totals.requests += Number(row.requests) || 0;
     totals.unknown += Number(row.unknown_usage_requests) || 0;
     totals.unpriced += Number(row.unpriced_requests) || 0;
-    const cost = usageNumber(row.estimated_cost);
+    for (const [key, target] of [['input_tokens', 'input'], ['output_tokens', 'output'], ['cached_input_tokens', 'cached']]) {
+      const number = usageNumber(row[key]);
+      if (number !== null) totals[target] += number;
+    }
+    const cost = usageNumber(row.estimated_cost_usd);
     if (cost !== null) {
-      const currency = row.currency || '币种未标记';
-      totals.currencies.set(currency, (totals.currencies.get(currency) || 0) + cost);
+      totals.cost += cost;
+      totals.hasCost = true;
     }
   }
   return totals;
@@ -1441,9 +1539,7 @@ function usageTotals(rows) {
 function usageSummaryLabel(rows) {
   if (!rows.length) return { cost: '无记录', detail: '0 笔请求' };
   const totals = usageTotals(rows);
-  const currencies = [...totals.currencies.entries()].sort(([a], [b]) => a.localeCompare(b));
-  const cost = currencies.length ? currencies.map(([currency, amount]) => formatUsageCost(amount, currency)).join(' · ')
-    : (totals.unknown ? '用量未知' : (totals.unpriced ? '价格未设置' : '—'));
+  const cost = totals.hasCost ? formatUSD(totals.cost) : (totals.unknown ? '用量未知' : '价格未设置');
   const notes = [];
   if (totals.unknown) notes.push(`${totals.unknown} 笔用量未知`);
   if (totals.unpriced) notes.push(`${totals.unpriced} 笔价格未设置`);
@@ -1463,69 +1559,38 @@ function renderUsageSummary(selectedRows, monthRows, today) {
   document.querySelector('#usage-month-detail').textContent = month.detail;
   document.querySelector('#usage-range-cost').textContent = selected.cost;
   document.querySelector('#usage-range-detail').textContent = selected.detail;
-  const totals = usageTotals(selectedRows);
-  const known = Math.max(0, totals.requests - totals.unknown);
-  document.querySelector('#usage-coverage').textContent = totals.requests ? `${(known * 100 / totals.requests).toFixed(1)}%` : '—';
-  document.querySelector('#usage-coverage-detail').textContent = `${known.toLocaleString()} / ${totals.requests.toLocaleString()} 笔请求有完整用量`;
-}
-
-function renderUsageFilters(models, rows) {
-  const providers = new Set();
-  const aliases = new Set();
-  for (const model of models) {
-    if (model?.provider) providers.add(model.provider);
-    if (model?.alias) aliases.add(model.alias);
-  }
-  for (const row of rows) {
-    if (row?.provider) providers.add(row.provider);
-    if (row?.model) aliases.add(row.model);
-  }
-
-  const fill = (select, label, values, current) => {
-    select.replaceChildren();
-    select.append(new Option(label, ''));
-    const options = new Set(values);
-    if (current) options.add(current);
-    for (const value of [...options].sort((a, b) => a.localeCompare(b))) select.append(new Option(value, value));
-    select.value = current;
-  };
-  fill(usageProviderFilter, '全部服务商', providers, usageProviderFilter.value);
-  fill(usageModelFilter, '全部模型', aliases, usageModelFilter.value);
 }
 
 function renderUsageRows(rows) {
   usageSummaryBody.replaceChildren();
   if (!rows.length) {
     const empty = element('td', 'table-empty', '所选日期没有用量记录。');
-    empty.colSpan = 9;
+    empty.colSpan = 8;
     const tr = element('tr');
     tr.append(empty);
     usageSummaryBody.append(tr);
     return;
   }
 
-  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.provider || '').localeCompare(String(b.provider || '')) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.currency || '').localeCompare(String(b.currency || '')));
+  const sorted = [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.provider || '').localeCompare(String(b.provider || '')));
   for (const item of sorted) {
     const row = element('tr');
     row.append(element('td', 'usage-date', item.date || '—'));
-    row.append(element('td', 'usage-provider-cell', item.provider || '未知服务商'));
-    row.append(element('td', 'usage-model', item.model || '未知模型'));
+    const modelCell = element('td');
+    modelCell.append(element('div', 'usage-model', item.model || '未知模型'));
+    if (item.provider) modelCell.append(element('div', 'usage-provider', item.provider));
+    row.append(modelCell);
     const unknown = Number(item.unknown_usage_requests) || 0;
     for (const key of ['input_tokens', 'output_tokens', 'cached_input_tokens']) {
       const count = usageNumber(item[key]);
-      row.append(element('td', count === null ? 'usage-unknown' : 'usage-token-count', count === null ? '未知' : count.toLocaleString()));
+      row.append(element('td', 'usage-token-count', count === null ? (unknown ? '用量未知' : '—') : count.toLocaleString()));
     }
-    const requests = Number(item.requests) || 0;
-    const known = Math.max(0, requests - unknown);
-    row.append(element('td', 'usage-token-count', requests.toLocaleString()));
-    const coverage = requests ? `${(known * 100 / requests).toFixed(1)}%` : '—';
-    const coverageCell = element('td', unknown ? 'usage-unknown' : 'usage-token-count', `${known.toLocaleString()} / ${requests.toLocaleString()} (${coverage})`);
-    if (unknown) coverageCell.append(element('div', 'usage-provider', `${unknown.toLocaleString()} 笔用量未知`));
-    row.append(coverageCell);
-    const cost = usageNumber(item.estimated_cost);
+    row.append(element('td', 'usage-token-count', String(Number(item.requests) || 0)));
+    row.append(element('td', unknown ? 'usage-unknown' : 'usage-token-count', unknown ? `${unknown} 笔用量未知` : '0'));
+    const cost = usageNumber(item.estimated_cost_usd);
     const unpriced = Number(item.unpriced_requests) || 0;
     const costCell = element('td', 'usage-cost-value');
-    costCell.append(element('div', '', cost !== null ? formatUsageCost(cost, item.currency) : (unknown ? '用量未知' : (unpriced ? '价格未设置' : '—'))));
+    costCell.append(element('div', '', cost !== null ? formatUSD(cost) : (unknown ? '用量未知' : (unpriced ? '价格未设置' : '—'))));
     if (unpriced && cost !== null) costCell.append(element('div', 'usage-provider', `${unpriced} 笔价格未设置`));
     row.append(costCell);
     usageSummaryBody.append(row);
@@ -1549,18 +1614,6 @@ function makePriceInput(label, value) {
   return input;
 }
 
-function makeCurrencyInput(label, value) {
-  const input = element('input', 'usage-currency-input');
-  input.type = 'text';
-  input.maxLength = 3;
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  input.setAttribute('aria-label', label);
-  input.placeholder = 'USD';
-  input.value = value || 'USD';
-  return input;
-}
-
 function usagePriceKey(model, provider = '') {
   return `${provider}\u0000${model}`;
 }
@@ -1579,7 +1632,7 @@ function renderUsagePrices(models, prices) {
   const sorted = [...entries.values()].sort((a, b) => a.model.localeCompare(b.model) || a.provider.localeCompare(b.provider));
   if (!sorted.length) {
     const empty = element('td', 'table-empty', '没有可配置单价的模型。');
-    empty.colSpan = 6;
+    empty.colSpan = 5;
     const row = element('tr');
     row.append(empty);
     usagePricesBody.append(row);
@@ -1593,13 +1646,10 @@ function renderUsagePrices(models, prices) {
     name.append(element('div', 'usage-model', model.model));
     if (model.provider) name.append(element('div', 'usage-provider', model.provider));
     row.append(name);
-    const currencyCell = element('td');
-    currencyCell.append(makeCurrencyInput(`${model.model} 计价币种`, price.currency));
-    row.append(currencyCell);
     for (const [label, value] of [
-      ['输入单价（每百万令牌）', price.input_cost_per_1m_tokens],
-      ['输出单价（每百万令牌）', price.output_cost_per_1m_tokens],
-      ['缓存输入单价（每百万令牌）', price.cached_input_cost_per_1m_tokens],
+      ['输入单价（USD / 1K）', price.input_usd_per_1k],
+      ['输出单价（USD / 1K）', price.output_usd_per_1k],
+      ['缓存输入单价（USD / 1K）', price.cached_input_usd_per_1k],
     ]) {
       const cell = element('td');
       cell.append(makePriceInput(`${model.model} ${label}`, value));
@@ -1626,17 +1676,6 @@ async function saveUsagePrice(model, row, button) {
     usageMessage.textContent = '单价必须是大于或等于零的数字，或留空。';
     return;
   }
-  if ((input === null) !== (output === null) || (cached !== null && input === null)) {
-    usageMessage.classList.add('error');
-    usageMessage.textContent = '输入和输出单价请同时填写或同时留空；缓存单价需要先填写输入单价。';
-    return;
-  }
-  const currency = row.querySelector('.usage-currency-input').value.trim().toUpperCase();
-  if ((input !== null || output !== null || cached !== null) && !/^[A-Z]{3}$/.test(currency)) {
-    usageMessage.classList.add('error');
-    usageMessage.textContent = '请输入三个字母的币种代码，例如 USD 或 CNY。';
-    return;
-  }
   button.disabled = true;
   usageMessage.classList.remove('error');
   usageMessage.textContent = `正在保存 ${model.model} 的单价…`;
@@ -1644,10 +1683,10 @@ async function saveUsagePrice(model, row, button) {
     const result = await fetch('/dashboard/api/usage-costs/prices', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ model: model.model, provider: model.provider, currency, input_cost_per_1m_tokens: input, output_cost_per_1m_tokens: output, cached_input_cost_per_1m_tokens: cached }),
+      body: JSON.stringify({ model: model.model, provider: model.provider, input_usd_per_1k: input, output_usd_per_1k: output, cached_input_usd_per_1k: cached }),
     });
     if (!result.ok) throw new Error(await responseError(result, '保存模型单价失败'));
-    usageMessage.textContent = `已保存 ${model.model} 的未来单价；历史费用仍按请求发生时保存的单价计算。`;
+    usageMessage.textContent = `已保存 ${model.model} 的单价，所选日期账单已按当前价格重新估算。`;
     await loadUsageCosts();
   } catch (error) {
     usageMessage.classList.add('error');
@@ -1670,28 +1709,25 @@ async function loadUsageCosts() {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const monthFrom = `${today.slice(0, 7)}-01`;
-    const modelsPromise = fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } });
     const [selected, month, routeResult] = await Promise.all([
       getUsageCosts(from, to),
       from === monthFrom && to === today ? getUsageCosts(from, to) : getUsageCosts(monthFrom, today),
-      modelsPromise,
+      fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } }),
     ]);
     const routePayload = routeResult.ok ? await routeResult.json() : { models: [] };
-    const models = Array.isArray(routePayload.models) ? routePayload.models : [];
-    renderUsageFilters(models, Array.isArray(selected.days) ? selected.days : []);
     const selectedRows = Array.isArray(selected.days) ? selected.days : [];
     const monthRows = Array.isArray(month.days) ? month.days : [];
     renderUsageSummary(selectedRows, monthRows, today);
     renderUsageRows(selectedRows);
-    renderUsagePrices(models, Array.isArray(selected.prices) ? selected.prices : []);
-    document.querySelector('#usage-pricing-basis').textContent = selected.pricing_basis || '费用按请求发生时保存的单价计算；当前修改的单价只用于后续请求。缓存单价留空时按输入单价计。';
-    usageMessage.textContent = selectedRows.length ? `已读取 ${selectedRows.length} 条按日、按服务商、模型和币种汇总记录。` : '所选筛选条件下暂无用量记录。';
+    renderUsagePrices(Array.isArray(routePayload.models) ? routePayload.models : [], Array.isArray(selected.prices) ? selected.prices : []);
+    document.querySelector('#usage-pricing-basis').textContent = selected.pricing_basis || '费用按当前填写的单价回算；缓存单价留空时按输入单价计。';
+    usageMessage.textContent = selectedRows.length ? `已读取 ${selectedRows.length} 条按日、按模型汇总记录。` : '所选日期暂无用量记录。';
   } catch (error) {
     usageMessage.classList.add('error');
     usageMessage.textContent = error.message || '读取用量账单失败。';
     usageSummaryBody.replaceChildren();
     const empty = element('td', 'table-empty', '账单暂时无法读取，请刷新重试。');
-    empty.colSpan = 9;
+    empty.colSpan = 8;
     const row = element('tr');
     row.append(empty);
     usageSummaryBody.append(row);
@@ -1715,7 +1751,6 @@ function setChatStatus(message, isError = false) {
 }
 
 function appendResponse(text) {
-  playgroundAnswer += text;
   const placeholder = response.querySelector('.response-placeholder');
   if (placeholder) placeholder.remove();
   response.append(document.createTextNode(text));
@@ -1775,22 +1810,15 @@ async function sendMessage(event) {
   event.preventDefault();
   const request = currentChatRequest();
   if (!request) return;
-  const submittedImage = attachedImage && !attachedImage.sent ? attachedImage : null;
-  playgroundMessages.push(request.messages.at(-1));
-  if (attachedImage) attachedImage.sent = true;
-  playgroundAnswer = '';
+  const submittedImage = attachedImage;
 
   const startedAt = performance.now();
-  playgroundController = new AbortController();
   sendButton.disabled = true;
-  newPlaygroundChatButton.disabled = true;
-  attachImageButton.disabled = true;
-  removeImageButton.disabled = true;
-  setChatStatus('正在等待模型回答…');
+  setChatStatus('Waiting for model…');
   response.replaceChildren();
   appendSubmittedImage(submittedImage);
-  response.append(element('span', 'response-placeholder', '正在等待模型回答…'));
-  responseModel.textContent = `模型 ${request.model}`;
+  response.append(element('span', 'response-placeholder', 'Waiting for response…'));
+  responseModel.textContent = `Model ${request.model}`;
   responseMeta.textContent = '';
   responseTime.textContent = '';
   responseErrorPanel.textContent = '';
@@ -1802,7 +1830,6 @@ async function sendMessage(event) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify(request),
-      signal: playgroundController.signal,
     });
     if (!result.ok) {
       const detail = await result.text();
@@ -1817,48 +1844,23 @@ async function sendMessage(event) {
       if (typeof content === 'string') appendResponse(content);
       if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
     }
-    if (playgroundAnswer) playgroundMessages.push({ role: 'assistant', content: playgroundAnswer });
-    responseTime.textContent = `耗时 ${formatElapsed(performance.now() - startedAt)}`;
-    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', '模型没有返回文字。'));
-    setChatStatus('回答完成，可继续追问。');
+    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
+    if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', 'The model returned no text.'));
+    setChatStatus('Response complete');
     await loadRequests();
   } catch (error) {
-    responseTime.textContent = `耗时 ${formatElapsed(performance.now() - startedAt)}`;
+    responseTime.textContent = `Elapsed ${formatElapsed(performance.now() - startedAt)}`;
     response.replaceChildren();
     appendSubmittedImage(submittedImage);
-    response.append(element('span', 'response-placeholder', '请求失败，请查看上方错误信息。'));
-    responseErrorPanel.textContent = error.message || '请求未能完成。';
+    response.append(element('span', 'response-placeholder', 'The request failed. See the error above.'));
+    responseErrorPanel.textContent = error.message || 'The request could not be completed.';
     responseErrorPanel.hidden = false;
-    setChatStatus('请求失败。', true);
+    setChatStatus('Request failed', true);
     console.error('Chat request failed:', error);
     await loadRequests();
   } finally {
-    playgroundController = null;
-    newPlaygroundChatButton.disabled = false;
-    updateCopyRequestButton();
+    sendButton.disabled = false;
   }
-}
-
-function newPlaygroundChat() {
-  imageReadVersion++;
-  imageReading = false;
-  attachedImage = null;
-  playgroundMessages = [];
-  playgroundController = null;
-  promptInput.value = '';
-  imageFileInput.value = '';
-  imagePreviewImg.removeAttribute('src');
-  imageName.textContent = '';
-  imagePreview.hidden = true;
-  response.replaceChildren(element('span', 'response-placeholder', '模型回答会显示在这里。'));
-  responseModel.textContent = '';
-  responseMeta.textContent = '';
-  responseTime.textContent = '';
-  responseErrorPanel.textContent = '';
-  responseErrorPanel.hidden = true;
-  updateImagePreview();
-  setChatStatus('已新建对话');
-  updateCopyRequestButton();
 }
 
 function promptTemplateRequest(path, method = 'GET', body) {
@@ -2485,6 +2487,14 @@ document.querySelector('#refresh-batches').addEventListener('click', loadPromptB
 document.querySelector('#usage-refresh').addEventListener('click', loadUsageCosts);
 document.querySelector('#usage-apply').addEventListener('click', loadUsageCosts);
 document.querySelector('#usage-export').addEventListener('click', exportUsageCSV);
+audioTranscriptionForm.addEventListener('submit', transcribeAudio);
+audioTranscriptionFile.addEventListener('change', handleAudioTranscriptionFileChange);
+audioTranscriptionModel.addEventListener('change', updateAudioTranscriptionControls);
+audioTranscriptionCopy.addEventListener('click', copyAudioTranscription);
+audioTranscriptionDownload.addEventListener('click', downloadAudioTranscription);
+window.addEventListener('pagehide', () => {
+  if (audioPreviewURL) URL.revokeObjectURL(audioPreviewURL);
+});
 batchFileInput.addEventListener('change', handleBatchFileChange);
 batchPromptColumn.addEventListener('change', previewBatchFile);
 batchIDColumn.addEventListener('change', previewBatchFile);
@@ -2501,12 +2511,12 @@ streamMode.addEventListener('change', updateCopyRequestButton);
 imageFileInput.addEventListener('change', () => setAttachedImage(imageFileInput.files?.[0]));
 attachImageButton.addEventListener('click', () => imageFileInput.click());
 removeImageButton.addEventListener('click', () => {
-  if (playgroundController) return;
   imageReadVersion++;
-  newPlaygroundChat();
-  setChatStatus('已移除图片并新建对话');
+  attachedImage = null;
+  imageFileInput.value = '';
+  updateImagePreview();
+  setChatStatus('Image removed');
 });
-newPlaygroundChatButton.addEventListener('click', newPlaygroundChat);
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);

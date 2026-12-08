@@ -109,10 +109,6 @@ func TestStreamPlaygroundIsMountedAtGatewayRoot(t *testing.T) {
 		{path: "/stream-playground/", contentType: "text/html"},
 		{path: "/stream-playground/app.js", contentType: "text/javascript"},
 		{path: "/stream-playground/app.css", contentType: "text/css"},
-		{path: "/vision-playground", contentType: "text/html"},
-		{path: "/vision-playground/", contentType: "text/html"},
-		{path: "/vision-playground/app.js", contentType: "text/javascript"},
-		{path: "/vision-playground/app.css", contentType: "text/css"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			response, err := http.Get(server.URL + test.path)
@@ -198,58 +194,6 @@ func TestVisionImageContentPassesThroughAndStreamsText(t *testing.T) {
 	}
 	if len(models.Data) != 1 || models.Data[0].ID != "local" || !models.Data[0].Capabilities.Vision {
 		t.Fatalf("configured model capabilities = %+v", models.Data)
-	}
-}
-
-func TestVisionRoutingChecksHistoryAndSkipsTextFallback(t *testing.T) {
-	var textCalls atomic.Int32
-	var visionCalls atomic.Int32
-	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "暂时不可用", http.StatusServiceUnavailable)
-	}))
-	defer unavailable.Close()
-	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		textCalls.Add(1)
-		writeTestCompletion(w, "文字回答")
-	}))
-	defer text.Close()
-	vision := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		visionCalls.Add(1)
-		writeTestCompletion(w, "图片回答")
-	}))
-	defer vision.Close()
-	config := Config{
-		Providers: []Provider{
-			{Name: "first", BaseURL: unavailable.URL + "/v1", Models: []ModelConfig{{Alias: "image", Model: "first", Capabilities: provider_health.Capabilities{Vision: true}}}},
-			{Name: "text", BaseURL: text.URL + "/v1", Models: []ModelConfig{{Alias: "image", Model: "text"}, {Alias: "text", Model: "text"}}},
-			{Name: "vision", BaseURL: vision.URL + "/v1", Models: []ModelConfig{{Alias: "image", Model: "last", Capabilities: provider_health.Capabilities{Vision: true}}}},
-		},
-		RoutingProfiles: []routingpolicies.Profile{{Name: "fallback", ModelPriorities: []string{"image"}}},
-	}
-	server := httptest.NewServer(New(config))
-	defer server.Close()
-	const history = `[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8="}}]},{"role":"assistant","content":"上一轮回答"},{"role":"user","content":"继续描述同一张图"}]`
-	for _, test := range []struct {
-		body   string
-		status int
-		answer string
-	}{
-		{body: `{"model":"image","router_profile":"fallback","messages":` + history + `}`, status: http.StatusOK, answer: "图片回答"},
-		{body: `{"model":"text","messages":` + history + `}`, status: http.StatusBadRequest, answer: "未配置图片能力"},
-		{body: `{"model":"text","messages":[{"role":"user","content":"新对话"}]}`, status: http.StatusOK, answer: "文字回答"},
-	} {
-		response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(test.body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(response.Body)
-		response.Body.Close()
-		if response.StatusCode != test.status || !strings.Contains(string(body), test.answer) {
-			t.Fatalf("response=%d %s", response.StatusCode, body)
-		}
-	}
-	if textCalls.Load() != 1 || visionCalls.Load() != 1 {
-		t.Fatalf("upstream calls text=%d vision=%d", textCalls.Load(), visionCalls.Load())
 	}
 }
 

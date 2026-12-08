@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
@@ -28,7 +29,6 @@ import (
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
-	visionplayground "github.com/zhyzx35607/llm-router-gateway/gateway/vision_playground"
 )
 
 //go:embed web/*
@@ -105,43 +105,41 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 }
 
 type RequestRecord struct {
-	ID               string             `json:"id"`
-	CreatedAt        string             `json:"created_at"`
-	RequestedModel   string             `json:"requested_model,omitempty"`
-	Profile          string             `json:"profile,omitempty"`
-	Model            string             `json:"model"`
-	Provider         string             `json:"provider"`
-	Upstream         string             `json:"upstream"`
-	UpstreamModel    string             `json:"upstream_model"`
-	LatencyMS        int64              `json:"latency_ms"`
-	Currency         string             `json:"currency,omitempty"`
-	EstimatedCost    *float64           `json:"estimated_cost,omitempty"`
-	EstimatedCostUSD *float64           `json:"estimated_cost_usd,omitempty"`
-	PriceSnapshot    *usage_costs.Price `json:"-"`
-	Fallback         bool               `json:"fallback"`
-	StatusCode       int                `json:"status_code"`
-	Usage            *Usage             `json:"usage"`
-	Content          string             `json:"content"`
-	Status           string             `json:"status"`
+	ID               string   `json:"id"`
+	CreatedAt        string   `json:"created_at"`
+	RequestedModel   string   `json:"requested_model,omitempty"`
+	Profile          string   `json:"profile,omitempty"`
+	Model            string   `json:"model"`
+	Provider         string   `json:"provider"`
+	Upstream         string   `json:"upstream"`
+	UpstreamModel    string   `json:"upstream_model"`
+	LatencyMS        int64    `json:"latency_ms"`
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd"`
+	Fallback         bool     `json:"fallback"`
+	StatusCode       int      `json:"status_code"`
+	Usage            *Usage   `json:"usage"`
+	Content          string   `json:"content"`
+	Status           string   `json:"status"`
 }
 
 type Gateway struct {
-	modelByProvider  map[string]map[string]Model
-	modelList        []Model
-	presets          *model_presets.Store
-	chats            *chat_workspace.Store
-	promptBatches    *prompt_batches.Store
-	promptTemplates  *prompt_templates.Store
-	usageCosts       *usage_costs.Store
-	previewProviders []route_preview.Provider
-	routingProfiles  []routingpolicies.Profile
-	client           *http.Client
-	mu               sync.RWMutex
-	recent           []RequestRecord
-	healthProviders  []provider_health.Provider
-	healthCheckMu    sync.Mutex
-	healthMu         sync.RWMutex
-	healthReport     *provider_health.Report
+	audioTranscription http.Handler
+	modelByProvider    map[string]map[string]Model
+	modelList          []Model
+	presets            *model_presets.Store
+	chats              *chat_workspace.Store
+	promptBatches      *prompt_batches.Store
+	promptTemplates    *prompt_templates.Store
+	usageCosts         *usage_costs.Store
+	previewProviders   []route_preview.Provider
+	routingProfiles    []routingpolicies.Profile
+	client             *http.Client
+	mu                 sync.RWMutex
+	recent             []RequestRecord
+	healthProviders    []provider_health.Provider
+	healthCheckMu      sync.Mutex
+	healthMu           sync.RWMutex
+	healthReport       *provider_health.Report
 }
 
 func New(config Config) *Gateway {
@@ -187,7 +185,7 @@ func New(config Config) *Gateway {
 		healthProviders = append(healthProviders, healthProvider)
 		previewProviders = append(previewProviders, previewProvider)
 	}
-	return &Gateway{
+	gateway := &Gateway{
 		modelByProvider:  byProvider,
 		modelList:        models,
 		presets:          config.PresetStore,
@@ -200,14 +198,12 @@ func New(config Config) *Gateway {
 		client:           &http.Client{},
 		healthProviders:  healthProviders,
 	}
+	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
+	return gateway
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/vision-playground" || strings.HasPrefix(r.URL.Path, "/vision-playground/"):
-		pageRequest := r.Clone(r.Context())
-		pageRequest.URL.Path = "/stream-playground" + strings.TrimPrefix(r.URL.Path, "/vision-playground")
-		streamplayground.NewHandler().ServeHTTP(w, pageRequest)
 	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
 		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
@@ -237,6 +233,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handlePromptBatches(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
 		g.handleModels(w)
+	case r.URL.Path == "/v1/audio/transcriptions":
+		g.audioTranscription.ServeHTTP(w, r)
 	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
 		g.handleChat(w, r)
 	case r.URL.Path == "/api/requests" && r.Method == http.MethodGet:
@@ -250,6 +248,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.handleDashboard(w, r)
 	}
+}
+
+func (g *Gateway) resolveAudioModels(r *http.Request, alias string) ([]audio_transcription.Model, error) {
+	routes, err := g.routesForRequest(strings.TrimSpace(r.Header.Get("X-Router-Profile")), alias)
+	if err != nil {
+		return nil, err
+	}
+	models := make([]audio_transcription.Model, 0, len(routes))
+	for _, route := range routes {
+		models = append(models, audio_transcription.Model{
+			UpstreamModel: route.Model,
+			BaseURL:       route.Provider.BaseURL, APIKey: route.Provider.APIKey,
+		})
+	}
+	return models, nil
 }
 
 type modelCompareOption struct {
@@ -704,38 +717,21 @@ func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 }
 
-const usagePricingBasis = "单价按每百万令牌填写，币种由你指定。每条历史请求使用发生时保存的单价和币种，不做汇率换算；缓存输入单价未填写时按普通输入单价计算。上游未返回缓存令牌数时，已知输入令牌按普通输入单价估算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。旧记录没有发生时价格快照时显示未配置价格。"
+const usagePricingBasis = "所有费用均以 USD 估算，按当前保存的每千令牌单价回算所选日期；缓存输入单价未填写时按普通输入单价计算。上游未返回缓存令牌数时，已知输入令牌按普通输入单价估算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。"
 
 func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
-	provider, model := r.URL.Query().Get("provider"), r.URL.Query().Get("model")
-	rows, err := g.usageCosts.FilteredSummary(from, to, provider, model)
+	rows, err := g.usageCosts.Summary(from, to)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"currency":      "USD",
 		"pricing_basis": usagePricingBasis,
 		"prices":        g.usagePriceList(),
-		"currencies":    usageCurrencies(g.usageCosts.Prices()),
 		"days":          rows,
 	})
-}
-
-func usageCurrencies(prices []usage_costs.Price) []string {
-	seen := map[string]bool{}
-	for _, price := range prices {
-		currency := strings.ToUpper(strings.TrimSpace(price.Currency))
-		if currency != "" {
-			seen[currency] = true
-		}
-	}
-	result := make([]string, 0, len(seen))
-	for currency := range seen {
-		result = append(result, currency)
-	}
-	sort.Strings(result)
-	return result
 }
 
 func (g *Gateway) usagePriceList() []usage_costs.Price {
@@ -800,15 +796,15 @@ func (g *Gateway) handleUsageCostPrices(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "模型未配置"})
 		return
 	}
-	if (price.InputCostPer1MTokens == nil) != (price.OutputCostPer1MTokens == nil) {
+	if (price.InputUSDPer1K == nil) != (price.OutputUSDPer1K == nil) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "输入和输出单价必须同时填写，或同时留空以清除价格"})
 		return
 	}
-	if price.InputCostPer1MTokens == nil && price.CachedInputCostPer1MTokens != nil {
+	if price.InputUSDPer1K == nil && price.CachedInputUSDPer1K != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "填写缓存单价前请先填写输入和输出单价"})
 		return
 	}
-	for _, rate := range []*float64{price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens} {
+	for _, rate := range []*float64{price.InputUSDPer1K, price.OutputUSDPer1K, price.CachedInputUSDPer1K} {
 		if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "单价必须是有限的非负数字。"})
 			return
@@ -822,7 +818,7 @@ func (g *Gateway) handleUsageCostPrices(w http.ResponseWriter, r *http.Request) 
 }
 
 func (g *Gateway) handleUsageCostsExport(w http.ResponseWriter, r *http.Request) {
-	rows, err := g.usageCosts.FilteredSummary(r.URL.Query().Get("from"), r.URL.Query().Get("to"), r.URL.Query().Get("provider"), r.URL.Query().Get("model"))
+	rows, err := g.usageCosts.Summary(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
 		return
@@ -881,12 +877,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		var sizeError *http.MaxBytesError
-		if errors.As(err, &sizeError) {
-			http.Error(w, "完整请求不能超过 8 MiB，请缩小图片或新建对话", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "请求内容读取失败", http.StatusBadRequest)
+		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	var input map[string]json.RawMessage
@@ -942,24 +933,6 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-	}
-	hasImages, err := visionplayground.CheckMessages(input["messages"])
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if hasImages {
-		if !routes[0].Capabilities.Vision {
-			http.Error(w, fmt.Sprintf("模型 %q 未配置图片能力，请选择已配置 capabilities.vision 为 true 的视觉模型", routes[0].Alias), http.StatusBadRequest)
-			return
-		}
-		visionRoutes := make([]Model, 0, len(routes))
-		for _, model := range routes {
-			if model.Capabilities.Vision {
-				visionRoutes = append(visionRoutes, model)
-			}
-		}
-		routes = visionRoutes
 	}
 	var stream bool
 	_ = json.Unmarshal(input["stream"], &stream)
@@ -1075,12 +1048,8 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 		status = "failed"
 	}
 	record := g.newRecord(route, status, response.StatusCode, result.Usage, content, time.Since(started))
-	if record.EstimatedCost != nil {
-		w.Header().Set("X-Estimated-Cost", strconv.FormatFloat(*record.EstimatedCost, 'f', -1, 64))
-		w.Header().Set("X-Estimated-Cost-Currency", record.Currency)
-		if record.Currency == "USD" {
-			w.Header().Set("X-Estimated-Cost-USD", strconv.FormatFloat(*record.EstimatedCost, 'f', -1, 64))
-		}
+	if record.EstimatedCostUSD != nil {
+		w.Header().Set("X-Estimated-Cost-USD", strconv.FormatFloat(*record.EstimatedCostUSD, 'f', -1, 64))
 	}
 	g.addRecord(record)
 	copyResponseHeaders(w.Header(), response.Header)
@@ -1152,39 +1121,28 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		content = string([]rune(content)[:12000])
 	}
 	model := route.Model
-	var priceSnapshot *usage_costs.Price
-	if price, ok := g.usageCosts.PriceFor(model.Provider.Name, model.Alias); ok {
-		priceSnapshot = &price
-	}
-	var normalizedUsage *usage_costs.Usage
-	if usage != nil {
-		normalizedUsage = &usage_costs.Usage{}
-		if usage.inputKnown {
-			value := int64(usage.PromptTokens)
-			normalizedUsage.InputTokens = &value
+	var estimatedCost *float64
+	if usage != nil && usage.inputKnown && usage.outputKnown {
+		if inputRate, outputRate, cachedInputRate, configured := modelCosts(model); configured {
+			cached := 0
+			if usage.CachedTokens != nil {
+				cached = *usage.CachedTokens
+			}
+			if usage.PromptTokens >= 0 && usage.CompletionTokens >= 0 && cached >= 0 && cached <= usage.PromptTokens {
+				inputCost := float64(usage.PromptTokens-cached) * inputRate
+				if cachedInputRate == nil {
+					inputCost += float64(cached) * inputRate
+				} else {
+					inputCost += float64(cached) * *cachedInputRate
+				}
+				cost := (inputCost + float64(usage.CompletionTokens)*outputRate) / 1000
+				estimatedCost = &cost
+			}
 		}
-		if usage.outputKnown {
-			value := int64(usage.CompletionTokens)
-			normalizedUsage.OutputTokens = &value
-		}
-		if usage.CachedTokens != nil {
-			value := int64(*usage.CachedTokens)
-			normalizedUsage.CachedInputTokens = &value
-		}
 	}
-	estimatedCost := usage_costs.EstimateCost(normalizedUsage, priceSnapshot)
-	currency := ""
-	if priceSnapshot != nil {
-		currency = priceSnapshot.Currency
-	}
-	var estimatedCostUSD *float64
-	if currency == "USD" {
-		estimatedCostUSD = estimatedCost
-	}
-	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	return RequestRecord{
 		ID:               fmt.Sprintf("%d", time.Now().UnixNano()),
-		CreatedAt:        createdAt,
+		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
 		RequestedModel:   route.RequestedModel,
 		Profile:          route.Profile,
 		Model:            model.Alias,
@@ -1192,16 +1150,22 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		Upstream:         displayUpstream(model.Provider),
 		UpstreamModel:    model.Model,
 		LatencyMS:        latency.Milliseconds(),
-		Currency:         currency,
-		EstimatedCost:    estimatedCost,
-		EstimatedCostUSD: estimatedCostUSD,
-		PriceSnapshot:    priceSnapshot,
+		EstimatedCostUSD: estimatedCost,
 		Fallback:         route.Fallback,
 		StatusCode:       statusCode,
 		Usage:            usage,
 		Content:          content,
 		Status:           status,
 	}
+}
+
+func modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {
+	for _, modelConfig := range model.Provider.Models {
+		if modelConfig.Alias == model.Alias && modelConfig.InputCostPer1KTokens != nil && modelConfig.OutputCostPer1KTokens != nil {
+			return *modelConfig.InputCostPer1KTokens, *modelConfig.OutputCostPer1KTokens, modelConfig.CachedInputCostPer1KTokens, true
+		}
+	}
+	return 0, 0, nil, false
 }
 
 func (g *Gateway) addRecord(record RequestRecord) {
@@ -1223,7 +1187,7 @@ func (g *Gateway) addRecord(record RequestRecord) {
 	}
 	if err := g.usageCosts.Append(usage_costs.Record{
 		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
-		Provider: record.Provider, Usage: usage, PriceSnapshot: record.PriceSnapshot, CapturePriceSnapshot: true,
+		Provider: record.Provider, Usage: usage,
 	}); err != nil {
 		log.Printf("persist usage-cost record: %v", err)
 	}

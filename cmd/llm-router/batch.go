@@ -24,26 +24,20 @@ const batchResponseLimit = 8 << 20
 
 func runBatch(args []string) error {
 	flags := flag.NewFlagSet("batch", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	inputPath := flags.String("input", "", "输入 CSV 文件")
+	inputPath := flags.String("input", "", "包含输入行的 CSV 文件")
 	model := flags.String("model", "", "网关中已配置的模型别名")
-	promptColumn := flags.String("prompt-column", "", "包含提示词的 CSV 列名")
-	idColumn := flags.String("id-column", "", "可选的 CSV 行标识列名")
+	promptColumn := flags.String("prompt-column", "", "CSV 中包含提示词的列名")
+	idColumn := flags.String("id-column", "", "可选的 CSV 标识列名")
 	baseURL := flags.String("url", "http://127.0.0.1:8080", "运行中的 llm-router 地址")
 	csvOutput := flags.String("csv-out", "answers.csv", "CSV 结果文件")
 	jsonlOutput := flags.String("jsonl-out", "answers.jsonl", "JSONL 结果文件")
-	rerun := flags.Bool("rerun-unsuccessful", false, "仅重跑之前导出中明确选定的失败行")
-	previousPath := flags.String("previous", "", "与 --rerun-unsuccessful 配合使用的上一份批次 CSV")
-	selected := flags.String("select", "", "要重跑的逗号分隔标识；未映射标识列时使用行号")
+	rerun := flags.Bool("rerun-unsuccessful", false, "仅重试上次导出中明确选中的失败行")
+	previousPath := flags.String("previous", "", "与 --rerun-unsuccessful 配合使用的上次 CSV 导出文件")
+	selected := flags.String("select", "", "要重试的逗号分隔标识；未映射标识列时使用行号")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "用法：llm-router batch --input 输入.csv --model 模型别名 --prompt-column 列名 [选项]")
-		flags.VisitAll(func(item *flag.Flag) {
-			defaultValue := ""
-			if item.DefValue != "" {
-				defaultValue = fmt.Sprintf("（默认值：%q）", item.DefValue)
-			}
-			fmt.Fprintf(flags.Output(), "  --%s：%s %s\n", item.Name, item.Usage, defaultValue)
-		})
+		fmt.Fprintln(flags.Output(), "用法：llm-router batch --input 提示词.csv --model 模型别名 --prompt-column 提示词列 [选项]")
+		fmt.Fprintln(flags.Output(), "将 CSV 中的提示词发送到本地网关，并保存 CSV 与 JSONL 结果。")
+		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

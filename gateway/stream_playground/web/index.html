@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>视觉与流式调试台 · LLM 路由网关</title>
+    <title>流式调试台 · LLM 路由网关</title>
     <link rel="stylesheet" href="/stream-playground/app.css">
     <script src="/stream-playground/app.js" defer></script>
   </head>
@@ -13,7 +13,7 @@
       <header class="topbar">
         <a class="brand" href="/#playground" aria-label="返回网关仪表盘">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>LLM<span class="brand-light"> / 路由网关</span></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
         </a>
         <a class="dashboard-link" href="/#playground">返回网关仪表盘 <span aria-hidden="true">↗</span></a>
       </header>
@@ -21,8 +21,8 @@
       <section class="intro">
         <div>
           <p class="eyebrow">真实网关请求 · 实时输出</p>
-          <h1>视觉与流式调试台</h1>
-          <p class="intro-copy">选择支持图片的模型，上传本地图片并提问。回答逐段显示，后续问题会带上同一张图片和对话历史。</p>
+          <h1>流式调试台</h1>
+          <p class="intro-copy">选择网关中已配置的模型，观察回答逐段生成，并核对首字延迟、耗时与服务端用量。</p>
         </div>
         <div class="endpoint-card">
           <span class="endpoint-label">聊天接口</span>
@@ -49,40 +49,28 @@
             <button id="refresh-models" class="icon-button" type="button" aria-label="重新读取模型" title="重新读取模型">↻</button>
           </div>
           <p id="model-status" class="subtle" role="status" aria-live="polite">正在读取 `/v1/models`…</p>
-          <p id="model-capability" class="subtle" role="status" aria-live="polite"></p>
         </div>
 
         <div id="conversation" class="conversation" aria-live="polite" aria-label="对话内容">
           <div id="conversation-empty" class="empty-state">
             <span class="empty-glyph" aria-hidden="true">✳</span>
-            <strong>上传图片，直接向模型提问</strong>
-            <span>也可只输入文字。新建对话会清除图片和历史。</span>
+            <strong>开始一次真实流式请求</strong>
+            <span>回答会随着模型生成逐段显示。后续问题会带上本次对话历史。</span>
           </div>
         </div>
 
         <form id="message-form" class="composer">
-          <div class="image-picker-row">
-            <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
-            <button id="attach-image" class="quiet-button" type="button">选择图片</button>
-            <span class="image-hint">PNG、JPEG、GIF、WebP · 单张不超过 5 MiB</span>
-          </div>
-          <div id="image-preview" class="image-preview" hidden>
-            <img id="image-preview-img" alt="已选择图片的缩略图">
-            <span id="image-name" class="image-name"></span>
-            <button id="remove-image" class="quiet-button" type="button">移除图片</button>
-          </div>
           <label for="prompt">你的问题</label>
           <textarea id="prompt" rows="3" placeholder="输入问题，按 Ctrl 或 ⌘ + Enter 发送" required></textarea>
           <div class="composer-footer">
             <span id="request-status" class="request-status" role="status" aria-live="polite">准备就绪</span>
             <div class="composer-actions">
               <button id="copy-curl" class="quiet-button" type="button" disabled>复制 curl</button>
-              <button id="export-request" class="quiet-button" type="button" disabled>导出请求 JSON</button>
               <button id="stop-generation" class="stop-button" type="button" hidden>停止生成</button>
               <button id="send-message" class="send-button" type="submit" disabled>发送问题 <span aria-hidden="true">↗</span></button>
             </div>
           </div>
-          <p class="composer-help">复制的 curl 可直接在终端执行，图片以 Base64 data URL 放入 image_url。请求示例与导出仅包含模型和对话内容。</p>
+          <p class="composer-help">curl 请求指向当前网关地址，并使用和调试台相同的流式对话内容。</p>
         </form>
       </section>
 

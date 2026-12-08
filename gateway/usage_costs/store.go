@@ -25,66 +25,21 @@ type Usage struct {
 
 // Record is the billing-relevant part of a completed gateway request.
 type Record struct {
-	ID            string `json:"id"`
-	CreatedAt     string `json:"created_at"`
-	Model         string `json:"model"`
-	Provider      string `json:"provider,omitempty"`
-	Usage         *Usage `json:"usage"`
-	PriceSnapshot *Price `json:"price_snapshot,omitempty"`
-	// CapturePriceSnapshot lets live gateway requests persist an explicit
-	// unpriced state when no price existed at completion time.
-	CapturePriceSnapshot bool `json:"-"`
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
+	Model     string `json:"model"`
+	Provider  string `json:"provider,omitempty"`
+	Usage     *Usage `json:"usage"`
 }
 
-// Price rates use the named currency per 1,000,000 tokens. A missing cached
-// rate uses the input rate; input and output rates must both be present before
-// a cost is known.
+// Price rates are USD per 1,000 tokens. A missing cached rate uses the input
+// rate; input and output rates must both be present before a cost is known.
 type Price struct {
-	Model                      string   `json:"model"`
-	Provider                   string   `json:"provider,omitempty"`
-	Currency                   string   `json:"currency"`
-	InputCostPer1MTokens       *float64 `json:"input_cost_per_1m_tokens"`
-	OutputCostPer1MTokens      *float64 `json:"output_cost_per_1m_tokens"`
-	CachedInputCostPer1MTokens *float64 `json:"cached_input_cost_per_1m_tokens,omitempty"`
-}
-
-// UnmarshalJSON reads the old USD-per-1K fields so existing installations can
-// migrate their saved prices without changing their effective rate.
-func (p *Price) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Model                      string   `json:"model"`
-		Provider                   string   `json:"provider"`
-		Currency                   string   `json:"currency"`
-		InputCostPer1MTokens       *float64 `json:"input_cost_per_1m_tokens"`
-		OutputCostPer1MTokens      *float64 `json:"output_cost_per_1m_tokens"`
-		CachedInputCostPer1MTokens *float64 `json:"cached_input_cost_per_1m_tokens"`
-		InputUSDPer1K              *float64 `json:"input_usd_per_1k"`
-		OutputUSDPer1K             *float64 `json:"output_usd_per_1k"`
-		CachedInputUSDPer1K        *float64 `json:"cached_input_usd_per_1k"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	p.Model, p.Provider, p.Currency = raw.Model, raw.Provider, normalizeCurrency(raw.Currency)
-	p.InputCostPer1MTokens = raw.InputCostPer1MTokens
-	p.OutputCostPer1MTokens = raw.OutputCostPer1MTokens
-	p.CachedInputCostPer1MTokens = raw.CachedInputCostPer1MTokens
-	if p.Currency == "" {
-		p.Currency = "USD"
-	}
-	if p.InputCostPer1MTokens == nil && raw.InputUSDPer1K != nil {
-		converted := *raw.InputUSDPer1K * 1000
-		p.InputCostPer1MTokens = &converted
-	}
-	if p.OutputCostPer1MTokens == nil && raw.OutputUSDPer1K != nil {
-		converted := *raw.OutputUSDPer1K * 1000
-		p.OutputCostPer1MTokens = &converted
-	}
-	if p.CachedInputCostPer1MTokens == nil && raw.CachedInputUSDPer1K != nil {
-		converted := *raw.CachedInputUSDPer1K * 1000
-		p.CachedInputCostPer1MTokens = &converted
-	}
-	return nil
+	Model               string   `json:"model"`
+	Provider            string   `json:"provider,omitempty"`
+	InputUSDPer1K       *float64 `json:"input_usd_per_1k"`
+	OutputUSDPer1K      *float64 `json:"output_usd_per_1k"`
+	CachedInputUSDPer1K *float64 `json:"cached_input_usd_per_1k,omitempty"`
 }
 
 // DailyModel is a daily rollup. Nil token or cost values mean unavailable,
@@ -93,13 +48,11 @@ type DailyModel struct {
 	Date                 string   `json:"date"`
 	Provider             string   `json:"provider,omitempty"`
 	Model                string   `json:"model"`
-	Currency             string   `json:"currency"`
 	Requests             int      `json:"requests"`
 	InputTokens          *int64   `json:"input_tokens"`
 	OutputTokens         *int64   `json:"output_tokens"`
 	CachedInputTokens    *int64   `json:"cached_input_tokens"`
-	EstimatedCost        *float64 `json:"estimated_cost"`
-	EstimatedCostUSD     *float64 `json:"estimated_cost_usd,omitempty"`
+	EstimatedCostUSD     *float64 `json:"estimated_cost_usd"`
 	UnknownUsageRequests int      `json:"unknown_usage_requests"`
 	UnpricedRequests     int      `json:"unpriced_requests"`
 }
@@ -185,22 +138,12 @@ func (s *Store) Append(record Record) error {
 		return fmt.Errorf("usage record has invalid created_at: %w", err)
 	}
 	record = cloneRecord(record)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if record.PriceSnapshot == nil && !record.CapturePriceSnapshot {
-		price, ok := s.prices[priceKey(record.Provider, record.Model)]
-		if !ok && record.Provider != "" {
-			price, ok = s.prices[priceKey("", record.Model)]
-		}
-		if ok {
-			price = clonePrice(price)
-			record.PriceSnapshot = &price
-		}
-	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode usage record: %w", err)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.log != nil {
 		if _, err := s.log.Write(append(data, '\n')); err != nil {
 			return fmt.Errorf("write usage record: %w", err)
@@ -232,17 +175,10 @@ func (s *Store) Prices() []Price {
 func (s *Store) SetPrice(price Price) error {
 	price.Model = strings.TrimSpace(price.Model)
 	price.Provider = strings.TrimSpace(price.Provider)
-	price.Currency = normalizeCurrency(price.Currency)
 	if price.Model == "" {
 		return errors.New("price requires a model")
 	}
-	if price.Currency == "" {
-		price.Currency = "USD"
-	}
-	if !validCurrency(price.Currency) {
-		return errors.New("currency must be a three-letter code such as USD or CNY")
-	}
-	for _, rate := range []*float64{price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens} {
+	for _, rate := range []*float64{price.InputUSDPer1K, price.OutputUSDPer1K, price.CachedInputUSDPer1K} {
 		if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
 			return errors.New("token prices must be finite and non-negative")
 		}
@@ -255,7 +191,7 @@ func (s *Store) SetPrice(price Price) error {
 		updated[key] = current
 	}
 	key := priceKey(price.Provider, price.Model)
-	if price.InputCostPer1MTokens == nil && price.OutputCostPer1MTokens == nil && price.CachedInputCostPer1MTokens == nil {
+	if price.InputUSDPer1K == nil && price.OutputUSDPer1K == nil && price.CachedInputUSDPer1K == nil {
 		delete(updated, key)
 	} else {
 		updated[key] = price
@@ -267,53 +203,9 @@ func (s *Store) SetPrice(price Price) error {
 	return nil
 }
 
-// PriceFor returns the provider-specific price, falling back to a model-wide
-// price when one is configured.
-func (s *Store) PriceFor(provider, model string) (Price, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	price, ok := s.prices[priceKey(provider, model)]
-	if !ok && provider != "" {
-		price, ok = s.prices[priceKey("", model)]
-	}
-	return clonePrice(price), ok
-}
-
-// EstimateCost returns a cost only when usage and both required rates are
-// known. Rates are expressed per million tokens.
-func EstimateCost(usage *Usage, price *Price) *float64 {
-	if usage == nil || price == nil || usage.InputTokens == nil || usage.OutputTokens == nil ||
-		price.InputCostPer1MTokens == nil || price.OutputCostPer1MTokens == nil ||
-		*usage.InputTokens < 0 || *usage.OutputTokens < 0 {
-		return nil
-	}
-	cached := int64(0)
-	if usage.CachedInputTokens != nil {
-		cached = *usage.CachedInputTokens
-	}
-	if cached < 0 || cached > *usage.InputTokens {
-		return nil
-	}
-	inputCost := float64(*usage.InputTokens-cached) * *price.InputCostPer1MTokens
-	if price.CachedInputCostPer1MTokens != nil {
-		inputCost += float64(cached) * *price.CachedInputCostPer1MTokens
-	} else {
-		inputCost += float64(cached) * *price.InputCostPer1MTokens
-	}
-	cost := (inputCost + float64(*usage.OutputTokens)**price.OutputCostPer1MTokens) / 1_000_000
-	return &cost
-}
-
 // Summary returns daily model totals for inclusive UTC dates. Empty bounds are
 // unbounded; invalid dates or a reversed range return an error.
 func (s *Store) Summary(from, to string) ([]DailyModel, error) {
-	return s.FilteredSummary(from, to, "", "")
-}
-
-// FilteredSummary returns daily totals restricted to the selected provider
-// and/or model. Currency is part of each row key so unlike currencies never
-// share a total.
-func (s *Store) FilteredSummary(from, to, provider, model string) ([]DailyModel, error) {
 	start, err := parseDate(from)
 	if err != nil {
 		return nil, fmt.Errorf("invalid from date: %w", err)
@@ -330,15 +222,16 @@ func (s *Store) FilteredSummary(from, to, provider, model string) ([]DailyModel,
 	for i := range s.records {
 		records[i] = cloneRecord(s.records[i])
 	}
+	prices := make(map[string]Price, len(s.prices))
+	for model, price := range s.prices {
+		prices[model] = clonePrice(price)
+	}
 	s.mu.RUnlock()
 
 	byKey := make(map[string]*DailyModel)
 	costByKey := make(map[string]float64)
 	costCount := make(map[string]int)
 	for _, record := range records {
-		if provider != "" && record.Provider != provider || model != "" && record.Model != model {
-			continue
-		}
 		createdAt, parseErr := time.Parse(time.RFC3339Nano, record.CreatedAt)
 		if parseErr != nil {
 			continue
@@ -348,17 +241,10 @@ func (s *Store) FilteredSummary(from, to, provider, model string) ([]DailyModel,
 		if (!start.IsZero() && date.Before(start)) || (!end.IsZero() && date.After(end)) {
 			continue
 		}
-		currency := ""
-		if record.PriceSnapshot != nil {
-			currency = normalizeCurrency(record.PriceSnapshot.Currency)
-			if currency == "" {
-				currency = "USD"
-			}
-		}
-		key := day + "\x00" + record.Provider + "\x00" + record.Model + "\x00" + currency
+		key := day + "\x00" + record.Provider + "\x00" + record.Model
 		row := byKey[key]
 		if row == nil {
-			row = &DailyModel{Date: day, Provider: record.Provider, Model: record.Model, Currency: currency}
+			row = &DailyModel{Date: day, Provider: record.Provider, Model: record.Model}
 			byKey[key] = row
 		}
 		row.Requests++
@@ -374,17 +260,29 @@ func (s *Store) FilteredSummary(from, to, provider, model string) ([]DailyModel,
 			row.UnknownUsageRequests++
 			continue
 		}
-		if usage.CachedInputTokens != nil && (*usage.CachedInputTokens < 0 || *usage.CachedInputTokens > *usage.InputTokens) {
+		cached := int64(0)
+		if usage.CachedInputTokens != nil {
+			cached = *usage.CachedInputTokens
+		}
+		if cached < 0 || cached > *usage.InputTokens {
 			row.UnknownUsageRequests++
 			continue
 		}
-		price := record.PriceSnapshot
-		cost := EstimateCost(usage, price)
-		if cost == nil {
+		price, priced := prices[priceKey(record.Provider, record.Model)]
+		if !priced && record.Provider != "" {
+			price, priced = prices[priceKey("", record.Model)]
+		}
+		if !priced || price.InputUSDPer1K == nil || price.OutputUSDPer1K == nil {
 			row.UnpricedRequests++
 			continue
 		}
-		costByKey[key] += *cost
+		inputCost := float64(*usage.InputTokens-cached) * *price.InputUSDPer1K
+		if price.CachedInputUSDPer1K != nil {
+			inputCost += float64(cached) * *price.CachedInputUSDPer1K
+		} else {
+			inputCost += float64(cached) * *price.InputUSDPer1K
+		}
+		costByKey[key] += (inputCost + float64(*usage.OutputTokens)**price.OutputUSDPer1K) / 1000
 		costCount[key]++
 	}
 
@@ -392,22 +290,16 @@ func (s *Store) FilteredSummary(from, to, provider, model string) ([]DailyModel,
 	for key, row := range byKey {
 		if costCount[key] > 0 {
 			cost := costByKey[key]
-			row.EstimatedCost = &cost
-			if row.Currency == "USD" {
-				row.EstimatedCostUSD = &cost
-			}
+			row.EstimatedCostUSD = &cost
 		}
 		result = append(result, *row)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Date == result[j].Date {
-			if result[i].Provider == result[j].Provider {
-				if result[i].Model == result[j].Model {
-					return result[i].Currency < result[j].Currency
-				}
-				return result[i].Model < result[j].Model
+			if result[i].Model == result[j].Model {
+				return result[i].Provider < result[j].Provider
 			}
-			return result[i].Provider < result[j].Provider
+			return result[i].Model < result[j].Model
 		}
 		return result[i].Date < result[j].Date
 	})
@@ -430,14 +322,7 @@ func (s *Store) loadPrices() error {
 		if strings.TrimSpace(price.Model) == "" {
 			return errors.New("decode usage prices: model is required")
 		}
-		price.Currency = normalizeCurrency(price.Currency)
-		if price.Currency == "" {
-			price.Currency = "USD"
-		}
-		if !validCurrency(price.Currency) {
-			return fmt.Errorf("decode usage prices: invalid currency for model %q", price.Model)
-		}
-		for _, rate := range []*float64{price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens} {
+		for _, rate := range []*float64{price.InputUSDPer1K, price.OutputUSDPer1K, price.CachedInputUSDPer1K} {
 			if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
 				return fmt.Errorf("decode usage prices: invalid rate for model %q", price.Model)
 			}
@@ -519,32 +404,14 @@ func cloneRecord(record Record) Record {
 		usage.CachedInputTokens = cloneInt64(usage.CachedInputTokens)
 		record.Usage = &usage
 	}
-	if record.PriceSnapshot != nil {
-		price := clonePrice(*record.PriceSnapshot)
-		record.PriceSnapshot = &price
-	}
 	return record
 }
 
 func clonePrice(price Price) Price {
-	price.InputCostPer1MTokens = cloneFloat64(price.InputCostPer1MTokens)
-	price.OutputCostPer1MTokens = cloneFloat64(price.OutputCostPer1MTokens)
-	price.CachedInputCostPer1MTokens = cloneFloat64(price.CachedInputCostPer1MTokens)
+	price.InputUSDPer1K = cloneFloat64(price.InputUSDPer1K)
+	price.OutputUSDPer1K = cloneFloat64(price.OutputUSDPer1K)
+	price.CachedInputUSDPer1K = cloneFloat64(price.CachedInputUSDPer1K)
 	return price
-}
-
-func normalizeCurrency(currency string) string { return strings.ToUpper(strings.TrimSpace(currency)) }
-
-func validCurrency(currency string) bool {
-	if len(currency) != 3 {
-		return false
-	}
-	for _, char := range currency {
-		if char < 'A' || char > 'Z' {
-			return false
-		}
-	}
-	return true
 }
 
 func cloneInt64(value *int64) *int64 {

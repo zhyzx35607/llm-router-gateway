@@ -20,13 +20,13 @@ func main() {
 		return
 	}
 
-	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
+	configPath := flag.String("config", "examples/ollama.yaml", "path to gateway YAML configuration")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "用法：llm-router [--config 配置文件]")
-		fmt.Fprintf(os.Stderr, "  --config：网关 YAML 配置文件（默认：%q）\n", flag.Lookup("config").DefValue)
-		fmt.Fprintln(os.Stderr, "启动后访问 /vision-playground/ 上传图片并调用已配置的视觉模型。")
-		fmt.Fprintln(os.Stderr, "批量请求帮助：llm-router batch --help")
+		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件]")
+		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。音频转写可通过网关的 /v1/audio/transcriptions 接口调用。")
+		flag.PrintDefaults()
 	}
+	flag.CommandLine.Lookup("config").Usage = "网关 YAML 配置文件"
 	flag.Parse()
 
 	cfg, err := gateway.LoadConfig(*configPath)
@@ -39,7 +39,7 @@ func main() {
 		Handler:           gateway.New(cfg),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("llm-router listening on %s\n", cfg.Address)
+	fmt.Printf("模型路由网关正在监听 %s\n", cfg.Address)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

@@ -26,7 +26,6 @@ jobs:
         run: |
           node --check internal/gateway/web/dashboard.js
           node --check internal/gateway/web/model-compare.js
-          node --check gateway/stream_playground/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-request-preview.sh
