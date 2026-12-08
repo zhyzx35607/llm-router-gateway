@@ -33,46 +33,9 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ## 音频转写
 
-在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址，网关会请求其 `/audio/transcriptions` 路径；multipart 请求目前支持 `file`、`model` 和可选的 `language` 字段。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。
+添加支持 OpenAI 兼容转写接口的服务商后，可在调试台上传录音，试听原音、复制转写结果或下载 TXT，也可调用 `POST /v1/audio/transcriptions`。当前仅支持 multipart 字段 `file`、配置中的模型别名 `model` 和可选的 `language`；单个文件上限为 25 MiB，成功响应包含 `text` 字段。
 
-此入口只接受一个 `file` 音频文件、一个 `model` 模型别名和可选的 `language` 语言代码。文件上限为 25 MiB，成功响应为包含 `text` 字段的 JSON。当前转写请求不接受其他 multipart 字段，也不通过此入口提供语音合成或实时音频会话。
-
-本地 whisper.cpp 兼容服务的网关配置示例见 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)。在 whisper.cpp 仓库目录启动转写服务：
-
-```sh
-git clone https://github.com/ggml-org/whisper.cpp.git
-cd whisper.cpp
-cmake -B build
-cmake --build build --config Release -j 2
-bash ./models/download-ggml-model.sh base
-./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8081 \
-  --request-path /v1 --inference-path /audio/transcriptions
-```
-
-该服务在 `http://127.0.0.1:8081/v1/audio/transcriptions` 提供 OpenAI 兼容接口。再在另一终端启动网关：
-
-```sh
-go run ./cmd/llm-router --config examples/whisper-cpp.yaml
-```
-
-如要运行仓库提供的端到端联调脚本，不必预先启动网关或 whisper-server；脚本会启动指定的本地 whisper.cpp 服务和临时网关，上传自制中文录音并验证真实转写文本：
-
-```sh
-WHISPER_SERVER=/path/to/whisper.cpp/build/bin/whisper-server \
-WHISPER_MODEL=/path/to/whisper.cpp/models/ggml-base.bin \
-scripts/smoke-audio-transcription.sh
-```
-
-在仪表盘的“音频转写”区域选择 `whisper-local`，上传录音并可选填写语言代码，例如 `zh`。页面提供原录音试听、转写文本复制和 TXT 下载。命令行客户端也可直接调用网关：
-
-```sh
-curl http://127.0.0.1:8080/v1/audio/transcriptions \
-  -F 'model=whisper-local' \
-  -F 'language=zh' \
-  -F 'file=@recording.wav'
-```
-
-网关将上游返回的转写文本以包含 `text` 字段的 JSON 返回。
+本地 whisper.cpp 兼容服务的配置、启动、curl 调用和真实转写冒烟验证步骤见[音频转写快速开始](docs/audio-transcription-quickstart.md)。可直接参考 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)；联调脚本会启动本地 whisper.cpp 服务与临时网关，上传仓库中的中文录音，并核对真实返回文本是否包含录音短句。
 
 ## 语音生成
 
