@@ -32,6 +32,7 @@
           <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#key-usage">密钥用量</a>
           <a class="health-link" href="#usage-costs">用量账单</a>
+          <a class="health-link" href="#key-usage">密钥用量</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
         </div>
       </header>
@@ -794,6 +795,64 @@
               <tbody id="usage-prices-body"><tr><td class="table-empty" colspan="5">正在加载模型单价…</td></tr></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <section class="key-usage panel" id="key-usage" aria-label="API 密钥用量">
+        <div class="panel-heading key-usage-heading">
+          <div>
+            <p class="eyebrow">集成用量</p>
+            <h2>API 密钥用量</h2>
+            <p class="key-usage-intro">按密钥查看请求次数、模型分布和请求明细。页面只显示密钥的脱敏标识，不会展示可再次使用的密钥原文。</p>
+          </div>
+          <div class="usage-actions">
+            <button id="key-usage-export" class="text-button" type="button" disabled>下载 CSV</button>
+            <button id="key-usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+        <div class="key-usage-filters">
+          <label for="key-usage-key">API 密钥</label>
+          <select id="key-usage-key"><option value="">所有密钥</option></select>
+          <label for="key-usage-from">开始日期</label>
+          <input id="key-usage-from" type="date">
+          <label for="key-usage-to">结束日期</label>
+          <input id="key-usage-to" type="date">
+          <button id="key-usage-apply" class="text-button" type="button">筛选</button>
+        </div>
+        <p id="key-usage-message" class="usage-message" role="status" aria-live="polite">正在读取密钥用量…</p>
+        <div class="key-usage-summary" aria-label="请求统计">
+          <div><span>请求次数</span><strong id="key-usage-request-count">—</strong></div>
+          <div><span>输入令牌</span><strong id="key-usage-input-tokens">—</strong></div>
+          <div><span>输出令牌</span><strong id="key-usage-output-tokens">—</strong></div>
+        </div>
+        <div class="key-usage-content">
+          <section class="key-usage-daily" aria-label="每日请求变化">
+            <div class="key-usage-section-heading"><h3>每日请求</h3><span id="key-usage-day-count" class="count-pill">—</span></div>
+            <div class="usage-table-wrap key-usage-daily-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>日期（UTC）</th><th>变化</th><th>请求数</th></tr></thead>
+                <tbody id="key-usage-daily-body"><tr><td class="table-empty" colspan="3">正在加载每日请求…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="key-usage-models" aria-label="模型分布">
+            <div class="key-usage-section-heading"><h3>模型分布</h3><span id="key-usage-model-count" class="count-pill">—</span></div>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>模型</th><th>请求数</th><th>输入令牌</th><th>输出令牌</th></tr></thead>
+                <tbody id="key-usage-models-body"><tr><td class="table-empty" colspan="4">正在加载模型分布…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="key-usage-requests" aria-label="密钥请求明细">
+            <div class="key-usage-section-heading"><h3>请求明细</h3><span id="key-usage-detail-label" class="key-usage-detail-label">所有密钥</span></div>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>时间（UTC）</th><th>API 密钥</th><th>模型</th><th>状态</th><th>输入令牌</th><th>输出令牌</th></tr></thead>
+                <tbody id="key-usage-requests-body"><tr><td class="table-empty" colspan="6">正在加载请求明细…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </section>
 

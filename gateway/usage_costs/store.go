@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 )
 
 // Usage keeps absent upstream token fields absent. CachedInputTokens is a
@@ -25,11 +27,14 @@ type Usage struct {
 
 // Record is the billing-relevant part of a completed gateway request.
 type Record struct {
-	ID        string `json:"id"`
-	CreatedAt string `json:"created_at"`
-	Model     string `json:"model"`
-	Provider  string `json:"provider,omitempty"`
-	Usage     *Usage `json:"usage"`
+	ID         string `json:"id"`
+	CreatedAt  string `json:"created_at"`
+	Model      string `json:"model"`
+	Provider   string `json:"provider,omitempty"`
+	Usage      *Usage `json:"usage"`
+	KeyID      string `json:"key_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+	StatusCode int    `json:"status_code,omitempty"`
 }
 
 // Price rates are USD per 1,000 tokens. A missing cached rate uses the input
@@ -133,6 +138,9 @@ func (s *Store) Close() error {
 func (s *Store) Append(record Record) error {
 	if strings.TrimSpace(record.ID) == "" || strings.TrimSpace(record.Model) == "" {
 		return errors.New("usage record requires an id and model")
+	}
+	if record.KeyID != "" && record.KeyID != key_usage.UnkeyedID && record.KeyID != key_usage.LegacyUnknownID && !key_usage.ValidID(record.KeyID) {
+		return errors.New("usage record has invalid key_id")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, record.CreatedAt); err != nil {
 		return fmt.Errorf("usage record has invalid created_at: %w", err)
