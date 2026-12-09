@@ -4,21 +4,151 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
+
+func TestDashboardKeyUsageFiltersRealRequestsAndExportsRedactedCSV(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}`, request.Model)
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "provider-credential")
+	config.Providers[0].Models = append(config.Providers[0].Models, ModelConfig{Alias: "second", Model: "second-upstream"})
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	firstSecret, secondSecret := "first-caller-secret", "second-caller-secret"
+	for _, call := range []struct{ secret, model string }{
+		{firstSecret, "local"},
+		{secondSecret, "second"},
+		{firstSecret, "second"},
+	} {
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}]}`, call.model)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+call.secret)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("chat request for model %q returned %d", call.model, response.StatusCode)
+		}
+	}
+
+	keysResponse, err := http.Get(server.URL + "/dashboard/api/key-usage/keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysBody, err := io.ReadAll(keysResponse.Body)
+	keysResponse.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keysResponse.StatusCode != http.StatusOK || strings.Contains(string(keysBody), firstSecret) || strings.Contains(string(keysBody), secondSecret) {
+		t.Fatalf("key list status or redaction failed: %d %s", keysResponse.StatusCode, keysBody)
+	}
+	var keyList struct {
+		Keys []usage_costs.KeySummary `json:"keys"`
+	}
+	if err := json.Unmarshal(keysBody, &keyList); err != nil {
+		t.Fatal(err)
+	}
+	requestsByKey := make(map[string]int, len(keyList.Keys))
+	for _, key := range keyList.Keys {
+		requestsByKey[key.ID] = key.Requests
+	}
+	firstID, secondID := key_usage.IDFromKey(firstSecret), key_usage.IDFromKey(secondSecret)
+	if len(keyList.Keys) != 2 || requestsByKey[firstID] != 2 || requestsByKey[secondID] != 1 {
+		t.Fatalf("keys should reflect actual request counts: %+v", keyList.Keys)
+	}
+
+	dates := time.Now().UTC().Format("2006-01-02")
+	query := url.Values{"key_id": {firstID}, "from": {dates}, "to": {dates}}
+	path := "/dashboard/api/key-usage?" + query.Encode()
+	detailResponse, err := http.Get(server.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detailBody, err := io.ReadAll(detailResponse.Body)
+	detailResponse.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detailResponse.StatusCode != http.StatusOK || strings.Contains(string(detailBody), firstSecret) {
+		t.Fatalf("key detail status or redaction failed: %d %s", detailResponse.StatusCode, detailBody)
+	}
+	var detail usage_costs.KeyUsageResult
+	if err := json.Unmarshal(detailBody, &detail); err != nil {
+		t.Fatal(err)
+	}
+	modelRequests := make(map[string]int, len(detail.Models))
+	for _, model := range detail.Models {
+		modelRequests[model.Model] = model.Requests
+	}
+	if detail.Requests != 2 || len(detail.Daily) != 1 || detail.Daily[0].Requests != 2 || modelRequests["local"] != 1 || modelRequests["second"] != 1 || len(detail.Records) != 2 {
+		t.Fatalf("key detail should match its two filtered requests: %+v", detail)
+	}
+
+	csvResponse, err := http.Get(server.URL + "/dashboard/api/key-usage/export.csv?" + query.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBody, err := io.ReadAll(csvResponse.Body)
+	csvResponse.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csvResponse.StatusCode != http.StatusOK || strings.Contains(string(csvBody), firstSecret) {
+		t.Fatalf("CSV status or redaction failed: %d %s", csvResponse.StatusCode, csvBody)
+	}
+	rows, err := csv.NewReader(strings.NewReader(string(csvBody))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0][0] != "请求 ID" {
+		t.Fatalf("CSV should contain a header and the two filtered requests: %q", rows)
+	}
+	csvModels, csvIDs := make(map[string]int), make(map[string]bool)
+	for _, row := range rows[1:] {
+		csvIDs[row[0]] = true
+		csvModels[row[3]]++
+		if row[2] != key_usage.Label(firstID) {
+			t.Fatalf("CSV key label is not pseudonymous: %q", row[2])
+		}
+	}
+	if csvModels["local"] != 1 || csvModels["second"] != 1 || len(csvIDs) != len(detail.Records) {
+		t.Fatalf("CSV rows do not match detail records: %q", rows)
+	}
+}
 
 func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
