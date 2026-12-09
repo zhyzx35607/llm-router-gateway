@@ -15,7 +15,7 @@ jobs:
           cache: true
       - name: Check formatting
         run: |
-          unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' | xargs -0 -r gofmt -l)"
+          unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' | xargs -0 -r gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf '%s\n' "$unformatted"
             exit 1

@@ -24,6 +24,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
+	modelplayground "github.com/zhyzx35607/llm-router-gateway/gateway/model_playground"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -223,6 +224,8 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/model-playground" || strings.HasPrefix(r.URL.Path, "/model-playground/"):
+		modelplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
 		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
@@ -1318,6 +1321,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(input, "router_profile")
 	requestedModel := strings.TrimSpace(alias)
+	requestedProvider := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
 	var routes []Model
 	if !g.hasConfiguredAlias(requestedModel) {
 		if preset, ok := g.presets.Get(requestedModel); ok {
@@ -1337,6 +1341,9 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			profileName = ""
+		} else if requestedProvider != "" {
+			http.Error(w, "所选服务商未配置该模型", http.StatusBadRequest)
+			return
 		} else {
 			var err error
 			routes, err = g.routesForRequest(profileName, requestedModel)
@@ -1345,6 +1352,14 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	} else if requestedProvider != "" {
+		model, configured := g.modelByProvider[requestedProvider][requestedModel]
+		if !configured {
+			http.Error(w, "所选服务商未配置该模型", http.StatusBadRequest)
+			return
+		}
+		routes = []Model{model}
+		profileName = ""
 	} else {
 		var err error
 		routes, err = g.routesForRequest(profileName, requestedModel)

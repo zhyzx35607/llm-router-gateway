@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>模型试用 · LLM 路由网关</title>
+    <link rel="stylesheet" href="/model-playground/app.css">
+    <script src="/model-playground/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="返回网关首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
+        </a>
+        <a class="dashboard-link" href="/">返回网关首页 <span aria-hidden="true">↗</span></a>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">真实网关请求 · 并排比较</p>
+          <h1>模型试用</h1>
+          <p class="intro-copy">用同一个问题试用已配置的模型，观察回答如何生成，并比较首字延迟、总耗时和服务端返回的用量。</p>
+        </div>
+        <div class="endpoint-card">
+          <span class="endpoint-label">聊天接口</span>
+          <code>POST <b>/v1/chat/completions</b></code>
+          <span class="endpoint-note">每个模型都会独立经过当前网关路由</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-labelledby="workspace-title">
+        <div class="workspace-heading">
+          <div>
+            <p class="eyebrow">同一提示词，最多三个模型</p>
+            <h2 id="workspace-title">选择模型并开始试用</h2>
+          </div>
+          <button id="refresh-models" class="quiet-button" type="button">重新读取模型</button>
+        </div>
+
+        <div class="model-section">
+          <div class="section-label-row">
+            <h3>已配置模型</h3>
+            <span id="selection-count" class="selection-count" aria-live="polite">已选择 0 / 3</span>
+          </div>
+          <p id="model-status" class="status-line" role="status" aria-live="polite">正在读取网关模型…</p>
+          <fieldset id="model-list" class="model-list" disabled aria-label="选择要试用的模型"></fieldset>
+        </div>
+
+        <form id="playground-form" class="composer">
+          <label for="prompt">你的问题</label>
+          <textarea id="prompt" rows="5" maxlength="20000" placeholder="输入希望比较的提示词。每个所选模型都会收到相同内容。" required></textarea>
+          <div class="composer-footer">
+            <span id="request-status" class="request-status" role="status" aria-live="polite">选择至少一个模型并输入问题</span>
+            <button id="send-request" class="send-button" type="submit" disabled>发送试用 <span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+      </section>
+
+      <section class="results-section" aria-labelledby="results-title">
+        <div class="results-heading">
+          <div>
+            <p class="eyebrow">实时流式回答</p>
+            <h2 id="results-title">试用结果</h2>
+          </div>
+          <p id="results-note" class="results-note">选择模型并发送问题后，回答会显示在这里。</p>
+        </div>
+        <div id="results-grid" class="results-grid" aria-live="polite" aria-label="各模型的试用回答">
+          <div class="empty-state">
+            <span class="empty-icon" aria-hidden="true">✳</span>
+            <p>等待试用请求</p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="page-note">首字延迟从发送请求开始，计到收到第一个文本片段。用量仅在模型服务实际返回时显示。</footer>
+    </main>
+  </body>
+</html>
