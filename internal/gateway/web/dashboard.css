@@ -504,9 +504,12 @@ textarea::placeholder { color: #66717c; }
 .audio-transcription-fields select:disabled, .audio-transcription-fields input:disabled { color: #747d87; cursor: wait; }
 .audio-transcription-fields .field-label span { margin-left: 5px; color: #77828d; font-weight: 400; }
 .audio-file-label { margin-top: 16px; }
-.audio-transcription-form input[type="file"] { width: 100%; min-height: 39px; padding: 6px; color: #aeb6bf; border: 1px solid #303740; border-radius: 6px; background: #0c1014; font-size: 11px; }
-.audio-transcription-form input[type="file"]::file-selector-button { margin-right: 9px; padding: 6px 9px; color: #cad6c0; border: 1px solid #39472e; border-radius: 4px; background: #151c16; font: 10px 'DM Sans', sans-serif; cursor: pointer; }
-.audio-transcription-form input[type="file"]:disabled { opacity: .65; cursor: wait; }
+.audio-transcription-file-picker { display: flex; align-items: center; gap: 12px; min-height: 39px; }
+.audio-transcription-file-input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.audio-transcription-file-button { display: inline-flex; align-items: center; min-height: 34px; padding: 0 11px; color: #cad6c0; border: 1px solid #39472e; border-radius: 5px; background: #151c16; font-size: 11px; cursor: pointer; }
+.audio-transcription-file-input:focus-visible + .audio-transcription-file-button { outline: 2px solid #a8bb91; outline-offset: 2px; }
+.audio-transcription-file-input:disabled + .audio-transcription-file-button { opacity: .65; cursor: wait; }
+.audio-transcription-file-name { min-width: 0; overflow: hidden; color: #aeb6bf; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .audio-transcription-form audio { display: block; width: min(100%, 480px); height: 42px; margin-top: 12px; }
 .audio-transcription-form audio[hidden] { display: none; }
 .audio-transcription-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 11px; }

@@ -133,6 +133,7 @@ const audioTranscriptionForm = document.querySelector('#audio-transcription-form
 const audioTranscriptionModel = document.querySelector('#audio-transcription-model');
 const audioTranscriptionLanguage = document.querySelector('#audio-transcription-language');
 const audioTranscriptionFile = document.querySelector('#audio-transcription-file');
+const audioTranscriptionFileName = document.querySelector('#audio-transcription-file-name');
 const audioTranscriptionPlayer = document.querySelector('#audio-transcription-player');
 const audioTranscriptionStatus = document.querySelector('#audio-transcription-status');
 const audioTranscriptionSubmit = document.querySelector('#audio-transcription-submit');
@@ -910,6 +911,7 @@ function setAudioPreview(file) {
 function handleAudioTranscriptionFileChange() {
   const file = audioTranscriptionFile.files?.[0];
   setAudioPreview(file);
+  audioTranscriptionFileName.textContent = file?.name || '尚未选择录音';
   audioTranscriptionText.value = '';
   audioTranscriptionCopy.disabled = true;
   audioTranscriptionDownload.disabled = true;

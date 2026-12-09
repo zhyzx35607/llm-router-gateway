@@ -440,7 +440,11 @@
             </div>
           </div>
           <label class="field-label audio-file-label" for="audio-transcription-file">录音文件</label>
-          <input id="audio-transcription-file" name="file" type="file" accept="audio/*" required>
+          <div class="audio-transcription-file-picker">
+            <input id="audio-transcription-file" class="audio-transcription-file-input" name="file" type="file" accept="audio/*" aria-label="录音文件" required>
+            <label class="audio-transcription-file-button" for="audio-transcription-file">选择录音</label>
+            <span id="audio-transcription-file-name" class="audio-transcription-file-name" aria-live="polite">尚未选择录音</span>
+          </div>
           <audio id="audio-transcription-player" controls preload="metadata" hidden></audio>
           <div class="audio-transcription-actions">
             <p id="audio-transcription-status" class="audio-transcription-status" role="status" aria-live="polite">请选择录音文件并提交。</p>
