@@ -70,8 +70,10 @@ gateway_pid=$!
 base_url="http://127.0.0.1:$gateway_port"
 ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail --max-time 2 "$base_url/v1/models" >/dev/null \
-    && curl --silent --fail --max-time 2 "http://127.0.0.1:$whisper_port/v1/health" >/dev/null; then
+  whisper_status=$(curl --silent --output /dev/null --max-time 2 --write-out '%{http_code}' \
+    -X POST "http://127.0.0.1:$whisper_port/v1/audio/transcriptions" || true)
+  if curl --silent --fail "$base_url/v1/models" >/dev/null \
+    && [[ "$whisper_status" == 400 ]]; then
     ready=1
     break
   fi
