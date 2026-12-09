@@ -25,8 +25,8 @@ func main() {
 	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件]")
-		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。音频转写接口为 POST /v1/audio/transcriptions，使用 multipart 字段 file、model 和可选的 language；成功响应包含 text 字段。")
-		fmt.Fprintln(flag.CommandLine.Output(), "转写上传上限为 25 MiB；该接口仅支持上述字段，不提供语音合成或实时音频会话。")
+		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。音频转写接口 POST /v1/audio/transcriptions 接收 multipart 字段 file、model 和可选的 language，成功时返回 JSON 的 text 字段。")
+		fmt.Fprintln(flag.CommandLine.Output(), "转写单个录音上限为 25 MiB，当前适配范围为上述已验证的转写字段。")
 		printFlagDefaults(flag.CommandLine)
 	}
 	flag.Parse()

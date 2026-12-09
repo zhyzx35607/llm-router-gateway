@@ -33,6 +33,8 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ## 音频转写
 
+转写入口接收 multipart 字段 `file`、`model` 和可选的 `language`，成功时返回 JSON 的 `text` 字段。单个录音上限为 25 MiB。当前适配范围即为这些已验证的转写字段。
+
 在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址（例如 `http://127.0.0.1:8081/v1`），不要把 `/audio/transcriptions` 写进地址；网关会沿用该服务商的认证，并请求其 `/audio/transcriptions` 路径。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。最小配置如下：
 
 ```yaml
