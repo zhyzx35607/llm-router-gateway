@@ -27,6 +27,7 @@
           <a class="health-link" href="#audio-transcription">语音转写</a>
           <a class="health-link" href="/stream-playground/">流式调试台</a>
           <a class="health-link" href="#route-preview">路由预览</a>
+          <a class="health-link" href="#model-fallbacks">故障切换</a>
           <a class="health-link" href="#model-presets">模型预设</a>
           <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#usage-costs">用量账单</a>
@@ -44,6 +45,37 @@
           <span class="endpoint-label">API 接口</span>
           <code>POST <b>/v1/chat/completions</b></code>
           <span class="endpoint-note">请使用模型别名作为模型名称</span>
+        </div>
+      </section>
+
+      <section class="model-fallbacks panel" id="model-fallbacks" aria-labelledby="model-fallbacks-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">请求可靠性</p>
+            <h2 id="model-fallbacks-heading">模型故障切换</h2>
+            <p class="fallback-intro">首选模型请求失败时，网关会按此顺序尝试备用模型。客户端仍使用首选模型别名。</p>
+          </div>
+        </div>
+        <div class="fallback-settings">
+          <div>
+            <label class="field-label" for="fallback-primary">首选模型</label>
+            <select id="fallback-primary" disabled><option value="">正在加载模型…</option></select>
+          </div>
+          <div>
+            <label class="field-label" for="fallback-add-model">添加备用模型</label>
+            <div class="model-row">
+              <select id="fallback-add-model" disabled><option value="">请先选择首选模型</option></select>
+              <button id="fallback-add" class="text-button" type="button" disabled>添加</button>
+            </div>
+          </div>
+          <div class="fallback-order-wrap">
+            <span class="field-label">备用顺序</span>
+            <ol id="fallback-order" class="fallback-order"><li class="fallback-empty">尚未设置备用模型。</li></ol>
+          </div>
+          <div class="fallback-actions">
+            <p id="fallback-status" class="fallback-status" role="status" aria-live="polite">选择首选模型以设置备用顺序。</p>
+            <button id="fallback-save" class="send-button" type="button" disabled><span>保存设置</span><span aria-hidden="true">↗</span></button>
+          </div>
         </div>
       </section>
 

@@ -1,0 +1,20 @@
+server:
+  address: ":8080"
+
+model_fallbacks: model-fallbacks.json
+
+providers:
+  - name: preferred-provider
+    base_url: http://127.0.0.1:9011/v1
+    api_key: ""
+    models:
+      - alias: preferred
+        model: demo-preferred
+        fallback_models:
+          - backup
+  - name: backup-provider
+    base_url: http://127.0.0.1:9012/v1
+    api_key: ""
+    models:
+      - alias: backup
+        model: demo-backup

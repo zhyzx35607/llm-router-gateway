@@ -91,6 +91,7 @@ textarea::placeholder { color: #66717c; }
 .response-heading { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: #aeb7bf; border-bottom: 1px solid #252b33; font: 10px var(--mono); }
 .response-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .response-model { color: #b9d98f; }
+.response-model.fallback-used { color: #e6bd78; }
 .response-meta { margin-left: auto; color: #74808b; }
 .response-time { color: #aab4bd; white-space: nowrap; }
 .response-error { margin: 0; padding: 10px 13px; color: #efaa9b; border-bottom: 1px solid #49322e; background: #211513; font: 10px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -109,6 +110,31 @@ textarea::placeholder { color: #66717c; }
 .model-description { margin-top: 5px; color: #77828d; font-size: 10px; }
 .model-provider { flex: 0 0 auto; max-width: 86px; overflow: hidden; padding: 4px 6px; color: #a9b2bb; border: 1px solid #323943; border-radius: 4px; font: 9px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .empty-state { color: #77828d; font-size: 11px; line-height: 1.6; }
+.model-fallbacks { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.fallback-intro { max-width: 660px; margin-top: 7px; color: #84909a; font-size: 10px; line-height: 1.6; }
+.fallback-settings { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(220px, 1fr); gap: 16px 20px; margin-top: 20px; }
+.fallback-settings .field-label { display: block; margin-bottom: 8px; }
+.fallback-settings .model-row select { flex: 1; }
+.fallback-settings .model-row .text-button { min-width: 62px; }
+.fallback-order-wrap { grid-column: 1 / -1; }
+.fallback-order { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; counter-reset: fallback-order; }
+.fallback-order li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 9px; color: #c5ced4; border: 1px solid #252c33; border-radius: 5px; background: #0d1115; counter-increment: fallback-order; }
+.fallback-order li::before { flex: 0 0 auto; color: #82916f; content: counter(fallback-order, decimal-leading-zero); font: 10px var(--mono); }
+.fallback-model-name { flex: 1; min-width: 0; overflow: hidden; font: 10px var(--mono); text-overflow: ellipsis; }
+.fallback-order button { height: 25px; padding: 0 7px; color: #aab3bc; border: 1px solid #303740; border-radius: 4px; background: #171c22; font-size: 9px; }
+.fallback-order button:hover { color: var(--accent); border-color: #526342; }
+.fallback-order button:disabled { opacity: .45; cursor: default; }
+.fallback-order .fallback-empty { color: #77828d; font-size: 10px; }
+.fallback-order .fallback-empty::before { content: none; }
+.fallback-actions { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 15px; }
+.fallback-status { margin: 0; color: #808b96; font-size: 10px; }
+.fallback-status.error { color: #ef9785; }
+.request-detail-routing { display: flex; flex-wrap: wrap; gap: 9px 20px; margin-bottom: 12px; }
+.request-detail-fact { min-width: 130px; }
+.request-detail-fact-label { margin-bottom: 4px; color: #78848e; font: 9px var(--mono); }
+.request-detail-fact-value { color: #cbd3d9; font: 10px/1.5 var(--mono); overflow-wrap: anywhere; }
+.request-detail-fact.fallback-used .request-detail-fact-value { color: #e6bd78; }
+.request-detail-reason { flex-basis: 100%; }
 .info-panel { padding: 19px 21px 17px; background: linear-gradient(135deg, #151a15, #11151a 70%); }
 .info-glyph { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-bottom: 12px; color: var(--accent); border: 1px solid #3a4930; border-radius: 5px; font-size: 13px; }
 .info-panel h2 { font-size: 14px; }
@@ -161,6 +187,10 @@ textarea::placeholder { color: #66717c; }
   .playground { padding: 19px 16px; }
   .side-column { display: grid; grid-template-columns: 1fr; }
   .models-panel { padding: 18px 16px; }
+  .model-fallbacks { padding: 19px 15px; }
+  .fallback-settings { grid-template-columns: 1fr; gap: 14px; }
+  .fallback-order-wrap, .fallback-actions { grid-column: auto; }
+  .fallback-actions { align-items: flex-start; flex-direction: column; }
   .activity { padding: 19px 15px 0; }
   .activity-heading { align-items: flex-start; }
   .activity-tools { align-items: flex-end; flex-direction: column-reverse; gap: 7px; }

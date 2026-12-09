@@ -11,6 +11,12 @@ const responseModel = document.querySelector('#response-model');
 const responseMeta = document.querySelector('#response-meta');
 const responseTime = document.querySelector('#response-time');
 const responseErrorPanel = document.querySelector('#response-error');
+const fallbackPrimary = document.querySelector('#fallback-primary');
+const fallbackAddModel = document.querySelector('#fallback-add-model');
+const fallbackAddButton = document.querySelector('#fallback-add');
+const fallbackOrder = document.querySelector('#fallback-order');
+const fallbackStatus = document.querySelector('#fallback-status');
+const fallbackSaveButton = document.querySelector('#fallback-save');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
 const copyRequestButton = document.querySelector('#copy-request');
@@ -152,6 +158,7 @@ let chatModels = [];
 let attachedImage = null;
 let imageReadVersion = 0;
 let configuredModels = [];
+let fallbackDrafts = new Map();
 let editingPreset = null;
 let modelPresets = [];
 let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
@@ -732,6 +739,148 @@ function modelProvider(model) {
   if (typeof model.owned_by === 'string' && model.owned_by) return model.owned_by;
   if (typeof model.provider === 'string' && model.provider) return model.provider;
   return 'configured';
+}
+
+function fallbackModelEntries() {
+  const entries = new Map();
+  for (const model of configuredModels) {
+    if (typeof model.id !== 'string' || !model.id) continue;
+    const entry = { alias: model.id, provider: typeof model.provider === 'string' ? model.provider : 'configured' };
+    entries.set(JSON.stringify([entry.provider, entry.alias]), entry);
+  }
+  return [...entries.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.alias.localeCompare(b.alias));
+}
+
+function fallbackModelKey(model) {
+  return JSON.stringify([model.provider, model.alias]);
+}
+
+function selectedFallbackPrimary() {
+  return fallbackModelEntries().find((model) => fallbackModelKey(model) === fallbackPrimary.value) || null;
+}
+
+function currentFallbackDraft() {
+  const primary = selectedFallbackPrimary();
+  return primary ? (fallbackDrafts.get(fallbackModelKey(primary)) || []) : [];
+}
+
+function renderFallbackSettings() {
+  const entries = fallbackModelEntries();
+  const previous = fallbackPrimary.value;
+  fallbackPrimary.replaceChildren();
+  for (const model of entries) {
+    const option = new Option(`${model.provider} · ${model.alias}`, fallbackModelKey(model));
+    fallbackPrimary.add(option);
+  }
+  if (entries.some((model) => fallbackModelKey(model) === previous)) fallbackPrimary.value = previous;
+  else if (entries.length) fallbackPrimary.value = fallbackModelKey(entries[0]);
+  fallbackPrimary.disabled = entries.length === 0;
+  fallbackSaveButton.disabled = entries.length === 0;
+
+  const primary = selectedFallbackPrimary();
+  if (!primary) {
+    fallbackPrimary.add(new Option('暂无已配置模型', ''));
+    fallbackAddModel.replaceChildren(new Option('请先配置模型', ''));
+    fallbackAddModel.disabled = true;
+    fallbackAddButton.disabled = true;
+    fallbackOrder.replaceChildren(element('li', 'fallback-empty', '暂无已配置模型。'));
+    fallbackSaveButton.disabled = true;
+    return;
+  }
+
+  const selected = currentFallbackDraft();
+  const aliasCounts = new Map();
+  for (const model of entries) aliasCounts.set(model.alias, (aliasCounts.get(model.alias) || 0) + 1);
+  const available = entries.filter((model) => model.alias !== primary.alias
+    && aliasCounts.get(model.alias) === 1 && !selected.includes(model.alias));
+  fallbackAddModel.replaceChildren();
+  if (!available.length) fallbackAddModel.add(new Option('没有可添加的备用模型', ''));
+  for (const model of available) fallbackAddModel.add(new Option(`${model.provider} · ${model.alias}`, model.alias));
+  fallbackAddModel.disabled = !available.length;
+  fallbackAddButton.disabled = !available.length;
+
+  fallbackOrder.replaceChildren();
+  if (!selected.length) {
+    fallbackOrder.append(element('li', 'fallback-empty', '尚未设置备用模型。'));
+  } else {
+    selected.forEach((alias, index) => {
+      const row = element('li');
+      const target = entries.find((model) => model.alias === alias);
+      row.append(element('span', 'fallback-model-name', target ? `${target.provider} · ${alias}` : alias));
+      for (const [label, delta] of [['上移', -1], ['下移', 1]]) {
+        const move = element('button', '', label);
+        move.type = 'button';
+        move.disabled = index + delta < 0 || index + delta >= selected.length;
+        move.setAttribute('aria-label', `${label}备用模型 ${alias}`);
+        move.addEventListener('click', () => {
+          const reordered = [...currentFallbackDraft()];
+          [reordered[index], reordered[index + delta]] = [reordered[index + delta], reordered[index]];
+          fallbackDrafts.set(fallbackModelKey(primary), reordered);
+          renderFallbackSettings();
+        });
+        row.append(move);
+      }
+      const remove = element('button', '', '移除');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `移除备用模型 ${alias}`);
+      remove.addEventListener('click', () => {
+        fallbackDrafts.set(fallbackModelKey(primary), currentFallbackDraft().filter((item) => item !== alias));
+        renderFallbackSettings();
+      });
+      row.append(remove);
+      fallbackOrder.append(row);
+    });
+  }
+}
+
+function setFallbackStatus(message, isError = false) {
+  fallbackStatus.textContent = message;
+  fallbackStatus.classList.toggle('error', isError);
+}
+
+async function loadModelFallbacks() {
+  const result = await fetch('/dashboard/api/model-fallbacks', { headers: { Accept: 'application/json' } });
+  if (!result.ok) throw new Error(await responseError(result, '读取故障切换设置失败'));
+  const payload = await result.json();
+  fallbackDrafts = new Map();
+  for (const model of Array.isArray(payload.models) ? payload.models : []) {
+    if (typeof model.alias !== 'string') continue;
+    const primary = { alias: model.alias, provider: model.provider || 'configured' };
+    const key = fallbackModelKey(primary);
+    const fallbacks = Array.isArray(model.fallback_models) ? model.fallback_models.filter((alias) => typeof alias === 'string') : [];
+    fallbackDrafts.set(key, [...fallbacks]);
+  }
+  renderFallbackSettings();
+  setFallbackStatus('已读取模型故障切换设置。');
+}
+
+async function saveModelFallbacks() {
+  const primary = selectedFallbackPrimary();
+  if (!primary) return;
+  const fallbacks = currentFallbackDraft();
+  fallbackSaveButton.disabled = true;
+  setFallbackStatus(`正在保存 ${primary.alias} 的备用顺序…`);
+  try {
+    const result = await fetch('/dashboard/api/model-fallbacks', {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: primary.alias, provider: primary.provider, fallback_models: fallbacks }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '保存故障切换设置失败'));
+    const payload = await result.json();
+    const saved = payload.model || {};
+    const savedPrimary = { alias: saved.alias || primary.alias, provider: saved.provider || primary.provider };
+    const savedFallbacks = Array.isArray(saved.fallback_models) ? saved.fallback_models : fallbacks;
+    fallbackDrafts.set(fallbackModelKey(savedPrimary), [...savedFallbacks]);
+    renderFallbackSettings();
+    setFallbackStatus(savedFallbacks.length
+      ? `已保存 ${savedPrimary.alias} 的备用顺序：${savedFallbacks.join(' → ')}。`
+      : `已清除 ${savedPrimary.alias} 的备用模型。`);
+  } catch (error) {
+    setFallbackStatus(error.message || '保存故障切换设置失败。', true);
+  } finally {
+    fallbackSaveButton.disabled = !fallbackModelEntries().length;
+  }
 }
 
 function renderModels(models) {
@@ -1698,6 +1847,10 @@ async function loadModels() {
     renderModels(Array.isArray(payload.data) ? payload.data : []);
     renderPresetModelChoices();
     setConnection('connected', '网关已连接');
+    loadModelFallbacks().catch((error) => {
+      renderFallbackSettings();
+      setFallbackStatus(error.message || '读取故障切换设置失败。', true);
+    });
   } catch (error) {
     configuredModels = [];
     chatModels = [];
@@ -1709,6 +1862,8 @@ async function loadModels() {
     newChatButton.disabled = true;
     updateCopyRequestButton();
     renderAudioTranscriptionModels();
+    renderFallbackSettings();
+    setFallbackStatus('网关不可用，无法读取故障切换设置。', true);
     modelList.replaceChildren(element('p', 'empty-state', '无法读取已配置的模型，请检查网关后刷新页面。'));
     modelCount.textContent = '—';
     setConnection('error', '网关不可用');
@@ -1728,6 +1883,23 @@ function requestDetail(request) {
   const cell = element('td');
   cell.colSpan = 11;
   const detail = element('div', 'request-detail');
+  const requestedModel = request.requested_model || request.model || '—';
+  const routedModel = request.routed_model || request.selected_model || request.model || '—';
+  const didFallback = typeof request.fallback === 'boolean'
+    ? request.fallback
+    : (request.fallback_event === true || requestedModel !== routedModel);
+  const routing = element('div', 'request-detail-routing');
+  const addFact = (label, value, className = '') => {
+    const fact = element('div', `request-detail-fact${className ? ` ${className}` : ''}`);
+    fact.append(element('div', 'request-detail-fact-label', label));
+    fact.append(element('div', 'request-detail-fact-value', value));
+    routing.append(fact);
+  };
+  addFact('请求模型', requestedModel);
+  addFact('实际模型', routedModel, didFallback ? 'fallback-used' : '');
+  addFact('故障切换', didFallback ? '已切换' : '未切换', didFallback ? 'fallback-used' : '');
+  if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
+  detail.append(routing);
   detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
     ? request.content
@@ -1785,7 +1957,7 @@ function renderRequests(items) {
     const buttonCell = element('td');
     const button = element('button', 'detail-button', expandedRequest === request.id ? '⌄' : '›');
     button.type = 'button';
-    button.setAttribute('aria-label', expandedRequest === request.id ? '隐藏响应内容' : '显示响应内容');
+    button.setAttribute('aria-label', expandedRequest === request.id ? '隐藏请求详情' : '显示请求详情');
     button.addEventListener('click', () => {
       expandedRequest = expandedRequest === request.id ? null : request.id;
       renderRequests(items);
@@ -2133,6 +2305,19 @@ async function streamResponse(result) {
   if (buffer.trim()) renderStreamEvent(buffer);
 }
 
+function showResponseRoute(result, requestedModel, responseModelName = '') {
+  const routedModel = result.headers.get('X-LLM-Router-Model') || responseModelName || requestedModel;
+  const requested = result.headers.get('X-LLM-Router-Requested-Model') || requestedModel;
+  const fallbackHeader = result.headers.get('X-LLM-Router-Fallback') || '';
+  const didFallback = fallbackHeader
+    ? ['true', '1', 'yes'].includes(fallbackHeader.toLowerCase())
+    : routedModel !== requested;
+  responseModel.textContent = didFallback
+    ? `模型：${routedModel}（故障切换自 ${requested}）`
+    : `模型：${routedModel}`;
+  responseModel.classList.toggle('fallback-used', didFallback);
+}
+
 async function sendMessage(event) {
   event.preventDefault();
   const request = currentChatRequest();
@@ -2165,11 +2350,13 @@ async function sendMessage(event) {
 
     if (stream) {
       await streamResponse(result);
+      showResponseRoute(result, request.model);
     } else {
       const payload = await result.json();
       const content = payload.choices?.[0]?.message?.content;
       if (typeof content === 'string') appendResponse(content);
       if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
+      showResponseRoute(result, request.model, payload.model || '');
     }
     responseTime.textContent = `耗时：${formatElapsed(performance.now() - startedAt)}`;
     if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', '模型未返回文本内容。'));
@@ -2857,6 +3044,20 @@ removeImageButton.addEventListener('click', () => {
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
+fallbackPrimary.addEventListener('change', () => {
+  renderFallbackSettings();
+  const primary = selectedFallbackPrimary();
+  setFallbackStatus(primary ? `正在编辑 ${primary.alias} 的备用顺序。` : '选择首选模型以设置备用顺序。');
+});
+fallbackAddButton.addEventListener('click', () => {
+  const primary = selectedFallbackPrimary();
+  const alias = fallbackAddModel.value;
+  if (!primary || !alias || currentFallbackDraft().includes(alias)) return;
+  fallbackDrafts.set(fallbackModelKey(primary), [...currentFallbackDraft(), alias]);
+  renderFallbackSettings();
+  setFallbackStatus(`已将 ${alias} 加入备用顺序，保存后生效。`);
+});
+fallbackSaveButton.addEventListener('click', saveModelFallbacks);
 routePreviewForm.addEventListener('submit', previewRoute);
 routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
 routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);

@@ -4,7 +4,7 @@
 
 ## 功能
 
-- 通过 `POST /v1/chat/completions` 调用多个上游模型，并支持路由策略与故障回退。
+- 通过 `POST /v1/chat/completions` 调用多个上游模型，支持路由策略及按模型配置的有序故障切换。
 - 通过 `POST /v1/audio/transcriptions` 将录音转成文字，并沿用已配置的上游认证与模型路由。
 - 在调试台选择转写模型、上传录音、试听原音、复制转写文本或下载 TXT。
 - 在仪表盘中把同一个提示词并行发送给两到三个已配置模型，并排比较回答、耗时、令牌用量和可估算费用；可复制单个回答或导出 CSV。
@@ -12,6 +12,75 @@
 - 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
 - 管理对话、提示词模板、批量提示词、模型调用预设、路由预览和上游健康状态。预设可保存服务商、模型、温度、最大输出长度和系统提示，并可在调试台切换、编辑、复制、删除、导入或导出。
 - 提供命令行批量请求和模型对比工具。
+
+## 模型故障切换
+
+为首选模型配置一个或多个备用模型后，网关会在首选上游网络请求或响应读取失败、返回 HTTP 429 或 5xx 时，依次尝试备用模型。其他 4xx 错误会直接返回，避免把请求参数错误当成上游故障。应用仍使用原来的 OpenAI 兼容接口和首选模型别名，无需更改客户端请求。
+
+在仪表盘右侧“可用模型”区域的“模型故障切换”面板中选择首选模型，添加备用模型并调整顺序，然后保存。备用顺序按列表从上到下执行。YAML 中的 `fallback_models` 是初始配置；仪表盘保存的备用顺序会写入配置文件同目录下的 `model-fallbacks.json`，运行时以已保存的界面配置覆盖对应模型的 YAML 初始值。可用 `model_fallbacks` 指定该 JSON 文件路径。也可以直接在 YAML 中为模型设置 `fallback_models`，以模型别名填写备用列表：
+
+```yaml
+providers:
+  - name: preferred-provider
+    base_url: https://primary.example/v1
+    api_key: "${PRIMARY_API_KEY}"
+    models:
+      - alias: preferred
+        model: primary-model
+        fallback_models: [backup, backup-2]
+  - name: backup-provider
+    base_url: https://backup.example/v1
+    api_key: "${BACKUP_API_KEY}"
+    models:
+      - alias: backup
+        model: backup-model
+      - alias: backup-2
+        model: backup-model-2
+```
+
+备用别名必须是网关中已配置的其他模型。若请求同时使用路由策略，模型面板中配置的备用模型会先于策略候选尝试，重复模型只尝试一次。请求记录可展开查看首选模型、最终使用的模型和是否发生切换；其中响应正文是最终成功的模型回答。你可以在请求调试台发送相同提示词，或继续用现有客户端请求：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred","messages":[{"role":"user","content":"你好"}]}'
+```
+
+### 本地运行示例
+
+无需 API 密钥即可验证首选模型成功和失败后的自动切换。打开三个终端，在前两个终端分别启动本地兼容上游：
+
+```sh
+python3 examples/model_fallback/provider.py --name 首选模型 --port 9011 --fail-if 触发备用
+```
+
+```sh
+python3 examples/model_fallback/provider.py --name 备用模型 --port 9012
+```
+
+第三个终端启动示例配置：
+
+```sh
+go run ./cmd/llm-router --config examples/model_fallback/config.yaml
+```
+
+首选服务正常时，请求返回“首选模型 已处理模型 demo-preferred”：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred","messages":[{"role":"user","content":"正常请求"}]}'
+```
+
+下面这条请求会让首选演示服务返回 HTTP 503，网关随后调用 `backup` 并返回备用服务的回答：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred","messages":[{"role":"user","content":"请触发备用"}]}'
+```
+
+在仪表盘的请求记录中打开第二次请求，可查看首选模型、切换结果、实际使用的备用模型和最终响应。示例上游仅用于本地演示；生产配置请改为你已开通的 OpenAI 兼容服务商地址与密钥。
 
 ## 安装与一键启动
 

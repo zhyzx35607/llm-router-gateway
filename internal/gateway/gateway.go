@@ -21,6 +21,7 @@ import (
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
+	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -121,6 +122,7 @@ type RequestRecord struct {
 	Usage            *Usage   `json:"usage"`
 	Content          string   `json:"content"`
 	Status           string   `json:"status"`
+	FallbackReason   string   `json:"fallback_reason,omitempty"`
 }
 
 type Gateway struct {
@@ -129,6 +131,7 @@ type Gateway struct {
 	modelByProvider    map[string]map[string]Model
 	modelList          []Model
 	presets            *model_presets.Store
+	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
 	promptBatches      *prompt_batches.Store
 	promptTemplates    *prompt_templates.Store
@@ -147,6 +150,15 @@ type Gateway struct {
 func New(config Config) *Gateway {
 	if config.PresetStore == nil {
 		config.PresetStore = model_presets.NewMemory()
+	}
+	if config.ModelFallbackStore == nil {
+		defaults := make([]modelfallback.Model, 0)
+		for _, provider := range config.Providers {
+			for _, model := range provider.Models {
+				defaults = append(defaults, modelfallback.Model{Alias: model.Alias, Provider: provider.Name, FallbackModels: model.FallbackModels})
+			}
+		}
+		config.ModelFallbackStore = modelfallback.NewMemory(defaults)
 	}
 	if config.ChatStore == nil {
 		config.ChatStore = chat_workspace.NewMemory()
@@ -191,6 +203,7 @@ func New(config Config) *Gateway {
 		modelByProvider:  byProvider,
 		modelList:        models,
 		presets:          config.PresetStore,
+		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
 		promptBatches:    config.PromptBatchStore,
 		promptTemplates:  config.PromptTemplateStore,
@@ -228,6 +241,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
 		g.handleModelPresets(w, r)
+	case r.URL.Path == "/dashboard/api/model-fallbacks":
+		g.handleModelFallbacks(w, r)
 	case r.URL.Path == promptTemplatesPath || strings.HasPrefix(r.URL.Path, promptTemplatesPath+"/"):
 		g.handlePromptTemplates(w, r)
 	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
@@ -532,7 +547,34 @@ func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 
 // PreviewRoute evaluates a request against the loaded routing configuration.
 func (g *Gateway) PreviewRoute(profileName, requestedModel string) (route_preview.Result, error) {
-	return route_preview.Evaluate(profileName, requestedModel, g.routingProfiles, g.previewProviders)
+	result, err := route_preview.Evaluate(profileName, requestedModel, g.routingProfiles, g.previewProviders)
+	if err != nil {
+		return route_preview.Result{}, err
+	}
+	configuredFallbacks, err := g.configuredFallbackModels(g.modelByProvider[result.Selected.Provider][result.Selected.Model])
+	if err != nil {
+		return route_preview.Result{}, err
+	}
+	fallbacks := make([]route_preview.Hop, 0, len(configuredFallbacks)+len(result.Fallback))
+	seen := map[string]bool{routeHopKey(result.Selected.Provider, result.Selected.Model): true}
+	for _, model := range configuredFallbacks {
+		key := routeHopKey(model.Provider.Name, model.Alias)
+		if !seen[key] {
+			seen[key] = true
+			fallbacks = append(fallbacks, route_preview.Hop{
+				Provider: model.Provider.Name, Model: model.Alias, UpstreamModel: model.Model,
+			})
+		}
+	}
+	for _, hop := range result.Fallback {
+		key := routeHopKey(hop.Provider, hop.Model)
+		if !seen[key] {
+			seen[key] = true
+			fallbacks = append(fallbacks, hop)
+		}
+	}
+	result.Fallback = fallbacks
+	return result, nil
 }
 
 func (g *Gateway) handleProviderHealth(w http.ResponseWriter, r *http.Request) {
@@ -585,6 +627,82 @@ type modelPresetView struct {
 	Temperature   float64 `json:"temperature"`
 	MaxTokens     int     `json:"max_tokens"`
 	SystemPrompt  string  `json:"system_prompt,omitempty"`
+}
+
+func (g *Gateway) handleModelFallbacks(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"models": g.modelFallbacks.List()})
+	case http.MethodPut:
+		var input struct {
+			Model          string   `json:"model"`
+			Provider       string   `json:"provider"`
+			FallbackModels []string `json:"fallback_models"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求数据格式不正确"})
+			return
+		}
+		alias, provider := strings.TrimSpace(input.Model), strings.TrimSpace(input.Provider)
+		var primary Model
+		matches := 0
+		for _, model := range g.modelList {
+			if !strings.EqualFold(model.Alias, alias) || provider != "" && !strings.EqualFold(model.Provider.Name, provider) {
+				continue
+			}
+			primary = model
+			matches++
+		}
+		if alias == "" || matches == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择已配置的首选模型"})
+			return
+		}
+		if matches > 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "首选模型别名不唯一，请同时提供 provider"})
+			return
+		}
+		fallbacks := make([]string, 0, len(input.FallbackModels))
+		seen := make(map[string]bool, len(input.FallbackModels))
+		for _, requestedAlias := range input.FallbackModels {
+			requestedAlias = strings.TrimSpace(requestedAlias)
+			key := strings.ToLower(requestedAlias)
+			if requestedAlias == "" || seen[key] {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "备用模型不能为空或重复"})
+				return
+			}
+			seen[key] = true
+			var fallback Model
+			fallbackMatches := 0
+			for _, model := range g.modelList {
+				if strings.EqualFold(model.Alias, requestedAlias) {
+					fallback = model
+					fallbackMatches++
+				}
+			}
+			if fallbackMatches == 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("备用模型 %q 未配置", requestedAlias)})
+				return
+			}
+			if fallbackMatches > 1 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("备用模型别名 %q 不唯一", requestedAlias)})
+				return
+			}
+			if strings.EqualFold(primary.Alias, fallback.Alias) && strings.EqualFold(primary.Provider.Name, fallback.Provider.Name) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "首选模型不能作为自己的备用模型"})
+				return
+			}
+			fallbacks = append(fallbacks, fallback.Alias)
+		}
+		updated := modelfallback.Model{Alias: primary.Alias, Provider: primary.Provider.Name, FallbackModels: fallbacks}
+		if err := g.modelFallbacks.Set(updated); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存备用模型失败"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"model": updated})
+	default:
+		w.Header().Set("Allow", "GET, PUT")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
@@ -1068,7 +1186,12 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			routes = []Model{model}
+			var routeErr error
+			routes, routeErr = g.routesForModel(model, nil)
+			if routeErr != nil {
+				http.Error(w, routeErr.Error(), http.StatusBadRequest)
+				return
+			}
 			profileName = ""
 		} else {
 			var err error
@@ -1100,6 +1223,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		input["stream_options"], _ = json.Marshal(options)
 	}
 	started := time.Now()
+	lastFailureReason := ""
 	for index, model := range routes {
 		upstreamURL, err := completionURL(model.Provider.BaseURL)
 		if err != nil {
@@ -1125,17 +1249,23 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		if model.Provider.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
 		}
-		route := requestRoute{Model: model, Profile: profileName, RequestedModel: alias, Fallback: index > 0}
+		route := requestRoute{
+			Model: model, Profile: profileName, RequestedModel: alias,
+			Fallback: index > 0, FallbackReason: lastFailureReason,
+		}
 		response, err := g.client.Do(req)
 		if err != nil {
 			if index < len(routes)-1 {
+				lastFailureReason = "上游网络请求失败"
 				continue
 			}
+			setRouteHeaders(w, route)
 			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
 		if index < len(routes)-1 && (response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
+			lastFailureReason = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
 			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			_ = response.Body.Close()
 			continue
@@ -1145,7 +1275,16 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			_ = response.Body.Close()
 			return
 		}
-		g.forwardResponse(w, response, route, started)
+		if err := g.forwardResponse(w, response, route, started); err != nil {
+			if index < len(routes)-1 {
+				_ = response.Body.Close()
+				lastFailureReason = "上游响应读取失败"
+				continue
+			}
+			setRouteHeaders(w, route)
+			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+			http.Error(w, "could not read upstream response", http.StatusBadGateway)
+		}
 		_ = response.Body.Close()
 		return
 	}
@@ -1156,6 +1295,7 @@ type requestRoute struct {
 	Profile        string
 	RequestedModel string
 	Fallback       bool
+	FallbackReason string
 }
 
 func (g *Gateway) routesForRequest(profileName, requestedModel string) ([]Model, error) {
@@ -1175,12 +1315,59 @@ func (g *Gateway) routesForRequest(profileName, requestedModel string) ([]Model,
 	return routes, nil
 }
 
-func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) {
+func routeHopKey(provider, alias string) string {
+	return strings.ToLower(strings.TrimSpace(provider)) + "\x00" + strings.ToLower(strings.TrimSpace(alias))
+}
+
+func (g *Gateway) routesForModel(primary Model, policyFallback []Model) ([]Model, error) {
+	configured, err := g.configuredFallbackModels(primary)
+	if err != nil {
+		return nil, err
+	}
+	routes := make([]Model, 0, 1+len(configured)+len(policyFallback))
+	routes = append(routes, primary)
+	seen := map[string]bool{routeHopKey(primary.Provider.Name, primary.Alias): true}
+	for _, model := range append(configured, policyFallback...) {
+		key := routeHopKey(model.Provider.Name, model.Alias)
+		if !seen[key] {
+			seen[key] = true
+			routes = append(routes, model)
+		}
+	}
+	return routes, nil
+}
+
+func (g *Gateway) configuredFallbackModels(primary Model) ([]Model, error) {
+	if g.modelFallbacks == nil {
+		return nil, nil
+	}
+	configured, ok := g.modelFallbacks.Get(primary.Provider.Name, primary.Alias)
+	if !ok || len(configured.FallbackModels) == 0 {
+		return nil, nil
+	}
+	fallbacks := make([]Model, 0, len(configured.FallbackModels))
+	for _, alias := range configured.FallbackModels {
+		var match *Model
+		for index := range g.modelList {
+			if strings.EqualFold(g.modelList[index].Alias, alias) {
+				if match != nil {
+					return nil, fmt.Errorf("fallback alias %q is ambiguous", alias)
+				}
+				match = &g.modelList[index]
+			}
+		}
+		if match == nil {
+			return nil, fmt.Errorf("fallback alias %q is not configured", alias)
+		}
+		fallbacks = append(fallbacks, *match)
+	}
+	return fallbacks, nil
+}
+
+func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) error {
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
-		http.Error(w, "could not read upstream response", http.StatusBadGateway)
-		return
+		return err
 	}
 	var result struct {
 		Usage   *Usage `json:"usage"`
@@ -1203,14 +1390,17 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	if record.EstimatedCostUSD != nil {
 		w.Header().Set("X-Estimated-Cost-USD", strconv.FormatFloat(*record.EstimatedCostUSD, 'f', -1, 64))
 	}
-	g.addRecord(record)
 	copyResponseHeaders(w.Header(), response.Header)
+	setRouteHeaders(w, route)
+	g.addRecord(record)
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)
+	return nil
 }
 
 func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) {
 	copyResponseHeaders(w.Header(), response.Header)
+	setRouteHeaders(w, route)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(response.StatusCode)
@@ -1304,11 +1494,18 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		LatencyMS:        latency.Milliseconds(),
 		EstimatedCostUSD: estimatedCost,
 		Fallback:         route.Fallback,
+		FallbackReason:   route.FallbackReason,
 		StatusCode:       statusCode,
 		Usage:            usage,
 		Content:          content,
 		Status:           status,
 	}
+}
+
+func setRouteHeaders(w http.ResponseWriter, route requestRoute) {
+	w.Header().Set("X-LLM-Router-Requested-Model", route.RequestedModel)
+	w.Header().Set("X-LLM-Router-Model", route.Model.Alias)
+	w.Header().Set("X-LLM-Router-Fallback", strconv.FormatBool(route.Fallback))
 }
 
 func modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {

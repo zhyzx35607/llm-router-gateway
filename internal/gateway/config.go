@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
+	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -23,6 +24,7 @@ type Config struct {
 	Providers           []Provider
 	RoutingProfiles     []routingpolicies.Profile
 	PresetStore         *model_presets.Store
+	ModelFallbackStore  *modelfallback.Store
 	ChatStore           *chat_workspace.Store
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
@@ -43,6 +45,7 @@ type ModelConfig struct {
 	InputCostPer1KTokens       *float64                     `yaml:"input_cost_per_1k_tokens"`
 	OutputCostPer1KTokens      *float64                     `yaml:"output_cost_per_1k_tokens"`
 	CachedInputCostPer1KTokens *float64                     `yaml:"cached_input_cost_per_1k_tokens"`
+	FallbackModels             []string                     `yaml:"fallback_models"`
 }
 
 type fileConfig struct {
@@ -52,6 +55,7 @@ type fileConfig struct {
 	Providers       []Provider `yaml:"providers"`
 	RoutingProfiles string     `yaml:"routing_profiles"`
 	ModelPresets    string     `yaml:"model_presets"`
+	ModelFallbacks  string     `yaml:"model_fallbacks"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
 	PromptBatches   string     `yaml:"prompt_batches"`
 	PromptTemplates string     `yaml:"prompt_templates"`
@@ -116,6 +120,32 @@ func LoadConfig(path string) (Config, error) {
 			}
 			seenAliases[model.Alias] = true
 		}
+	}
+
+	fallbackDefaults := make([]modelfallback.Model, 0)
+	for _, provider := range raw.Providers {
+		for _, model := range provider.Models {
+			fallbackDefaults = append(fallbackDefaults, modelfallback.Model{
+				Alias: model.Alias, Provider: provider.Name, FallbackModels: model.FallbackModels,
+			})
+		}
+	}
+	if err := validateFallbackReferences(fallbackDefaults, raw.Providers); err != nil {
+		return Config{}, err
+	}
+	fallbacksPath := raw.ModelFallbacks
+	if fallbacksPath == "" {
+		fallbacksPath = "model-fallbacks.json"
+	}
+	if !filepath.IsAbs(fallbacksPath) {
+		fallbacksPath = filepath.Join(filepath.Dir(path), fallbacksPath)
+	}
+	fallbacks, err := modelfallback.Open(fallbacksPath, fallbackDefaults)
+	if err != nil {
+		return Config{}, fmt.Errorf("open model fallbacks: %w", err)
+	}
+	if err := validateFallbackReferences(fallbacks.List(), raw.Providers); err != nil {
+		return Config{}, err
 	}
 	var profiles []routingpolicies.Profile
 	if raw.RoutingProfiles != "" {
@@ -198,7 +228,39 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("seed usage prices: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+}
+
+func validateFallbackReferences(fallbacks []modelfallback.Model, providers []Provider) error {
+	modelsByAlias := make(map[string][]string)
+	for _, provider := range providers {
+		for _, model := range provider.Models {
+			key := strings.ToLower(strings.TrimSpace(model.Alias))
+			modelsByAlias[key] = append(modelsByAlias[key], provider.Name)
+		}
+	}
+	for _, model := range fallbacks {
+		seen := make(map[string]bool)
+		for _, alias := range model.FallbackModels {
+			alias = strings.TrimSpace(alias)
+			key := strings.ToLower(alias)
+			if alias == "" || seen[key] {
+				return fmt.Errorf("model %q/%q has an empty or duplicate fallback alias %q", model.Provider, model.Alias, alias)
+			}
+			seen[key] = true
+			providers := modelsByAlias[key]
+			if len(providers) != 1 {
+				if len(providers) == 0 {
+					return fmt.Errorf("model %q/%q references unknown fallback alias %q", model.Provider, model.Alias, alias)
+				}
+				return fmt.Errorf("fallback alias %q must be unique across providers", alias)
+			}
+			if strings.EqualFold(alias, model.Alias) && strings.EqualFold(providers[0], model.Provider) {
+				return fmt.Errorf("model %q/%q cannot fall back to itself", model.Provider, model.Alias)
+			}
+		}
+	}
+	return nil
 }
 
 func (c Config) Models() []Model {
