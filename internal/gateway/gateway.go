@@ -1264,7 +1264,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
-		if index < len(routes)-1 && (response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
+		if index < len(routes)-1 && (response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
 			lastFailureReason = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
 			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			_ = response.Body.Close()

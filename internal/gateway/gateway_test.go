@@ -666,6 +666,118 @@ func TestRoutingProfilesRecordProviderCostAndFallback(t *testing.T) {
 	}
 }
 
+func TestConfiguredModelFallbackRetriesOnlyTransientFailures(t *testing.T) {
+	var preferredCalls, backupCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(request.Messages) != 1 {
+			t.Errorf("upstream request messages = %+v", request.Messages)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch request.Model {
+		case "primary-model":
+			preferredCalls.Add(1)
+			switch request.Messages[0].Content {
+			case "unavailable":
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case "timeout":
+				w.WriteHeader(http.StatusRequestTimeout)
+			case "invalid":
+				w.WriteHeader(http.StatusBadRequest)
+			default:
+				writeTestCompletion(w, "preferred")
+			}
+		case "backup-model":
+			backupCalls.Add(1)
+			writeTestCompletion(w, "backup")
+		default:
+			t.Errorf("upstream model = %q", request.Model)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+
+	config := Config{Providers: []Provider{
+		{Name: "primary-provider", BaseURL: upstream.URL + "/v1", Models: []ModelConfig{{Alias: "preferred", Model: "primary-model", FallbackModels: []string{"backup"}}}},
+		{Name: "backup-provider", BaseURL: upstream.URL + "/v1", Models: []ModelConfig{{Alias: "backup", Model: "backup-model"}}},
+	}}
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	for _, testCase := range []struct {
+		content        string
+		status         int
+		fallback       string
+		response       string
+	}{
+		{content: "healthy", status: http.StatusOK, fallback: "false", response: "preferred"},
+		{content: "unavailable", status: http.StatusOK, fallback: "true", response: "backup"},
+		{content: "timeout", status: http.StatusOK, fallback: "true", response: "backup"},
+		{content: "invalid", status: http.StatusBadRequest, fallback: "false"},
+	} {
+		body := fmt.Sprintf(`{"model":"preferred","messages":[{"role":"user","content":%q}]}`, testCase.content)
+		response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		responseBody, readErr := io.ReadAll(response.Body)
+		response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if response.StatusCode != testCase.status || response.Header.Get("X-LLM-Router-Fallback") != testCase.fallback || !strings.Contains(string(responseBody), testCase.response) {
+			t.Errorf("%s request = status %d fallback %q body %s", testCase.content, response.StatusCode, response.Header.Get("X-LLM-Router-Fallback"), responseBody)
+		}
+	}
+	if preferredCalls.Load() != 4 || backupCalls.Load() != 2 {
+		t.Fatalf("upstream calls = preferred %d, backup %d", preferredCalls.Load(), backupCalls.Load())
+	}
+
+	response, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || len(history.Requests) != 4 {
+		t.Fatalf("history status=%d requests=%+v", response.StatusCode, history.Requests)
+	}
+	var preferredSuccess, backupAfter503, backupAfter408, rejected bool
+	for _, request := range history.Requests {
+		if request.RequestedModel != "preferred" {
+			t.Errorf("requested model = %q", request.RequestedModel)
+		}
+		if request.Fallback {
+			fallbackSucceeded := request.Provider == "backup-provider" && request.StatusCode == http.StatusOK
+			backupAfter503 = backupAfter503 || fallbackSucceeded && strings.Contains(request.FallbackReason, "503")
+			backupAfter408 = backupAfter408 || fallbackSucceeded && strings.Contains(request.FallbackReason, "408")
+		} else if request.StatusCode == http.StatusOK {
+			preferredSuccess = request.Provider == "primary-provider"
+		} else {
+			rejected = request.Provider == "primary-provider" && request.StatusCode == http.StatusBadRequest && !request.Fallback
+		}
+	}
+	if !preferredSuccess || !backupAfter503 || !backupAfter408 || !rejected {
+		t.Fatalf("request history missing expected preferred, fallback, or non-retryable records: %+v", history.Requests)
+	}
+}
+
 func postProfileRequest(t *testing.T, serverURL, body, profile string) {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, serverURL+"/v1/chat/completions", strings.NewReader(body))
