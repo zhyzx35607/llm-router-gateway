@@ -70,14 +70,19 @@ gateway_pid=$!
 base_url="http://127.0.0.1:$gateway_port"
 ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail "$base_url/v1/models" >/dev/null \
-    && curl --silent --fail --max-time 2 "http://127.0.0.1:$whisper_port/v1/" >/dev/null; then
+  if curl --silent --fail --max-time 2 "$base_url/v1/models" >/dev/null \
+    && curl --silent --fail --max-time 2 "http://127.0.0.1:$whisper_port/v1/health" >/dev/null; then
     ready=1
     break
   fi
   if ! kill -0 "$whisper_pid" 2>/dev/null; then
     cat "$scratch/whisper.log" >&2
     echo "whisper.cpp 服务提前退出" >&2
+    exit 1
+  fi
+  if ! kill -0 "$gateway_pid" 2>/dev/null; then
+    cat "$scratch/gateway.log" >&2
+    echo "网关提前退出" >&2
     exit 1
   fi
   sleep 0.5

@@ -35,7 +35,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 转写入口接收 multipart 字段 `file`、`model` 和可选的 `language`，成功时返回 JSON 的 `text` 字段。单个录音上限为 25 MiB。当前适配范围即为这些已验证的转写字段。
 
-在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址（例如 `http://127.0.0.1:8081/v1`），不要把 `/audio/transcriptions` 写进地址；网关会沿用该服务商的认证，并请求其 `/audio/transcriptions` 路径。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。最小配置如下：
+在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址（例如 `http://127.0.0.1:8081/v1`），不要把 `/audio/transcriptions` 写进地址；网关会沿用该服务商的认证，并请求其 `/audio/transcriptions` 路径。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。调试台可选择中文、英语、日语或韩语；默认自动识别。接口调用可传可选语言代码（例如 `zh`）。最小配置如下：
 
 ```yaml
 providers:
@@ -47,7 +47,7 @@ providers:
         model: whisper-1
 ```
 
-本地 whisper.cpp 兼容服务的配置、启动、curl 调用和真实转写冒烟验证步骤见[音频转写快速开始](docs/audio-transcription-quickstart.md)。可直接参考 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)；联调脚本会启动本地 whisper.cpp 服务与临时网关，上传仓库中的中文录音，并核对真实返回文本是否包含录音短句。
+在首页的“语音转写”区域选择模型和语言、上传中文录音并提交，即可试听原音、复制文本或下载 TXT；语言默认自动识别。接口字段与上游配置、whisper.cpp 兼容服务启动方法和真实转写联调步骤见[音频转写快速开始](docs/audio-transcription-quickstart.md)。可直接参考 [`examples/whisper-cpp.yaml`](examples/whisper-cpp.yaml)；联调脚本会启动本地 whisper.cpp 服务与临时网关，上传仓库中的中文录音，并核对真实返回文本是否包含录音短句。
 
 ## 语音生成
 

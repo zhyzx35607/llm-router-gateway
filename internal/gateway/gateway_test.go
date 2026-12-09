@@ -99,12 +99,12 @@ func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	}
 }
 
-func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
+func TestAudioTranscriptionRouteHonorsProviderAndConfiguredKey(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/transcriptions" {
 			t.Errorf("upstream path = %q", r.URL.Path)
 		}
-		if r.Header.Get("Authorization") != "Bearer transcription-key" {
+		if r.Header.Get("Authorization") != "Bearer selected-transcription-key" {
 			t.Errorf("authorization header = %q", r.Header.Get("Authorization"))
 		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -112,7 +112,7 @@ func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if r.FormValue("model") != "whisper-upstream" || r.FormValue("language") != "zh" {
+		if r.FormValue("model") != "selected-whisper-upstream" || r.FormValue("language") != "zh" {
 			t.Errorf("upstream fields = model %q, language %q", r.FormValue("model"), r.FormValue("language"))
 		}
 		file, _, err := r.FormFile("file")
@@ -133,6 +133,12 @@ func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
 
 	config := testConfig(upstream.URL, "transcription-key")
 	config.Providers[0].Models[0].Model = "whisper-upstream"
+	config.Providers = append(config.Providers, Provider{
+		Name:    "selected-transcription-provider",
+		BaseURL: upstream.URL + "/v1",
+		APIKey:  "selected-transcription-key",
+		Models:  []ModelConfig{{Alias: "local", Model: "selected-whisper-upstream"}},
+	})
 	server := httptest.NewServer(New(config))
 	defer server.Close()
 
@@ -159,6 +165,7 @@ func TestAudioTranscriptionRouteUsesConfiguredAliasAndKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("X-Router-Provider", "selected-transcription-provider")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

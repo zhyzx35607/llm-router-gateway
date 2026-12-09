@@ -1,6 +1,6 @@
 # 网关音频转写快速开始
 
-网关可将录音请求转发给已配置的 OpenAI 兼容转写上游。请求使用 `POST /v1/audio/transcriptions`，multipart 表单仅支持 `file`、`model` 和可选的 `language`；`model` 填网关配置中的别名，网关会映射为上游模型 ID。单个音频文件上限为 25 MiB，成功响应为 `{"text":"..."}`。语音生成接口和调试台说明见 [README 的语音生成章节](../README.md#语音生成)。
+网关可将录音请求转发给已配置的 OpenAI 兼容转写上游。请求使用 `POST /v1/audio/transcriptions`，multipart 表单仅支持 `file`、`model` 和可选的 `language`；`model` 填网关配置中的别名，网关会映射为上游模型 ID。单个音频文件上限为 25 MiB，成功响应为 `{"text":"..."}`。调试台上传、试听和导出说明见 [README 的音频转写章节](../README.md#音频转写)。
 
 ## 配置并启动 whisper.cpp
 
@@ -37,7 +37,7 @@ curl http://127.0.0.1:8080/v1/audio/transcriptions \
 
 网关将上游转写文本作为 JSON 的 `text` 返回。当前不会将 OpenAI 音频接口的其他字段透传给上游。
 
-也可打开网关首页，在“音频转写”区域选择模型、上传录音并可选填写语言代码。提交后可以试听原录音、复制文本或下载 TXT。
+也可打开网关首页，在“语音转写”区域选择已配置的模型、上传录音，并选择语言；默认使用“自动识别”。提交后可以试听原录音、复制转写文本或下载 TXT。
 
 ## 运行真实服务冒烟验证
 

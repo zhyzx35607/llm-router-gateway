@@ -523,7 +523,7 @@ textarea::placeholder { color: #66717c; }
 .audio-transcription-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 11px; }
 .audio-transcription-status { margin: 0; color: #808b96; font-size: 10px; }
 .audio-transcription-status.error { color: #ef9785; }
-.audio-transcription-submit:disabled { opacity: .6; cursor: wait; }
+.audio-transcription-submit:disabled { opacity: .6; cursor: not-allowed; transform: none; }
 .audio-transcription-result { margin-top: 20px; padding-top: 17px; border-top: 1px solid #252b33; }
 .audio-transcription-result textarea { min-height: 150px; }
 .audio-transcription-result-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }

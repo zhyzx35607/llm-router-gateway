@@ -256,6 +256,19 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) resolveAudioModels(r *http.Request, alias string) ([]audio_transcription.Model, error) {
+	providerName := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
+	if providerName != "" {
+		model, exists := g.modelByProvider[providerName][strings.TrimSpace(alias)]
+		if !exists {
+			return nil, fmt.Errorf("model is not configured for the selected provider")
+		}
+		return []audio_transcription.Model{{
+			UpstreamModel: model.Model,
+			BaseURL:       model.Provider.BaseURL,
+			APIKey:        model.Provider.APIKey,
+		}}, nil
+	}
+
 	routes, err := g.routesForRequest(strings.TrimSpace(r.Header.Get("X-Router-Profile")), alias)
 	if err != nil {
 		return nil, err
