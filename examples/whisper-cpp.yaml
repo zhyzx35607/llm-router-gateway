@@ -6,8 +6,10 @@ providers:
     # 填写服务 API 根地址；网关会在末尾追加 /audio/transcriptions。
     # 此示例使用无鉴权的本机 whisper.cpp 服务。
     base_url: http://127.0.0.1:8081/v1
+    # 本地 whisper.cpp 示例不校验密钥。远端上游请按实际要求填写。
     api_key: ""
     models:
+      # 调用方使用 alias；model 会作为 multipart 的 model 字段发给上游。
       - alias: whisper-local
         # 该值会作为 multipart 的 model 字段传给上游。
         model: whisper-1

@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	ErrExists   = errors.New("model preset already exists")
-	ErrNotFound = errors.New("model preset not found")
+	ErrExists   = errors.New("预设名称已存在")
+	ErrNotFound = errors.New("未找到该预设")
+	ErrInvalid  = errors.New("预设配置无效")
 )
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -181,6 +182,44 @@ func (s *Store) Delete(name string) error {
 	return nil
 }
 
+// Import adds presets in one persisted change. Names that already exist, or
+// appear more than once in the import, reject the whole batch.
+func (s *Store) Import(presets []Preset) ([]Preset, error) {
+	if len(presets) == 0 {
+		return nil, fmt.Errorf("%w：导入文件至少需要包含一个预设", ErrInvalid)
+	}
+	normalized := make([]Preset, len(presets))
+	keys := make(map[string]struct{}, len(presets))
+	for i, preset := range presets {
+		value, err := normalize(preset)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 个预设：%w", i+1, err)
+		}
+		key := nameKey(value.Name)
+		if _, exists := keys[key]; exists {
+			return nil, fmt.Errorf("预设“%s”：%w", value.Name, ErrExists)
+		}
+		keys[key] = struct{}{}
+		normalized[i] = value
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updated := clone(s.presets)
+	for _, preset := range normalized {
+		key := nameKey(preset.Name)
+		if _, exists := updated[key]; exists {
+			return nil, fmt.Errorf("预设“%s”：%w", preset.Name, ErrExists)
+		}
+		updated[key] = preset
+	}
+	if err := s.persist(updated); err != nil {
+		return nil, err
+	}
+	s.presets = updated
+	return append([]Preset(nil), normalized...), nil
+}
+
 // ApplyDefaults adds preset generation settings only when the request omitted
 // them, and prepends the preset system prompt to the chat messages. An explicit
 // max_tokens or max_completion_tokens takes precedence.
@@ -219,22 +258,22 @@ func normalize(preset Preset) (Preset, error) {
 	preset.Provider = strings.TrimSpace(preset.Provider)
 	preset.ModelAlias = strings.TrimSpace(preset.ModelAlias)
 	if !validPrompt(preset.SystemPrompt) {
-		return Preset{}, errors.New("model preset system prompt contains an invalid control character")
+		return Preset{}, fmt.Errorf("%w：系统提示词中包含无效控制字符", ErrInvalid)
 	}
 	if !validName.MatchString(preset.Name) {
-		return Preset{}, errors.New("model preset name must start with a letter or number and contain only letters, numbers, hyphens, or underscores (max 64 characters)")
+		return Preset{}, fmt.Errorf("%w：名称须以字母或数字开头，最多 64 位，只能包含字母、数字、连字符和下划线", ErrInvalid)
 	}
 	if !validText(preset.Provider) {
-		return Preset{}, errors.New("model preset provider is required")
+		return Preset{}, fmt.Errorf("%w：必须选择服务商", ErrInvalid)
 	}
 	if !validText(preset.ModelAlias) {
-		return Preset{}, errors.New("model preset model alias is required")
+		return Preset{}, fmt.Errorf("%w：必须选择模型", ErrInvalid)
 	}
 	if math.IsNaN(preset.Temperature) || math.IsInf(preset.Temperature, 0) || preset.Temperature < 0 || preset.Temperature > 2 {
-		return Preset{}, errors.New("model preset temperature must be between 0 and 2")
+		return Preset{}, fmt.Errorf("%w：温度须介于 0 和 2 之间", ErrInvalid)
 	}
 	if preset.MaxOutputTokens < 1 {
-		return Preset{}, errors.New("model preset max_output_tokens must be positive")
+		return Preset{}, fmt.Errorf("%w：最大输出长度须为正整数", ErrInvalid)
 	}
 	return preset, nil
 }
