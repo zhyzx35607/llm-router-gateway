@@ -10,6 +10,7 @@ const compareResults = document.querySelector('#compare-results');
 const compareResultsSummary = document.querySelector('#compare-results-summary');
 const compareSnapshot = document.querySelector('#compare-snapshot');
 const compareExportButton = document.querySelector('#compare-export-markdown');
+const compareExportCSVButton = document.querySelector('#compare-export-csv');
 
 let compareModels = [];
 let lastComparison = null;
@@ -98,6 +99,19 @@ function modelDisplayName(model, result = {}) {
   return result.name || model.name || result.model_id || model.id;
 }
 
+function reportedNumber(value) {
+  return value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value))
+    ? Number(value)
+    : null;
+}
+
+function formatReportedCost(value) {
+  const amount = reportedNumber(value);
+  return amount === null
+    ? null
+    : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 }).format(amount);
+}
+
 function makeResultCard(model) {
   const card = document.createElement('article');
   card.className = 'compare-result-card is-pending';
@@ -123,7 +137,13 @@ function makeResultCard(model) {
   const latency = document.createElement('span');
   latency.className = 'compare-result-latency';
   latency.textContent = '耗时 —';
-  meta.append(latency);
+  const usage = document.createElement('span');
+  usage.className = 'compare-result-usage';
+  usage.textContent = '用量不可用';
+  const cost = document.createElement('span');
+  cost.className = 'compare-result-cost';
+  cost.textContent = '费用未估算';
+  meta.append(latency, usage, cost);
 
   const error = document.createElement('p');
   error.className = 'compare-result-error';
@@ -164,6 +184,8 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   const latencyMS = Number.isFinite(Number(result.latency_ms)) ? Number(result.latency_ms) : Math.round(elapsedMS);
   const status = card.querySelector('.compare-result-status');
   const latency = card.querySelector('.compare-result-latency');
+  const usage = card.querySelector('.compare-result-usage');
+  const cost = card.querySelector('.compare-result-cost');
   const modelDetails = card.querySelector('.compare-result-model');
   const error = card.querySelector('.compare-result-error');
   const content = card.querySelector('.compare-result-response');
@@ -174,6 +196,20 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   card.querySelector('.compare-result-name').textContent = actualName;
   modelDetails.textContent = actualDetails.join(' · ');
   latency.textContent = `耗时 ${latencyMS.toLocaleString()} 毫秒`;
+  const reportedUsage = result.usage && typeof result.usage === 'object' ? result.usage : null;
+  const tokenCount = (key) => {
+    const value = reportedNumber(reportedUsage?.[key]);
+    return value === null ? '—' : value.toLocaleString();
+  };
+  if (reportedUsage && ['prompt_tokens', 'completion_tokens', 'total_tokens'].some((key) => reportedUsage[key] !== undefined && reportedUsage[key] !== null)) {
+    usage.textContent = `输入 ${tokenCount('prompt_tokens')} · 输出 ${tokenCount('completion_tokens')} · 合计 ${tokenCount('total_tokens')} 令牌`;
+  } else {
+    usage.textContent = '用量不可用';
+  }
+  const estimatedCost = result.estimated_cost_usd;
+  cost.textContent = formatReportedCost(estimatedCost) === null
+    ? '费用未估算'
+    : `费用 ${formatReportedCost(estimatedCost)}`;
   card.classList.toggle('is-error', failed);
   card.classList.remove('is-pending');
   status.className = `compare-result-status ${failed ? 'failed' : 'complete'}`;
@@ -192,6 +228,8 @@ function setCompareCardResult(card, model, result, elapsedMS) {
     upstream_model: result.upstream_model || model.upstream_model,
     response,
     latency_ms: latencyMS,
+    usage: reportedUsage,
+    estimated_cost_usd: estimatedCost ?? null,
     error: errorText,
   };
 }
@@ -242,7 +280,12 @@ function markdownContent(comparison) {
   }
   for (const result of comparison.results) {
     const details = [result.provider, result.alias || result.model_id, result.upstream_model].filter(Boolean).join(' · ');
-    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 耗时：${result.latency_ms ?? '—'} 毫秒`);
+    const usage = result.usage;
+    const usageSummary = usage && ['prompt_tokens', 'completion_tokens', 'total_tokens'].some((key) => usage[key] !== undefined && usage[key] !== null)
+      ? `输入 ${usage.prompt_tokens ?? '—'} · 输出 ${usage.completion_tokens ?? '—'} · 合计 ${usage.total_tokens ?? '—'} 令牌`
+      : '不可用';
+    const costSummary = formatReportedCost(result.estimated_cost_usd) || '未估算';
+    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}`);
     if (result.error) {
       lines.push(`- 状态：调用失败`, '', '错误信息：', '', markdownFence(result.error), result.error, markdownFence(result.error), '');
       continue;
@@ -265,6 +308,49 @@ function saveCompareMarkdown() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function csvContent(comparison) {
+  const columns = [
+    '导出时间', '问题', '系统提示', '模型名称', '服务商', '模型别名', '上游模型', '耗时（毫秒）',
+    '输入令牌', '输出令牌', '总令牌', '估算费用（USD）', '回答', '错误信息',
+  ];
+  const rows = comparison.results.map((result) => [
+    comparison.createdAt,
+    comparison.prompt,
+    comparison.systemPrompt,
+    result.name || result.model_id,
+    result.provider,
+    result.alias || result.model_id,
+    result.upstream_model,
+    result.latency_ms,
+    result.usage?.prompt_tokens,
+    result.usage?.completion_tokens,
+    result.usage?.total_tokens,
+    result.estimated_cost_usd,
+    result.response,
+    result.error,
+  ]);
+  return [columns, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
+
+function saveCompareCSV() {
+  if (!lastComparison) return;
+  const blob = new Blob([`\uFEFF${csvContent(lastComparison)}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '模型对照.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 compareForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const selected = selectedCompareModels();
@@ -275,6 +361,7 @@ compareForm.addEventListener('submit', async (event) => {
   comparisonRunning = true;
   lastComparison = null;
   compareExportButton.disabled = true;
+  compareExportCSVButton.disabled = true;
   compareSnapshot.hidden = true;
   compareSnapshot.textContent = '';
   compareRunStatus.textContent = `正在同时请求 ${selected.length} 个模型…`;
@@ -293,6 +380,7 @@ compareForm.addEventListener('submit', async (event) => {
   compareSnapshot.textContent = snapshotLines.join('\n\n');
   compareSnapshot.hidden = false;
   compareExportButton.disabled = results.length === 0;
+  compareExportCSVButton.disabled = results.length === 0;
   compareResultsSummary.textContent = failures
     ? `${results.length - failures} 个回答已完成，${failures} 个调用失败。`
     : `${results.length} 个回答均已完成。`;
@@ -303,4 +391,5 @@ compareForm.addEventListener('submit', async (event) => {
 
 comparePrompt.addEventListener('input', updateCompareControls);
 compareExportButton.addEventListener('click', saveCompareMarkdown);
+compareExportCSVButton.addEventListener('click', saveCompareCSV);
 loadCompareModels();

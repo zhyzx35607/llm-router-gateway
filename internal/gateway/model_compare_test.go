@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +51,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	config.Providers[0].Models[0] = ModelConfig{Alias: "shared", Model: "first-upstream"}
 	config.Providers = append(config.Providers, Provider{
 		Name: "other provider", BaseURL: upstream.URL + "/v1", APIKey: secondKey,
-		Models: []ModelConfig{{Alias: "shared", Model: "second-upstream"}},
+		Models: []ModelConfig{{Alias: "shared", Model: "second-upstream", InputCostPer1KTokens: costRate(0.1), OutputCostPer1KTokens: costRate(0.2)}},
 	})
 	gateway := New(config)
 	server := httptest.NewServer(gateway)
@@ -95,6 +96,12 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	if successResponse.StatusCode != http.StatusOK || success.ModelID != secondID || success.Provider != "other provider" ||
 		success.UpstreamModel != "second-upstream" || success.Response != "comparison answer" || success.Error != "" {
 		t.Fatalf("comparison result = %+v (HTTP %d)", success, successResponse.StatusCode)
+	}
+	if success.Usage == nil || success.Usage.PromptTokens != 4 || success.Usage.CompletionTokens != 2 || success.Usage.TotalTokens != 6 {
+		t.Fatalf("comparison usage = %+v", success.Usage)
+	}
+	if success.EstimatedCostUSD == nil || math.Abs(*success.EstimatedCostUSD-0.0008) > 1e-12 {
+		t.Fatalf("comparison estimated cost = %v, want 0.0008 USD", success.EstimatedCostUSD)
 	}
 	failureResponse, failure := request(firstID, "fail")
 	if failureResponse.StatusCode != http.StatusBadGateway || failure.ModelID != firstID || failure.Error != "上游返回 HTTP 401" ||

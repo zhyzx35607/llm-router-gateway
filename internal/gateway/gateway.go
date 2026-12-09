@@ -356,14 +356,16 @@ type modelCompareRunRequest struct {
 }
 
 type modelCompareResult struct {
-	ModelID       string `json:"model_id"`
-	Name          string `json:"name"`
-	Provider      string `json:"provider"`
-	Alias         string `json:"alias"`
-	UpstreamModel string `json:"upstream_model"`
-	LatencyMS     int64  `json:"latency_ms"`
-	Response      string `json:"response"`
-	Error         string `json:"error,omitempty"`
+	ModelID          string   `json:"model_id"`
+	Name             string   `json:"name"`
+	Provider         string   `json:"provider"`
+	Alias            string   `json:"alias"`
+	UpstreamModel    string   `json:"upstream_model"`
+	LatencyMS        int64    `json:"latency_ms"`
+	Response         string   `json:"response"`
+	Usage            *Usage   `json:"usage,omitempty"`
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd,omitempty"`
+	Error            string   `json:"error,omitempty"`
 }
 
 func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) {
@@ -473,7 +475,10 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		result.Response = completion.Choices[0].Message.Content
 	}
 	result.LatencyMS = time.Since(started).Milliseconds()
-	g.addRecord(g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "completed", response.StatusCode, completion.Usage, result.Response, time.Since(started)))
+	record := g.newRecord(requestRoute{Model: *selected, RequestedModel: input.ModelID}, "completed", response.StatusCode, completion.Usage, result.Response, time.Since(started))
+	result.Usage = record.Usage
+	result.EstimatedCostUSD = record.EstimatedCostUSD
+	g.addRecord(record)
 	writeJSON(w, http.StatusOK, result)
 }
 
