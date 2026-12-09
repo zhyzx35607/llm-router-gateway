@@ -135,9 +135,13 @@ const keyUsageFrom = document.querySelector('#key-usage-from');
 const keyUsageTo = document.querySelector('#key-usage-to');
 const keyUsageMessage = document.querySelector('#key-usage-message');
 const keyUsageRequestCount = document.querySelector('#key-usage-request-count');
+const keyUsageInputTokens = document.querySelector('#key-usage-input-tokens');
+const keyUsageOutputTokens = document.querySelector('#key-usage-output-tokens');
+const keyUsageTotalTokens = document.querySelector('#key-usage-total-tokens');
 const keyUsageModels = document.querySelector('#key-usage-models');
 const keyUsageDays = document.querySelector('#key-usage-days');
 const keyUsageRequests = document.querySelector('#key-usage-request-rows');
+const keyUsageDetailLabel = document.querySelector('#key-usage-detail-label');
 const keyUsageExport = document.querySelector('#key-usage-export');
 let keyUsageLoadSequence = 0;
 const audioSpeechForm = document.querySelector('#audio-speech-form');
@@ -2031,31 +2035,51 @@ function renderKeyUsageKeys(keys, selectedKey) {
   keyUsageKey.replaceChildren(new Option('全部密钥', ''));
   const keyIDs = new Set();
   for (const key of keys) {
-    const keyID = typeof key.key_id === 'string' ? key.key_id : '';
+    const keyID = typeof key.id === 'string' ? key.id : '';
     if (!keyID || keyIDs.has(keyID)) continue;
     keyIDs.add(keyID);
-    keyUsageKey.add(new Option(`密钥 ${keyID}`, keyID));
+    keyUsageKey.add(new Option(key.label || '未知密钥', keyID));
   }
   if (selectedKey && !keyIDs.has(selectedKey)) {
-    keyUsageKey.add(new Option(`密钥 ${selectedKey}`, selectedKey));
+    keyUsageKey.add(new Option('所选密钥', selectedKey));
   }
   keyUsageKey.value = selectedKey;
 }
 
-function renderKeyUsageSummary(summary) {
-  keyUsageRequestCount.textContent = formatKeyUsageCount(summary.requests);
-  document.querySelector('#key-usage-input-tokens').textContent = formatKeyUsageCount(summary.input_tokens);
-  document.querySelector('#key-usage-output-tokens').textContent = formatKeyUsageCount(summary.output_tokens);
-  document.querySelector('#key-usage-total-tokens').textContent = formatKeyUsageCount(summary.total_tokens);
+function sumKeyUsageTokens(rows, field) {
+  const values = rows.map((item) => usageNumber(item[field])).filter((value) => value !== null);
+  return values.length ? values.reduce((total, value) => total + value, 0) : null;
+}
+
+function keyUsageItemTotalTokens(item) {
+  const input = usageNumber(item.input_tokens);
+  const output = usageNumber(item.output_tokens);
+  return input === null || output === null ? null : input + output;
+}
+
+function keyUsageTokenValue(tokens, field) {
+  return formatKeyUsageCount(tokens ? tokens[field] : null);
+}
+
+function renderKeyUsageSummary(payload) {
+  const daily = Array.isArray(payload.daily) ? payload.daily : [];
+  keyUsageRequestCount.textContent = formatKeyUsageCount(payload.requests);
+  const inputTokens = sumKeyUsageTokens(daily, 'input_tokens');
+  const outputTokens = sumKeyUsageTokens(daily, 'output_tokens');
+  keyUsageInputTokens.textContent = formatKeyUsageCount(inputTokens);
+  keyUsageOutputTokens.textContent = formatKeyUsageCount(outputTokens);
+  keyUsageTotalTokens.textContent = formatKeyUsageCount(
+    inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens,
+  );
 
   keyUsageModels.replaceChildren();
-  const models = Array.isArray(summary.models) ? summary.models : [];
+  const models = Array.isArray(payload.models) ? payload.models : [];
   if (!models.length) {
     setKeyUsageEmpty(keyUsageModels, 4, '所选日期没有模型用量记录。');
   } else {
     for (const item of models) {
       const row = element('tr');
-      for (const value of [item.model, item.provider || '—', formatKeyUsageCount(item.requests), formatKeyUsageCount(item.total_tokens)]) {
+      for (const value of [item.model, item.provider || '—', formatKeyUsageCount(item.requests), formatKeyUsageCount(keyUsageItemTotalTokens(item))]) {
         row.append(element('td', '', value ?? '—'));
       }
       keyUsageModels.append(row);
@@ -2063,13 +2087,12 @@ function renderKeyUsageSummary(summary) {
   }
 
   keyUsageDays.replaceChildren();
-  const days = Array.isArray(summary.days) ? summary.days : [];
-  if (!days.length) {
+  if (!daily.length) {
     setKeyUsageEmpty(keyUsageDays, 5, '所选日期没有用量记录。');
   } else {
-    for (const item of days) {
+    for (const item of daily) {
       const row = element('tr');
-      for (const value of [item.date, formatKeyUsageCount(item.requests), formatKeyUsageCount(item.input_tokens), formatKeyUsageCount(item.output_tokens), formatKeyUsageCount(item.total_tokens)]) {
+      for (const value of [item.date, formatKeyUsageCount(item.requests), formatKeyUsageCount(item.input_tokens), formatKeyUsageCount(item.output_tokens), formatKeyUsageCount(keyUsageItemTotalTokens(item))]) {
         row.append(element('td', '', value ?? '—'));
       }
       keyUsageDays.append(row);
@@ -2077,29 +2100,32 @@ function renderKeyUsageSummary(summary) {
   }
 }
 
-function renderKeyUsageRequests(requests, selectedKey) {
+function renderKeyUsageRequests(requests, selectedKey, keyLabel) {
   keyUsageRequests.replaceChildren();
-  const count = document.querySelector('#key-usage-detail-count');
   if (!selectedKey) {
-    count.textContent = '';
+    keyUsageDetailLabel.textContent = '选择密钥后显示明细';
     setKeyUsageEmpty(keyUsageRequests, 7, '选择一个密钥查看请求明细。');
     return;
   }
   if (!requests.length) {
-    count.textContent = '0 条记录';
+    keyUsageDetailLabel.textContent = `${keyLabel} · 0 条记录`;
     setKeyUsageEmpty(keyUsageRequests, 7, '所选日期没有该密钥的请求记录。');
     return;
   }
 
-  count.textContent = `${requests.length.toLocaleString('zh-CN')} 条记录`;
+  keyUsageDetailLabel.textContent = `${keyLabel} · ${requests.length.toLocaleString('zh-CN')} 条记录`;
   for (const request of requests) {
     const row = element('tr');
-    let createdAt = request.created_at || '—';
+    let createdAt = request.time || '—';
     const parsedDate = new Date(createdAt);
     if (createdAt !== '—' && Number.isFinite(parsedDate.getTime())) {
       createdAt = parsedDate.toLocaleString('zh-CN', { timeZone: 'UTC', hour12: false });
     }
-    for (const value of [createdAt, request.model || '—', request.provider || '—', formatKeyUsageCount(request.status_code), formatKeyUsageCount(request.input_tokens), formatKeyUsageCount(request.output_tokens), formatKeyUsageCount(request.total_tokens)]) {
+    const tokens = request.tokens;
+    const inputTokens = usageNumber(tokens?.input);
+    const outputTokens = usageNumber(tokens?.output);
+    const totalTokens = inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens;
+    for (const value of [createdAt, request.model || '—', request.provider || '—', formatKeyUsageCount(request.status_code), keyUsageTokenValue(tokens, 'input'), keyUsageTokenValue(tokens, 'output'), formatKeyUsageCount(totalTokens)]) {
       row.append(element('td', '', value ?? '—'));
     }
     keyUsageRequests.append(row);
@@ -2119,24 +2145,27 @@ async function loadKeyUsage() {
 
   keyUsageMessage.classList.remove('error');
   keyUsageMessage.textContent = '正在读取密钥用量…';
+  keyUsageExport.disabled = true;
   try {
     const query = keyUsageQuery(from, to, selectedKey);
-    const result = await fetch(`/dashboard/api/key-usage${query ? `?${query}` : ''}`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!result.ok) throw new Error(await responseError(result, '读取密钥用量失败'));
-    const payload = await result.json();
+    const [keysResult, usageResult] = await Promise.all([
+      fetch('/dashboard/api/key-usage/keys', { headers: { Accept: 'application/json' } }),
+      fetch(`/dashboard/api/key-usage${query ? `?${query}` : ''}`, { headers: { Accept: 'application/json' } }),
+    ]);
+    if (!keysResult.ok) throw new Error(await responseError(keysResult, '读取密钥列表失败'));
+    if (!usageResult.ok) throw new Error(await responseError(usageResult, '读取密钥用量失败'));
+    const [keysPayload, payload] = await Promise.all([keysResult.json(), usageResult.json()]);
     if (loadSequence !== keyUsageLoadSequence) return;
-    const keys = Array.isArray(payload.keys) ? payload.keys : [];
-    const summary = payload.summary || {};
-    const requests = Array.isArray(payload.requests) ? payload.requests : [];
+    const keys = Array.isArray(keysPayload.keys) ? keysPayload.keys : [];
+    const records = Array.isArray(payload.records) ? payload.records : [];
     renderKeyUsageKeys(keys, selectedKey);
-    renderKeyUsageSummary(summary);
-    renderKeyUsageRequests(requests, selectedKey);
+    renderKeyUsageSummary(payload);
+    const keyLabel = keys.find((key) => key.id === selectedKey)?.label || '所选密钥';
+    renderKeyUsageRequests(records, selectedKey, keyLabel);
     keyUsageExport.disabled = !selectedKey;
     keyUsageMessage.textContent = selectedKey
-      ? `已读取密钥 ${selectedKey} 在所选日期内的用量。`
-      : `已读取全部密钥在所选日期内的用量，共 ${formatKeyUsageCount(summary.requests)} 次请求。`;
+      ? `已读取 ${keyLabel} 在所选日期内的用量。`
+      : `已读取全部密钥在所选日期内的用量，共 ${formatKeyUsageCount(payload.requests)} 次请求。`;
   } catch (error) {
     if (loadSequence !== keyUsageLoadSequence) return;
     keyUsageMessage.classList.add('error');
@@ -2144,7 +2173,7 @@ async function loadKeyUsage() {
     setKeyUsageEmpty(keyUsageModels, 4, '密钥用量暂时无法读取，请刷新重试。');
     setKeyUsageEmpty(keyUsageDays, 5, '密钥用量暂时无法读取，请刷新重试。');
     setKeyUsageEmpty(keyUsageRequests, 7, '请求明细暂时无法读取，请刷新重试。');
-    document.querySelector('#key-usage-detail-count').textContent = '';
+    keyUsageDetailLabel.textContent = '选择密钥后显示明细';
     console.error('Could not load API key usage:', error);
   }
 }

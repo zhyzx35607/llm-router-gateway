@@ -7,43 +7,45 @@ tmpdir="$(mktemp -d "$workspace_root/.key-usage-smoke.XXXXXX")"
 gateway_pid=
 provider_pid=
 cleanup() {
-  for process_id in "$gateway_pid" "$provider_pid"; do
-    if [[ -n "$process_id" ]]; then kill "$process_id" 2>/dev/null || true; fi
-  done
-  for process_id in "$gateway_pid" "$provider_pid"; do
-    if [[ -n "$process_id" ]]; then wait "$process_id" 2>/dev/null || true; fi
-  done
+  for pid in "$gateway_pid" "$provider_pid"; do [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true; done
+  for pid in "$gateway_pid" "$provider_pid"; do [[ -z "$pid" ]] || wait "$pid" 2>/dev/null || true; done
   rm -rf "$tmpdir"
 }
 trap cleanup EXIT
 
 read -r gateway_port provider_port < <(python3 - <<'PY'
 import socket
-ports = []
-reservations = []
-for _ in range(2):
-    sock = socket.socket()
+
+sockets = [socket.socket() for _ in range(2)]
+for sock in sockets:
     sock.bind(("127.0.0.1", 0))
-    reservations.append(sock)
-    ports.append(sock.getsockname()[1])
-print(*ports)
-for sock in reservations:
+print(*(sock.getsockname()[1] for sock in sockets))
+for sock in sockets:
     sock.close()
 PY
 )
 
-cat > "$tmpdir/provider.py" <<'PY'
+cat >"$tmpdir/provider.py" <<'PY'
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import sys
 
 class Provider(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health" else 404)
+        self.end_headers()
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-        tokens = {"alpha-upstream": (11, 3), "beta-upstream": (7, 2)}[request["model"]]
+        tokens = {"fixture-alpha": (100, 20, 10), "fixture-beta": (50, 10, 5)}[request["model"]]
         body = json.dumps({
-            "choices": [{"message": {"role": "assistant", "content": "SMOKE_REPLY"}}],
-            "usage": {"prompt_tokens": tokens[0], "completion_tokens": tokens[1], "total_tokens": sum(tokens)},
+            "choices": [{"message": {"role": "assistant", "content": "SMOKE_REPLY"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": tokens[0],
+                "completion_tokens": tokens[1],
+                "total_tokens": tokens[0] + tokens[1],
+                "prompt_tokens_details": {"cached_tokens": tokens[2]},
+            },
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -57,23 +59,29 @@ class Provider(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(sys.argv[1])), Provider).serve_forever()
 PY
 
-cat > "$tmpdir/config.yaml" <<YAML
+cat >"$tmpdir/config.yaml" <<YAML
 server:
   address: "127.0.0.1:$gateway_port"
-key_usage: "$tmpdir/key-usage.jsonl"
+usage_costs: usage-costs.json
 providers:
   - name: smoke-provider
     base_url: "http://127.0.0.1:$provider_port/v1"
     models:
       - alias: alpha
-        model: alpha-upstream
+        model: fixture-alpha
       - alias: beta
-        model: beta-upstream
+        model: fixture-beta
 YAML
 
 go build -o "$tmpdir/llm-router" ./cmd/llm-router
-python3 "$tmpdir/provider.py" "$provider_port" > "$tmpdir/provider.log" 2>&1 & provider_pid=$!
-"$tmpdir/llm-router" --config "$tmpdir/config.yaml" > "$tmpdir/gateway.log" 2>&1 & gateway_pid=$!
+python3 "$tmpdir/provider.py" "$provider_port" >"$tmpdir/provider.log" 2>&1 & provider_pid=$!
+provider_ready=0
+for _ in $(seq 1 80); do
+  if curl --silent --fail "http://127.0.0.1:$provider_port/health" >/dev/null; then provider_ready=1; break; fi
+  sleep 0.1
+done
+if [[ "$provider_ready" != 1 ]]; then cat "$tmpdir/provider.log" >&2; echo "测试上游未能启动" >&2; exit 1; fi
+"$tmpdir/llm-router" --config "$tmpdir/config.yaml" >"$tmpdir/gateway.log" 2>&1 & gateway_pid=$!
 base_url="http://127.0.0.1:$gateway_port"
 ready=0
 for _ in $(seq 1 80); do
@@ -89,81 +97,95 @@ import hashlib
 import io
 import json
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
 base = sys.argv[1]
-key_a = "smoke-secret-key-alpha"
-key_b = "smoke-secret-key-beta"
+key_a = "router-smoke-alpha"
+key_b = "router-smoke-beta"
 
 def request(path, body=None, key=None):
     data = None if body is None else json.dumps(body).encode()
     headers = {"Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    if key is not None:
+    if key:
         headers["Authorization"] = "Bearer " + key
     req = urllib.request.Request(base + path, data=data, headers=headers)
     with urllib.request.urlopen(req) as response:
         return response.read().decode()
 
-def completion(key, model):
+def complete(key, model):
     result = json.loads(request("/v1/chat/completions", {
         "model": model,
         "messages": [{"role": "user", "content": "KEY_USAGE_SMOKE"}],
     }, key))
     assert result["choices"][0]["message"]["content"] == "SMOKE_REPLY", result
-    assert "usage" in result, result
+    assert result["usage"]["prompt_tokens"] > 0, result
 
-completion(key_a, "alpha")
-completion(key_a, "alpha")
-completion(key_b, "beta")
+complete(key_a, "alpha")
+complete(key_a, "beta")
+complete(key_b, "beta")
 
-today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-tomorrow = (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1)).isoformat()
+today = datetime.datetime.now(datetime.timezone.utc).date()
+start = today.isoformat()
+tomorrow = (today + datetime.timedelta(days=1)).isoformat()
 key_a_id = "key_" + hashlib.sha256(key_a.encode()).hexdigest()
 key_b_id = "key_" + hashlib.sha256(key_b.encode()).hexdigest()
 
-def key_usage(key_id=None, start=today, end=today):
-    params = {"from": start, "to": end}
-    if key_id is not None:
-        params["key_id"] = key_id
-    path = "/dashboard/api/key-usage?" + urllib.parse.urlencode(params)
-    return json.loads(request(path))
+def key_usage(key_id="", from_date=start, to_date=start):
+    query = urllib.parse.urlencode({"key_id": key_id, "from": from_date, "to": to_date})
+    return json.loads(request("/dashboard/api/key-usage?" + query))
+
+keys_text = request("/dashboard/api/key-usage/keys")
+keys = {row["id"]: row for row in json.loads(keys_text)["keys"]}
+assert keys[key_a_id]["requests"] == 2 and keys[key_b_id]["requests"] == 1, keys
+assert keys[key_a_id]["label"] != key_a and keys[key_b_id]["label"] != key_b
+assert key_a not in keys_text and key_b not in keys_text
 
 all_usage = key_usage()
-assert all_usage["summary"]["requests"] == 3, all_usage
-assert sorted((item["key_id"], item["requests"]) for item in all_usage["keys"]) == sorted([(key_a_id, 2), (key_b_id, 1)]), all_usage
-models = {(item["model"], item["requests"]) for item in all_usage["summary"]["models"]}
-assert models == {("alpha", 2), ("beta", 1)}, all_usage
-assert all_usage["summary"]["days"] == [{
-    "date": today, "requests": 3, "input_tokens": 29, "output_tokens": 8, "total_tokens": 37,
+assert all_usage["requests"] == 3, all_usage
+assert {(row["model"], row["requests"]) for row in all_usage["models"]} == {("alpha", 1), ("beta", 2)}, all_usage
+assert all_usage["daily"] == [{
+    "date": start, "requests": 3, "input_tokens": 200, "output_tokens": 40, "cached_input_tokens": 20,
 }], all_usage
-assert all_usage["requests"] == [], all_usage
+assert len(all_usage["records"]) == 3, all_usage
 
-selected = key_usage(key_a_id)
-assert selected["summary"]["requests"] == 2, selected
-assert [(item["model"], item["requests"]) for item in selected["summary"]["models"]] == [("alpha", 2)], selected
-assert len(selected["requests"]) == 2 and all(item["key_id"] == key_a_id for item in selected["requests"]), selected
-assert all(item["provider"] == "smoke-provider" and item["status_code"] == 200 for item in selected["requests"]), selected
-assert sum(item["total_tokens"] for item in selected["requests"]) == 28, selected
+selected_text = request("/dashboard/api/key-usage?" + urllib.parse.urlencode({
+    "key_id": key_a_id, "from": start, "to": start,
+}))
+selected = json.loads(selected_text)
+assert selected["key_id"] == key_a_id and selected["requests"] == 2, selected
+assert {(row["model"], row["requests"]) for row in selected["models"]} == {("alpha", 1), ("beta", 1)}, selected
+assert len(selected["records"]) == 2, selected
+assert {row["model"] for row in selected["records"]} == {"alpha", "beta"}, selected
+assert all(row["key_label"] == keys[key_a_id]["label"] and row["status_code"] == 200 for row in selected["records"]), selected
+assert sum(row["tokens"]["input"] for row in selected["records"]) == 150, selected
+assert key_a not in selected_text and key_b not in selected_text
 
-other_key = key_usage(key_b_id)
-assert other_key["summary"]["requests"] == 1, other_key
-assert [(item["model"], item["requests"]) for item in other_key["summary"]["models"]] == [("beta", 1)], other_key
-assert len(other_key["requests"]) == 1 and other_key["requests"][0]["key_id"] == key_b_id, other_key
-
-empty = key_usage(key_a_id, tomorrow, tomorrow)
-assert empty["summary"]["requests"] == 0 and empty["summary"]["models"] == [] and empty["requests"] == [], empty
-
-csv_path = "/dashboard/api/key-usage/export.csv?" + urllib.parse.urlencode({"from": today, "to": today, "key_id": key_a_id})
+csv_path = "/dashboard/api/key-usage/export.csv?" + urllib.parse.urlencode({
+    "key_id": key_a_id, "from": start, "to": start,
+})
 csv_text = request(csv_path)
 rows = list(csv.DictReader(io.StringIO(csv_text)))
-assert len(rows) == 2, csv_text
-assert all(row["密钥 ID"] == key_a_id and row["模型"] == "alpha" and row["服务商"] == "smoke-provider" for row in rows), rows
-assert all(row["状态码"] == "200" and row["输入令牌"] == "11" and row["输出令牌"] == "3" and row["总令牌"] == "14" for row in rows), rows
-assert key_a not in csv_text and key_b not in csv_text, csv_text
-assert key_a not in json.dumps(all_usage) and key_b not in json.dumps(selected), "API 响应暴露了密钥原文"
+assert len(rows) == 2, rows
+assert {row["模型"] for row in rows} == {"alpha", "beta"}, rows
+assert all(row["密钥标签"] == keys[key_a_id]["label"] and row["HTTP 状态码"] == "200" for row in rows), rows
+assert key_a not in csv_text and key_b not in csv_text
 
-print("通过：双密钥真实请求、日期筛选、用量统计、模型分布、请求明细、CSV 与密钥脱敏")
+all_keys_csv = "/dashboard/api/key-usage/export.csv?" + urllib.parse.urlencode({"from": start, "to": start})
+try:
+    request(all_keys_csv)
+except urllib.error.HTTPError as error:
+    error_text = error.read().decode()
+    assert error.code == 400 and "请选择一个密钥" in error_text, (error.code, error_text)
+else:
+    raise AssertionError("CSV export without key_id should be rejected")
+
+empty = key_usage(key_a_id, tomorrow, tomorrow)
+assert empty["requests"] == 0 and empty["records"] == [], empty
+dashboard = request("/dashboard")
+assert 'id="key-usage-key"' in dashboard and 'id="key-usage-export"' in dashboard
+print("通过：双密钥真实请求、仪表盘筛选、统计、模型分布、明细、日期范围、CSV 和密钥脱敏")
 PY

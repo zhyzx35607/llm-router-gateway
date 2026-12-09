@@ -271,7 +271,7 @@ providers:
 
 ## 按 API 密钥查看用量
 
-调用网关的 `/v1/chat/completions` 接口时，在 `Authorization` 请求头中携带客户端 API 密钥，网关会将它关联到请求记录，用于仪表盘中的密钥用量统计。网关不会验证客户端发来的 Bearer 密钥，此统计按该值归类请求，与 `providers[].api_key` 中配置的上游服务商密钥无关。统计包含流式请求和已转发到上游的请求，按密钥、模型和日期范围展示请求次数与模型分布，并可进入单个密钥的请求明细、下载对应 CSV。未提供密钥的请求会归为未标识请求。请求校验或路由阶段提前返回的请求，以及语音接口请求，不计入此统计。
+调用网关的 `/v1/chat/completions` 接口时，在 `Authorization` 请求头中携带客户端 API 密钥，网关会将它关联到请求记录，用于仪表盘中的密钥用量统计。不同集成应使用各自稳定的客户端密钥值，便于区分用量。网关不会验证客户端发来的 Bearer 密钥，此统计按该值归类请求，与 `providers[].api_key` 中配置的上游服务商密钥无关。统计包含流式请求和已转发到上游的请求，按密钥、模型和日期范围展示请求次数与模型分布，并可进入单个密钥的请求明细、下载对应 CSV。未提供密钥的请求会归为未标识请求。请求校验或路由阶段提前返回的请求，以及语音接口请求，不计入此统计。
 
 例如，在调用现有 OpenAI 兼容接口时添加 `Authorization` 请求头：
 
@@ -282,7 +282,21 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
 
-打开仪表盘的“密钥用量”区域，选择起止日期和密钥即可查看该密钥的请求数、模型分布及明细。页面以匿名密钥标识显示密钥归属，页面、明细和 CSV 均不包含可用于认证的密钥原文。统计从启用密钥用量记录后开始累积，不会补录此前的请求。
+为不同集成设置不同的 Bearer 值后，按相同方式调用即可分别统计，例如：
+
+```sh
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Authorization: Bearer chatbot-integration' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
+
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Authorization: Bearer report-integration' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local","messages":[{"role":"user","content":"生成摘要"}]}'
+```
+
+打开仪表盘的“密钥用量”区域，选择起止日期和密钥即可查看该密钥的请求数、模型分布、按日期变化和请求明细，并下载当前筛选范围的 CSV。页面以匿名密钥标识显示密钥归属，页面、明细和 CSV 均不包含可用于认证的密钥原文。统计从启用密钥用量记录后开始累积，不会补录此前的请求。
 
 ## 批量请求
 

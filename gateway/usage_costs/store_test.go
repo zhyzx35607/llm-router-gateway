@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 )
 
 func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
@@ -99,5 +101,59 @@ func TestSummarySeparatesProvidersWithTheSameModelAlias(t *testing.T) {
 	}
 	if rows[0].EstimatedCostUSD == nil || math.Abs(*rows[0].EstimatedCostUSD-0.12) > 1e-12 || rows[1].EstimatedCostUSD == nil || math.Abs(*rows[1].EstimatedCostUSD-0.34) > 1e-12 {
 		t.Fatalf("provider-specific prices were not applied: %+v", rows)
+	}
+}
+
+func TestLegacyKeyUsageMigrationRepairsKeyIDWithoutDoubleCounting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage-costs.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(Record{ID: "shared-request", CreatedAt: "2026-12-08T10:00:00Z", Model: "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	input := int64(7)
+	legacy := []key_usage.Record{
+		{ID: "shared-request", CreatedAt: "2026-12-08T10:00:00Z", KeyID: key_usage.IDFromKey("alpha-test-key"), Model: "alpha"},
+		{ID: "legacy-only", CreatedAt: "2026-12-08T11:00:00Z", KeyID: key_usage.AnonymousKeyID, Model: "beta", InputTokens: &input},
+	}
+	if err := store.ImportLegacyKeyUsage(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ImportLegacyKeyUsage(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.records) != 2 {
+		t.Fatalf("migration should keep one row per request ID, got %d", len(store.records))
+	}
+	keyID := key_usage.IDFromKey("alpha-test-key")
+	alpha, err := store.KeyUsage(keyID, "2026-12-08", "2026-12-08")
+	if err != nil || alpha.Requests != 1 || len(alpha.Records) != 1 || alpha.Records[0].ID != "shared-request" {
+		t.Fatalf("matching legacy request should fill the old key ID once: result=%+v err=%v", alpha, err)
+	}
+	unkeyed, err := store.KeyUsage(key_usage.UnkeyedID, "2026-12-08", "2026-12-08")
+	if err != nil || unkeyed.Requests != 1 || len(unkeyed.Records) != 1 || unkeyed.Records[0].ID != "legacy-only" {
+		t.Fatalf("legacy-only anonymous request should be imported once: result=%+v err=%v", unkeyed, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.ImportLegacyKeyUsage(legacy); err != nil {
+		t.Fatal(err)
+	}
+	alpha, err = store.KeyUsage(keyID, "2026-12-08", "2026-12-08")
+	if err != nil || alpha.Requests != 1 || len(alpha.Records) != 1 {
+		t.Fatalf("restart should preserve key ID repair without duplicate counts: result=%+v err=%v", alpha, err)
+	}
+	all, err := store.KeyUsage("", "2026-12-08", "2026-12-08")
+	if err != nil || all.Requests != 2 || len(all.Records) != 2 {
+		t.Fatalf("restart should retain exactly two unique requests: result=%+v err=%v", all, err)
 	}
 }

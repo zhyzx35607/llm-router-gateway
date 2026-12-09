@@ -172,6 +172,11 @@ func (s *Store) Keys() []KeySummary {
 	return keys
 }
 
+// Records returns a snapshot for one-time migration to the unified usage log.
+func (s *Store) Records() []Record {
+	return s.snapshot()
+}
+
 // Summary returns totals and model/day distributions for inclusive UTC dates.
 // Empty bounds are unbounded. keyID may be empty to include all keys.
 func (s *Store) Summary(from, to, keyID string) (Summary, error) {

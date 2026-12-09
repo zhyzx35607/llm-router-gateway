@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -30,7 +31,6 @@ type Config struct {
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
 	UsageCostsStore     *usage_costs.Store
-	KeyUsageStore       *key_usage.Store
 }
 
 type Provider struct {
@@ -238,12 +238,27 @@ func LoadConfig(path string) (Config, error) {
 	if !filepath.IsAbs(keyUsagePath) {
 		keyUsagePath = filepath.Join(filepath.Dir(path), keyUsagePath)
 	}
-	keyUsage, err := key_usage.Open(keyUsagePath)
-	if err != nil {
+	if _, err := os.Stat(keyUsagePath); err == nil {
+		legacyKeyUsage, err := key_usage.Open(keyUsagePath)
+		if err != nil {
+			_ = usageCosts.Close()
+			return Config{}, fmt.Errorf("open legacy key usage: %w", err)
+		}
+		legacyRecords := legacyKeyUsage.Records()
+		closeErr := legacyKeyUsage.Close()
+		if closeErr != nil {
+			_ = usageCosts.Close()
+			return Config{}, fmt.Errorf("close legacy key usage: %w", closeErr)
+		}
+		if err := usageCosts.ImportLegacyKeyUsage(legacyRecords); err != nil {
+			_ = usageCosts.Close()
+			return Config{}, fmt.Errorf("migrate legacy key usage: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		_ = usageCosts.Close()
-		return Config{}, fmt.Errorf("open key usage: %w", err)
+		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, KeyUsageStore: keyUsage}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
 }
 
 func validateFallbackReferences(fallbacks []modelfallback.Model, providers []Provider) error {

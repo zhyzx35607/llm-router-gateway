@@ -99,13 +99,19 @@ func Open(path string) (*Store, error) {
 	store.log = file
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	indices := make(map[string]int)
 	for scanner.Scan() {
 		var record Record
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
 			_ = file.Close()
 			return nil, fmt.Errorf("decode usage record: %w", err)
 		}
-		store.records = append(store.records, record)
+		if index, exists := indices[record.ID]; exists {
+			store.records[index] = mergeRecord(store.records[index], record)
+		} else {
+			indices[record.ID] = len(store.records)
+			store.records = append(store.records, record)
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		_ = file.Close()
@@ -159,6 +165,108 @@ func (s *Store) Append(record Record) error {
 	}
 	s.records = append(s.records, record)
 	return nil
+}
+
+// ImportLegacyKeyUsage copies records from the former key-usage log. Matching
+// request IDs are counted once; a legacy key ID fills a missing ID in the
+// unified log, which older versions wrote before key tracking was added.
+func (s *Store) ImportLegacyKeyUsage(records []key_usage.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	indices := make(map[string]int, len(s.records)+len(records))
+	for i, record := range s.records {
+		indices[record.ID] = i
+	}
+	for _, legacy := range records {
+		keyID := legacyKeyID(legacy.KeyID)
+		if index, exists := indices[legacy.ID]; exists {
+			current := s.records[index]
+			if current.KeyID == "" && keyID != "" {
+				current.KeyID = keyID
+				if err := s.writeRecord(current); err != nil {
+					return err
+				}
+				s.records[index] = current
+			}
+			continue
+		}
+		var usage *Usage
+		if legacy.InputTokens != nil || legacy.OutputTokens != nil {
+			usage = &Usage{InputTokens: cloneInt64(legacy.InputTokens), OutputTokens: cloneInt64(legacy.OutputTokens)}
+		}
+		record := Record{
+			ID: legacy.ID, CreatedAt: legacy.CreatedAt, Model: legacy.Model,
+			Provider: legacy.Provider, Usage: usage, KeyID: keyID, StatusCode: legacy.StatusCode,
+		}
+		if strings.TrimSpace(record.ID) == "" || strings.TrimSpace(record.Model) == "" {
+			return errors.New("legacy key usage record requires an id and model")
+		}
+		if _, err := time.Parse(time.RFC3339Nano, record.CreatedAt); err != nil {
+			return fmt.Errorf("legacy key usage record has invalid created_at: %w", err)
+		}
+		if err := s.writeRecord(record); err != nil {
+			return err
+		}
+		s.records = append(s.records, record)
+		indices[record.ID] = len(s.records) - 1
+	}
+	return nil
+}
+
+func (s *Store) writeRecord(record Record) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("encode migrated usage record: %w", err)
+	}
+	if s.log != nil {
+		if _, err := s.log.Write(append(data, '\n')); err != nil {
+			return fmt.Errorf("write migrated usage record: %w", err)
+		}
+	}
+	return nil
+}
+
+func legacyKeyID(id string) string {
+	switch {
+	case id == key_usage.AnonymousKeyID:
+		return key_usage.UnkeyedID
+	case id == "":
+		return key_usage.LegacyUnknownID
+	case key_usage.ValidID(id):
+		return id
+	default:
+		return key_usage.LegacyUnknownID
+	}
+}
+
+func mergeRecord(current, update Record) Record {
+	if update.KeyID == "" {
+		update.KeyID = current.KeyID
+	}
+	if update.Provider == "" {
+		update.Provider = current.Provider
+	}
+	if update.Status == "" {
+		update.Status = current.Status
+	}
+	if update.StatusCode == 0 {
+		update.StatusCode = current.StatusCode
+	}
+	if update.Usage == nil {
+		update.Usage = current.Usage
+	} else if current.Usage != nil {
+		if update.Usage.InputTokens == nil {
+			update.Usage.InputTokens = cloneInt64(current.Usage.InputTokens)
+		}
+		if update.Usage.OutputTokens == nil {
+			update.Usage.OutputTokens = cloneInt64(current.Usage.OutputTokens)
+		}
+		if update.Usage.CachedInputTokens == nil {
+			update.Usage.CachedInputTokens = cloneInt64(current.Usage.CachedInputTokens)
+		}
+	}
+	return update
 }
 
 // Prices returns the saved model rates in model-name order.
