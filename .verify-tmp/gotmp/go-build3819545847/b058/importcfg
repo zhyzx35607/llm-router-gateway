@@ -1,5 +1,0 @@
-# import config
-packagefile errors=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b003/_pkg_.a
-packagefile io=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b021/_pkg_.a
-packagefile io/fs=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b050/_pkg_.a
-packagefile time=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b046/_pkg_.a

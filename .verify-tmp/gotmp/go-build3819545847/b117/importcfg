@@ -1,8 +1,0 @@
-# import config
-importmap golang.org/x/crypto/internal/alias=vendor/golang.org/x/crypto/internal/alias
-packagefile crypto/cipher=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b070/_pkg_.a
-packagefile encoding/binary=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b030/_pkg_.a
-packagefile errors=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b003/_pkg_.a
-packagefile vendor/golang.org/x/crypto/internal/alias=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b118/_pkg_.a
-packagefile math/bits=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b032/_pkg_.a
-packagefile runtime=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b009/_pkg_.a

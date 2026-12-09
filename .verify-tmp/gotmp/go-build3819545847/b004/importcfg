@@ -1,5 +1,0 @@
-# import config
-packagefile internal/abi=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b005/_pkg_.a
-packagefile internal/goarch=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b006/_pkg_.a
-packagefile internal/unsafeheader=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b008/_pkg_.a
-packagefile runtime=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b009/_pkg_.a

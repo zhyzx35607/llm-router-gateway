@@ -1,5 +1,0 @@
-# import config
-packagefile crypto=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b069/_pkg_.a
-packagefile crypto/cipher=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b070/_pkg_.a
-packagefile crypto/internal/boring/sig=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b073/_pkg_.a
-packagefile hash=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b065/_pkg_.a

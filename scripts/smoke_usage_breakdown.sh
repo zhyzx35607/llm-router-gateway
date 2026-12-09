@@ -73,11 +73,8 @@ with open(config_path, "w", encoding="utf-8") as stream:
     json.dump(config, stream)
 PY
 
-mkdir -p "$workspace_root/.verify-tmp/gocache" \
-  "$workspace_root/.verify-tmp/gomod" "$workspace_root/.verify-tmp/gotmp"
-GOCACHE="$workspace_root/.verify-tmp/gocache" \
-GOMODCACHE="$workspace_root/.verify-tmp/gomod" \
-GOTMPDIR="$workspace_root/.verify-tmp/gotmp" \
+mkdir -p "$scratch/gotmp"
+GOTMPDIR="$scratch/gotmp" \
   go build -o "$scratch/llm-router" ./cmd/llm-router
 (cd "$scratch" && exec "$scratch/llm-router" --config "$scratch/config.json") >"$scratch/gateway.log" 2>&1 &
 gateway_pid=$!

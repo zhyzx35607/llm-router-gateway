@@ -12,6 +12,8 @@
 /.smoke-*/
 /.playground-smoke.*/
 /.usage-cost-smoke.*/
+/.usage-breakdown-smoke.*/
+/.verify-tmp/
 /examples/model_fallback/model-fallbacks.json
 node_modules/
 .venv/
