@@ -609,7 +609,7 @@ func checkDashboardEntryAndEmptyModelState() error {
 		{path: "/", contains: []string{`href="#model-presets"`, `id="model-presets"`, `lang="zh-CN"`, "尚未配置可用模型。请先在网关配置中添加服务商和模型，再创建预设。"}},
 		{path: "/dashboard.js", contains: []string{"presetNoModelsMessage.hidden = providers.length > 0;", "if (!providers.length)", "presetProviderSelect.disabled = true;", "presetModelSelect.disabled = true;", "presetSaveButton.disabled = true;"}},
 		{path: "/stream-playground/", contains: []string{`id="preset-select"`, `id="export-presets"`, `id="import-presets-button"`, `id="import-presets-file"`}},
-		{path: "/stream-playground/app.js", contains: []string{"function exportPresets()", "function importPresets(file)", "item.name.toLowerCase() === preset.name.toLowerCase()", "method: existing ? 'PUT' : 'POST'"}},
+		{path: "/stream-playground/app.js", contains: []string{"function exportPresets()", "function importPresets(file)", "const entries = Array.isArray(payload) ? payload", "method: 'POST'"}},
 	}
 	for _, page := range pages {
 		response, err := client.Get(server.URL + page.path)
