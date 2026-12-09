@@ -173,6 +173,7 @@ let attachedImage = null;
 let imageReadVersion = 0;
 let configuredModels = [];
 let fallbackDrafts = new Map();
+let fallbackSettingsLoaded = false;
 let editingPreset = null;
 let modelPresets = [];
 let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
@@ -788,8 +789,8 @@ function renderFallbackSettings() {
   }
   if (entries.some((model) => fallbackModelKey(model) === previous)) fallbackPrimary.value = previous;
   else if (entries.length) fallbackPrimary.value = fallbackModelKey(entries[0]);
-  fallbackPrimary.disabled = entries.length === 0;
-  fallbackSaveButton.disabled = entries.length === 0;
+  fallbackPrimary.disabled = entries.length === 0 || !fallbackSettingsLoaded;
+  fallbackSaveButton.disabled = entries.length === 0 || !fallbackSettingsLoaded;
 
   const primary = selectedFallbackPrimary();
   if (!primary) {
@@ -810,8 +811,8 @@ function renderFallbackSettings() {
   fallbackAddModel.replaceChildren();
   if (!available.length) fallbackAddModel.add(new Option('没有可添加的备用模型', ''));
   for (const model of available) fallbackAddModel.add(new Option(`${model.provider} · ${model.alias}`, model.alias));
-  fallbackAddModel.disabled = !available.length;
-  fallbackAddButton.disabled = !available.length;
+  fallbackAddModel.disabled = !available.length || !fallbackSettingsLoaded;
+  fallbackAddButton.disabled = !available.length || !fallbackSettingsLoaded;
 
   fallbackOrder.replaceChildren();
   if (!selected.length) {
@@ -824,7 +825,7 @@ function renderFallbackSettings() {
       for (const [label, delta] of [['上移', -1], ['下移', 1]]) {
         const move = element('button', '', label);
         move.type = 'button';
-        move.disabled = index + delta < 0 || index + delta >= selected.length;
+        move.disabled = index + delta < 0 || index + delta >= selected.length || !fallbackSettingsLoaded;
         move.setAttribute('aria-label', `${label}备用模型 ${alias}`);
         move.addEventListener('click', () => {
           const reordered = [...currentFallbackDraft()];
@@ -836,6 +837,7 @@ function renderFallbackSettings() {
       }
       const remove = element('button', '', '移除');
       remove.type = 'button';
+      remove.disabled = !fallbackSettingsLoaded;
       remove.setAttribute('aria-label', `移除备用模型 ${alias}`);
       remove.addEventListener('click', () => {
         fallbackDrafts.set(fallbackModelKey(primary), currentFallbackDraft().filter((item) => item !== alias));
@@ -853,6 +855,8 @@ function setFallbackStatus(message, isError = false) {
 }
 
 async function loadModelFallbacks() {
+  fallbackSettingsLoaded = false;
+  renderFallbackSettings();
   const result = await fetch('/dashboard/api/model-fallbacks', { headers: { Accept: 'application/json' } });
   if (!result.ok) throw new Error(await responseError(result, '读取故障切换设置失败'));
   const payload = await result.json();
@@ -864,13 +868,14 @@ async function loadModelFallbacks() {
     const fallbacks = Array.isArray(model.fallback_models) ? model.fallback_models.filter((alias) => typeof alias === 'string') : [];
     fallbackDrafts.set(key, [...fallbacks]);
   }
+  fallbackSettingsLoaded = true;
   renderFallbackSettings();
   setFallbackStatus('已读取模型故障切换设置。');
 }
 
 async function saveModelFallbacks() {
   const primary = selectedFallbackPrimary();
-  if (!primary) return;
+  if (!fallbackSettingsLoaded || !primary) return;
   const fallbacks = currentFallbackDraft();
   fallbackSaveButton.disabled = true;
   setFallbackStatus(`正在保存 ${primary.alias} 的备用顺序…`);
@@ -1847,6 +1852,8 @@ async function deletePreset(preset) {
 }
 
 async function loadModels() {
+  fallbackSettingsLoaded = false;
+  renderFallbackSettings();
   modelSelect.disabled = true;
   try {
     const [result, presetModelsResult] = await Promise.all([

@@ -79,6 +79,12 @@ YAML
 
 go build -o "$tmpdir/llm-router" ./cmd/llm-router
 python3 "$tmpdir/provider.py" "$provider_port" & provider_pid=$!
+provider_ready=0
+for _ in $(seq 1 80); do
+  if curl --silent --max-time 0.2 "http://127.0.0.1:$provider_port/" >/dev/null; then provider_ready=1; break; fi
+  sleep 0.05
+done
+if [[ "$provider_ready" != 1 ]]; then echo "本地测试上游未能启动" >&2; exit 1; fi
 "$tmpdir/llm-router" --config "$tmpdir/config.yaml" >"$tmpdir/gateway.log" 2>&1 & gateway_pid=$!
 base_url="http://127.0.0.1:$gateway_port"
 ready=0

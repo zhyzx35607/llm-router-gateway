@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1358,7 +1359,17 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if stream && response.StatusCode < 300 {
-			g.forwardStream(w, response, started, route)
+			if !g.forwardStream(w, response, started, route) {
+				_ = response.Body.Close()
+				if index < len(routes)-1 {
+					lastFailureReason = "上游响应读取失败"
+					continue
+				}
+				setRouteHeaders(w, route)
+				g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+				http.Error(w, "could not read upstream response", http.StatusBadGateway)
+				return
+			}
 			_ = response.Body.Close()
 			return
 		}
@@ -1493,19 +1504,22 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	return nil
 }
 
-func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, started time.Time, route requestRoute) {
+func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, started time.Time, route requestRoute) bool {
+	reader := bufio.NewReader(response.Body)
+	line, err := reader.ReadBytes('\n')
+	if len(line) == 0 && err != nil && err != io.EOF {
+		return false
+	}
 	copyResponseHeaders(w.Header(), response.Header)
 	setRouteHeaders(w, route)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(response.StatusCode)
 	flusher, _ := w.(http.Flusher)
-	reader := bufio.NewReader(response.Body)
 	content := strings.Builder{}
 	var usage *Usage
 	status := "completed"
 	for {
-		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			if _, writeErr := w.Write(line); writeErr != nil {
 				status = "failed"
@@ -1524,8 +1538,10 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			}
 			break
 		}
+		line, err = reader.ReadBytes('\n')
 	}
 	g.addRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)))
+	return true
 }
 
 func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
