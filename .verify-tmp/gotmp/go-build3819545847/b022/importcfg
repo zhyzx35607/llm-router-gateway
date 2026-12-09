@@ -1,0 +1,4 @@
+# import config
+packagefile internal/race=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b023/_pkg_.a
+packagefile runtime=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b009/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b024/_pkg_.a

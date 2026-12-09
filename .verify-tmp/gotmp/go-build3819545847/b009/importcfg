@@ -1,0 +1,14 @@
+# import config
+packagefile internal/abi=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b005/_pkg_.a
+packagefile internal/bytealg=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b010/_pkg_.a
+packagefile internal/chacha8rand=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b012/_pkg_.a
+packagefile internal/coverage/rtcov=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b013/_pkg_.a
+packagefile internal/cpu=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b011/_pkg_.a
+packagefile internal/goarch=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b006/_pkg_.a
+packagefile internal/godebugs=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b014/_pkg_.a
+packagefile internal/goexperiment=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b015/_pkg_.a
+packagefile internal/goos=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b016/_pkg_.a
+packagefile runtime/internal/atomic=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b017/_pkg_.a
+packagefile runtime/internal/math=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b018/_pkg_.a
+packagefile runtime/internal/sys=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b019/_pkg_.a
+packagefile runtime/internal/syscall=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b020/_pkg_.a

@@ -1,0 +1,8 @@
+# import config
+packagefile context=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b057/_pkg_.a
+packagefile crypto/tls=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b079/_pkg_.a
+packagefile internal/nettrace=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b109/_pkg_.a
+packagefile net=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b107/_pkg_.a
+packagefile net/textproto=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gocache/da/daf81fdcaf5dc407bc543ad77d0ceb454e0b4849c00da7207375b1d331dbc8ef-d
+packagefile reflect=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b033/_pkg_.a
+packagefile time=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b046/_pkg_.a

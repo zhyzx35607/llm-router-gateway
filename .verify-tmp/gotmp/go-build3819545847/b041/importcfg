@@ -1,0 +1,17 @@
+# import config
+packagefile errors=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b003/_pkg_.a
+packagefile internal/bytealg=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b010/_pkg_.a
+packagefile internal/itoa=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b034/_pkg_.a
+packagefile internal/poll=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b042/_pkg_.a
+packagefile internal/safefilepath=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b047/_pkg_.a
+packagefile internal/syscall/execenv=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b048/_pkg_.a
+packagefile internal/syscall/unix=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b043/_pkg_.a
+packagefile internal/testlog=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b049/_pkg_.a
+packagefile io=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b021/_pkg_.a
+packagefile io/fs=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b050/_pkg_.a
+packagefile runtime=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b009/_pkg_.a
+packagefile sort=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b040/_pkg_.a
+packagefile sync=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b022/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b024/_pkg_.a
+packagefile syscall=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b044/_pkg_.a
+packagefile time=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b046/_pkg_.a

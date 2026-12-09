@@ -127,8 +127,11 @@ const batchExportCSV = document.querySelector('#batch-export-csv');
 const batchExportJSONL = document.querySelector('#batch-export-jsonl');
 const usageFrom = document.querySelector('#usage-from');
 const usageTo = document.querySelector('#usage-to');
+const usageModel = document.querySelector('#usage-model');
 const usageMessage = document.querySelector('#usage-message');
 const usageSummaryBody = document.querySelector('#usage-summary-body');
+const usageRequestBody = document.querySelector('#usage-request-body');
+const usageRequestCount = document.querySelector('#usage-request-count');
 const usagePricesBody = document.querySelector('#usage-prices-body');
 const keyUsageKey = document.querySelector('#key-usage-key');
 const keyUsageFrom = document.querySelector('#key-usage-from');
@@ -2011,10 +2014,11 @@ function localDateValue(date) {
   return `${year}-${month}-${day}`;
 }
 
-function usageQuery(from, to) {
+function usageQuery(from, to, model = '') {
   const query = new URLSearchParams();
   if (from) query.set('from', from);
   if (to) query.set('to', to);
+  if (model) query.set('model', model);
   return query.toString();
 }
 
@@ -2203,11 +2207,21 @@ function exportKeyUsageCSV() {
   window.location.href = `/dashboard/api/key-usage/export.csv?${query}`;
 }
 
-async function getUsageCosts(from, to) {
-  const result = await fetch(`/dashboard/api/usage-costs?${usageQuery(from, to)}`, {
+async function getUsageCosts(from, to, model = '') {
+  const query = usageQuery(from, to, model);
+  const result = await fetch(`/dashboard/api/usage-costs${query ? `?${query}` : ''}`, {
     headers: { Accept: 'application/json' },
   });
   if (!result.ok) throw new Error(await responseError(result, '读取用量账单失败'));
+  return result.json();
+}
+
+async function getUsageRequests(from, to, model = '') {
+  const query = usageQuery(from, to, model);
+  const result = await fetch(`/dashboard/api/usage-costs/requests${query ? `?${query}` : ''}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!result.ok) throw new Error(await responseError(result, '读取请求明细失败'));
   return result.json();
 }
 
@@ -2300,6 +2314,127 @@ function renderUsageRows(rows) {
     row.append(costCell);
     usageSummaryBody.append(row);
   }
+}
+
+function usageRequestStatus(request) {
+  const status = String(request.status || '').toLowerCase();
+  const statusCode = Number(request.status_code);
+  const failed = status === 'failed' || (Number.isFinite(statusCode) && statusCode >= 400);
+  const label = status === 'failed' ? '失败' : status === 'completed' ? '已完成' : (request.status || (statusCode ? (failed ? '失败' : '已完成') : '未知'));
+  return { failed, label: statusCode ? `${label}（${statusCode}）` : label };
+}
+
+function usageRequestCost(request) {
+  const cost = usageNumber(request.estimated_cost_usd);
+  if (cost !== null) return formatUSD(cost);
+  if (request.unknown_usage) return '用量未知';
+  if (request.unpriced) return '价格未设置';
+  return '—';
+}
+
+function usageRequestTime(value) {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.getTime())) return value || '—';
+  return date.toLocaleString('zh-CN', { timeZone: 'UTC', hour12: false });
+}
+
+function usageRequestTokens(request) {
+  const usage = request.usage || {};
+  return {
+    input: usageNumber(usage.input_tokens),
+    output: usageNumber(usage.output_tokens),
+    cached: usageNumber(usage.cached_input_tokens),
+  };
+}
+
+function appendUsageRequestFact(container, label, value) {
+  const fact = element('div', 'usage-request-fact');
+  fact.append(element('span', '', label), element('strong', '', value || '—'));
+  container.append(fact);
+}
+
+function renderUsageRequests(requests) {
+  usageRequestBody.replaceChildren();
+  usageRequestCount.textContent = `${requests.length.toLocaleString('zh-CN')} 条请求`;
+  if (!requests.length) {
+    const empty = element('td', 'table-empty', '所选日期和模型没有请求记录。');
+    empty.colSpan = 7;
+    const row = element('tr');
+    row.append(empty);
+    usageRequestBody.append(row);
+    return;
+  }
+
+  for (const request of requests) {
+    const row = element('tr');
+    const time = usageRequestTime(request.created_at);
+    const modelCell = element('td');
+    modelCell.append(element('div', 'usage-model', request.model || '未知模型'));
+    if (request.provider) modelCell.append(element('div', 'usage-provider', request.provider));
+    const status = usageRequestStatus(request);
+    const statusCell = element('td');
+    statusCell.append(element('span', `usage-request-status${status.failed ? ' failed' : ''}`, status.label));
+    const tokens = usageRequestTokens(request);
+    row.append(
+      element('td', 'usage-date', time),
+      modelCell,
+      statusCell,
+      element('td', 'usage-token-count', tokens.input === null ? '未知' : tokens.input.toLocaleString('zh-CN')),
+      element('td', 'usage-token-count', tokens.output === null ? '未知' : tokens.output.toLocaleString('zh-CN')),
+      element('td', 'usage-cost-value', usageRequestCost(request)),
+    );
+
+    const detailCell = element('td');
+    const toggle = element('button', 'text-button usage-request-toggle', '查看');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    detailCell.append(toggle);
+    const facts = element('div', 'usage-request-facts');
+    appendUsageRequestFact(facts, '请求 ID', request.id);
+    appendUsageRequestFact(facts, '时间（UTC）', time);
+    appendUsageRequestFact(facts, '模型', request.model || '未知模型');
+    appendUsageRequestFact(facts, '服务商', request.provider || '—');
+    appendUsageRequestFact(facts, '状态', status.label);
+    appendUsageRequestFact(facts, '输入令牌', tokens.input === null ? '用量未知' : tokens.input.toLocaleString('zh-CN'));
+    appendUsageRequestFact(facts, '输出令牌', tokens.output === null ? '用量未知' : tokens.output.toLocaleString('zh-CN'));
+    appendUsageRequestFact(facts, '缓存输入令牌', tokens.cached === null ? '未记录' : tokens.cached.toLocaleString('zh-CN'));
+    appendUsageRequestFact(facts, '估算费用', usageRequestCost(request));
+    if (request.unknown_usage) appendUsageRequestFact(facts, '费用说明', '缺少令牌用量或用量数据无效');
+    else if (request.unpriced) appendUsageRequestFact(facts, '费用说明', '尚未设置该模型的输入和输出单价');
+    row.append(detailCell);
+    const detailRow = element('tr', 'usage-request-detail-row');
+    detailRow.hidden = true;
+    const detailCellContent = element('td');
+    detailCellContent.colSpan = 7;
+    detailCellContent.append(facts);
+    detailRow.append(detailCellContent);
+    toggle.addEventListener('click', () => {
+      detailRow.hidden = !detailRow.hidden;
+      toggle.setAttribute('aria-expanded', String(!detailRow.hidden));
+      toggle.textContent = detailRow.hidden ? '查看' : '收起';
+    });
+    usageRequestBody.append(row);
+    usageRequestBody.append(detailRow);
+  }
+}
+
+function renderUsageModelOptions(summary, routeModels, prices, selectedModel) {
+  const names = new Set();
+  const addModel = (value) => {
+    const name = typeof value === 'string' ? value : value?.model || value?.alias || '';
+    if (name) names.add(name);
+  };
+  for (const model of Array.isArray(summary.days) ? summary.days : []) addModel(model);
+  for (const model of Array.isArray(summary.models) ? summary.models : []) addModel(model);
+  for (const model of routeModels) addModel(model);
+  for (const price of prices) addModel(price);
+  if (selectedModel) names.add(selectedModel);
+
+  usageModel.replaceChildren(new Option('全部模型', ''));
+  for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
+    usageModel.add(new Option(name, name));
+  }
+  usageModel.value = selectedModel;
 }
 
 function usagePriceValue(value) {
@@ -2404,6 +2539,7 @@ async function saveUsagePrice(model, row, button) {
 async function loadUsageCosts() {
   const from = usageFrom.value;
   const to = usageTo.value;
+  const model = usageModel.value;
   if (from && to && from > to) {
     usageMessage.classList.add('error');
     usageMessage.textContent = '开始日期不能晚于结束日期。';
@@ -2414,19 +2550,25 @@ async function loadUsageCosts() {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const monthFrom = `${today.slice(0, 7)}-01`;
-    const [selected, month, routeResult] = await Promise.all([
-      getUsageCosts(from, to),
-      from === monthFrom && to === today ? getUsageCosts(from, to) : getUsageCosts(monthFrom, today),
+    const [selected, month, requestsPayload, available, routeResult] = await Promise.all([
+      getUsageCosts(from, to, model),
+      from === monthFrom && to === today ? getUsageCosts(from, to, model) : getUsageCosts(monthFrom, today, model),
+      getUsageRequests(from, to, model),
+      model ? getUsageCosts(from, to) : Promise.resolve(null),
       fetch('/dashboard/api/route-preview', { headers: { Accept: 'application/json' } }),
     ]);
     const routePayload = routeResult.ok ? await routeResult.json() : { models: [] };
     const selectedRows = Array.isArray(selected.days) ? selected.days : [];
     const monthRows = Array.isArray(month.days) ? month.days : [];
+    const prices = Array.isArray(selected.prices) ? selected.prices : [];
+    const routeModels = Array.isArray(routePayload.models) ? routePayload.models : [];
     renderUsageSummary(selectedRows, monthRows, today);
     renderUsageRows(selectedRows);
-    renderUsagePrices(Array.isArray(routePayload.models) ? routePayload.models : [], Array.isArray(selected.prices) ? selected.prices : []);
+    renderUsageRequests(Array.isArray(requestsPayload.requests) ? requestsPayload.requests : []);
+    renderUsageModelOptions(available || selected, routeModels, prices, model);
+    renderUsagePrices(routeModels, prices);
     document.querySelector('#usage-pricing-basis').textContent = selected.pricing_basis || '费用按当前填写的单价回算；缓存单价留空时按输入单价计。';
-    usageMessage.textContent = selectedRows.length ? `已读取 ${selectedRows.length} 条按日、按模型汇总记录。` : '所选日期暂无用量记录。';
+    usageMessage.textContent = `${selectedRows.length} 条按日、按模型汇总记录，${requestsPayload.requests?.length || 0} 条单次请求记录。`;
   } catch (error) {
     usageMessage.classList.add('error');
     usageMessage.textContent = error.message || '读取用量账单失败。';
@@ -2436,6 +2578,12 @@ async function loadUsageCosts() {
     const row = element('tr');
     row.append(empty);
     usageSummaryBody.append(row);
+    usageRequestCount.textContent = '请求记录暂不可用';
+    const requestEmpty = element('td', 'table-empty', '请求明细暂时无法读取，请刷新重试。');
+    requestEmpty.colSpan = 7;
+    const requestRow = element('tr');
+    requestRow.append(requestEmpty);
+    usageRequestBody.replaceChildren(requestRow);
     console.error('Could not load usage costs:', error);
   }
 }
@@ -2446,8 +2594,18 @@ function exportUsageCSV() {
     usageMessage.textContent = '开始日期不能晚于结束日期。';
     return;
   }
-  const query = usageQuery(usageFrom.value, usageTo.value);
+  const query = usageQuery(usageFrom.value, usageTo.value, usageModel.value);
   window.location.href = `/dashboard/api/usage-costs/export.csv${query ? `?${query}` : ''}`;
+}
+
+function exportUsageRequestsCSV() {
+  if (usageFrom.value && usageTo.value && usageFrom.value > usageTo.value) {
+    usageMessage.classList.add('error');
+    usageMessage.textContent = '开始日期不能晚于结束日期。';
+    return;
+  }
+  const query = usageQuery(usageFrom.value, usageTo.value, usageModel.value);
+  window.location.href = `/dashboard/api/usage-costs/requests/export.csv${query ? `?${query}` : ''}`;
 }
 
 function setChatStatus(message, isError = false) {
@@ -3207,6 +3365,7 @@ document.querySelector('#refresh-batches').addEventListener('click', loadPromptB
 document.querySelector('#usage-refresh').addEventListener('click', loadUsageCosts);
 document.querySelector('#usage-apply').addEventListener('click', loadUsageCosts);
 document.querySelector('#usage-export').addEventListener('click', exportUsageCSV);
+document.querySelector('#usage-request-export').addEventListener('click', exportUsageRequestsCSV);
 document.querySelector('#key-usage-refresh').addEventListener('click', loadKeyUsage);
 document.querySelector('#key-usage-apply').addEventListener('click', loadKeyUsage);
 keyUsageKey.addEventListener('change', loadKeyUsage);

@@ -62,6 +62,15 @@ type DailyModel struct {
 	UnpricedRequests     int      `json:"unpriced_requests"`
 }
 
+// RequestDetail pairs a request record with the current estimated cost and
+// the same usage and pricing status used by daily summaries.
+type RequestDetail struct {
+	Record
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd"`
+	UnknownUsage     bool     `json:"unknown_usage"`
+	Unpriced         bool     `json:"unpriced"`
+}
+
 type diskPrices struct {
 	Prices []Price `json:"prices"`
 }
@@ -364,41 +373,21 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 			byKey[key] = row
 		}
 		row.Requests++
-		usage := record.Usage
-		if usage == nil {
+		if record.Usage != nil {
+			addKnown(&row.InputTokens, record.Usage.InputTokens)
+			addKnown(&row.OutputTokens, record.Usage.OutputTokens)
+			addKnown(&row.CachedInputTokens, record.Usage.CachedInputTokens)
+		}
+		cost, unknownUsage, unpriced := estimateCost(record, prices)
+		if unknownUsage {
 			row.UnknownUsageRequests++
 			continue
 		}
-		addKnown(&row.InputTokens, usage.InputTokens)
-		addKnown(&row.OutputTokens, usage.OutputTokens)
-		addKnown(&row.CachedInputTokens, usage.CachedInputTokens)
-		if usage.InputTokens == nil || usage.OutputTokens == nil || *usage.InputTokens < 0 || *usage.OutputTokens < 0 {
-			row.UnknownUsageRequests++
-			continue
-		}
-		cached := int64(0)
-		if usage.CachedInputTokens != nil {
-			cached = *usage.CachedInputTokens
-		}
-		if cached < 0 || cached > *usage.InputTokens {
-			row.UnknownUsageRequests++
-			continue
-		}
-		price, priced := prices[priceKey(record.Provider, record.Model)]
-		if !priced && record.Provider != "" {
-			price, priced = prices[priceKey("", record.Model)]
-		}
-		if !priced || price.InputUSDPer1K == nil || price.OutputUSDPer1K == nil {
+		if unpriced {
 			row.UnpricedRequests++
 			continue
 		}
-		inputCost := float64(*usage.InputTokens-cached) * *price.InputUSDPer1K
-		if price.CachedInputUSDPer1K != nil {
-			inputCost += float64(cached) * *price.CachedInputUSDPer1K
-		} else {
-			inputCost += float64(cached) * *price.InputUSDPer1K
-		}
-		costByKey[key] += (inputCost + float64(*usage.OutputTokens)**price.OutputUSDPer1K) / 1000
+		costByKey[key] += *cost
 		costCount[key]++
 	}
 
@@ -420,6 +409,100 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 		return result[i].Date < result[j].Date
 	})
 	return result, nil
+}
+
+// Requests returns individual records in an inclusive UTC date range. Empty
+// date bounds and model select all values. Equal timestamps retain append order.
+func (s *Store) Requests(from, to, model string) ([]RequestDetail, error) {
+	start, err := parseDate(from)
+	if err != nil {
+		return nil, fmt.Errorf("invalid from date: %w", err)
+	}
+	end, err := parseDate(to)
+	if err != nil {
+		return nil, fmt.Errorf("invalid to date: %w", err)
+	}
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return nil, errors.New("from date must not be after to date")
+	}
+
+	s.mu.RLock()
+	records := make([]Record, len(s.records))
+	for i := range s.records {
+		records[i] = cloneRecord(s.records[i])
+	}
+	prices := make(map[string]Price, len(s.prices))
+	for key, price := range s.prices {
+		prices[key] = clonePrice(price)
+	}
+	s.mu.RUnlock()
+
+	type datedDetail struct {
+		request RequestDetail
+		created time.Time
+	}
+	model = strings.TrimSpace(model)
+	matched := make([]datedDetail, 0)
+	for _, record := range records {
+		if model != "" && record.Model != model {
+			continue
+		}
+		created, parseErr := time.Parse(time.RFC3339Nano, record.CreatedAt)
+		if parseErr != nil {
+			continue
+		}
+		date := created.UTC().Truncate(24 * time.Hour)
+		if (!start.IsZero() && date.Before(start)) || (!end.IsZero() && date.After(end)) {
+			continue
+		}
+		cost, unknownUsage, unpriced := estimateCost(record, prices)
+		matched = append(matched, datedDetail{
+			request: RequestDetail{
+				Record:           record,
+				EstimatedCostUSD: cost,
+				UnknownUsage:     unknownUsage,
+				Unpriced:         unpriced,
+			},
+			created: created,
+		})
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		return matched[i].created.After(matched[j].created)
+	})
+	result := make([]RequestDetail, len(matched))
+	for i := range matched {
+		result[i] = matched[i].request
+	}
+	return result, nil
+}
+
+func estimateCost(record Record, prices map[string]Price) (cost *float64, unknownUsage, unpriced bool) {
+	usage := record.Usage
+	if usage == nil || usage.InputTokens == nil || usage.OutputTokens == nil || *usage.InputTokens < 0 || *usage.OutputTokens < 0 {
+		return nil, true, false
+	}
+	cached := int64(0)
+	if usage.CachedInputTokens != nil {
+		cached = *usage.CachedInputTokens
+	}
+	if cached < 0 || cached > *usage.InputTokens {
+		return nil, true, false
+	}
+	price, priced := prices[priceKey(record.Provider, record.Model)]
+	if !priced && record.Provider != "" {
+		price, priced = prices[priceKey("", record.Model)]
+	}
+	if !priced || price.InputUSDPer1K == nil || price.OutputUSDPer1K == nil {
+		return nil, false, true
+	}
+	inputCost := float64(*usage.InputTokens-cached) * *price.InputUSDPer1K
+	if price.CachedInputUSDPer1K != nil {
+		inputCost += float64(cached) * *price.CachedInputUSDPer1K
+	} else {
+		inputCost += float64(cached) * *price.InputUSDPer1K
+	}
+	estimated := (inputCost + float64(*usage.OutputTokens)**price.OutputUSDPer1K) / 1000
+	return &estimated, false, false
 }
 
 func (s *Store) loadPrices() error {

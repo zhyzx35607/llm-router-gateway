@@ -38,6 +38,57 @@ func WriteCSV(w io.Writer, rows []DailyModel) error {
 	return nil
 }
 
+// WriteRequestCSV writes individual usage records with their current cost
+// estimate. Empty usage and cost cells remain distinguishable from zero.
+func WriteRequestCSV(w io.Writer, rows []RequestDetail) error {
+	writer := csv.NewWriter(w)
+	if err := writer.Write([]string{"请求 ID", "请求时间", "服务商", "模型", "状态", "HTTP 状态码", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知", "价格未配置"}); err != nil {
+		return fmt.Errorf("write request CSV header: %w", err)
+	}
+	for _, row := range rows {
+		statusCode := ""
+		if row.StatusCode > 0 {
+			statusCode = strconv.Itoa(row.StatusCode)
+		}
+		unknownUsage := "否"
+		if row.UnknownUsage {
+			unknownUsage = "是"
+		}
+		unpriced := "否"
+		if row.Unpriced {
+			unpriced = "是"
+		}
+		var inputTokens, outputTokens, cachedInputTokens *int64
+		if row.Usage != nil {
+			inputTokens = row.Usage.InputTokens
+			outputTokens = row.Usage.OutputTokens
+			cachedInputTokens = row.Usage.CachedInputTokens
+		}
+		record := []string{
+			row.ID,
+			row.CreatedAt,
+			row.Provider,
+			row.Model,
+			row.Status,
+			statusCode,
+			intString(inputTokens),
+			intString(outputTokens),
+			intString(cachedInputTokens),
+			floatString(row.EstimatedCostUSD),
+			unknownUsage,
+			unpriced,
+		}
+		if err := writer.Write(record); err != nil {
+			return fmt.Errorf("write request CSV row: %w", err)
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return fmt.Errorf("flush request CSV: %w", err)
+	}
+	return nil
+}
+
 func intString(value *int64) string {
 	if value == nil {
 		return ""

@@ -756,7 +756,7 @@
             <p class="usage-intro">按 UTC 日期和模型汇总输入、输出与缓存令牌，并用你填写的单价估算费用。币种：美元（USD）。</p>
           </div>
           <div class="usage-actions">
-            <button id="usage-export" class="text-button" type="button">下载 CSV</button>
+            <button id="usage-export" class="text-button" type="button">导出汇总 CSV</button>
             <button id="usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
           </div>
         </div>
@@ -772,7 +772,9 @@
           <input id="usage-from" type="date">
           <label for="usage-to">结束日期</label>
           <input id="usage-to" type="date">
-          <button id="usage-apply" class="text-button" type="button">筛选日期</button>
+          <label for="usage-model">模型</label>
+          <select id="usage-model"><option value="">全部模型</option></select>
+          <button id="usage-apply" class="text-button" type="button">筛选</button>
         </div>
         <p id="usage-message" class="usage-message" role="status" aria-live="polite"></p>
         <p id="usage-pricing-basis" class="usage-pricing-basis">费用按当前填写的单价回算；缓存单价留空时按输入单价计。</p>
@@ -781,6 +783,17 @@
           <table class="usage-table">
             <thead><tr><th>日期</th><th>模型</th><th>输入令牌</th><th>输出令牌</th><th>缓存输入</th><th>请求数</th><th>用量未知</th><th>估算费用（USD）</th></tr></thead>
             <tbody id="usage-summary-body"><tr><td class="table-empty" colspan="8">正在加载用量账单…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="usage-requests-heading">
+          <div><h3>单次请求明细</h3><p id="usage-request-count" class="usage-request-count">正在加载请求记录…</p></div>
+          <button id="usage-request-export" class="text-button" type="button">导出请求 CSV</button>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table usage-request-table">
+            <thead><tr><th>时间（UTC）</th><th>模型 / 服务商</th><th>状态</th><th>输入令牌</th><th>输出令牌</th><th>估算费用（USD）</th><th>详情</th></tr></thead>
+            <tbody id="usage-request-body"><tr><td class="table-empty" colspan="7">正在加载请求记录…</td></tr></tbody>
           </table>
         </div>
 

@@ -1,0 +1,7 @@
+# import config
+importmap golang.org/x/net/idna=vendor/golang.org/x/net/idna
+packagefile vendor/golang.org/x/net/idna=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b123/_pkg_.a
+packagefile net=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b107/_pkg_.a
+packagefile net/textproto=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gocache/da/daf81fdcaf5dc407bc543ad77d0ceb454e0b4849c00da7207375b1d331dbc8ef-d
+packagefile strings=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b052/_pkg_.a
+packagefile unicode/utf8=/data/factory-workspaces/auto-20270630-router-cost-breakdown/.verify-tmp/gotmp/go-build3819545847/b026/_pkg_.a

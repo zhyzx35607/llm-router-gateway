@@ -104,6 +104,63 @@ func TestSummarySeparatesProvidersWithTheSameModelAlias(t *testing.T) {
 	}
 }
 
+func TestRequestsFiltersAndReturnsPricedDetailsInStableNewestOrder(t *testing.T) {
+	store := NewMemory()
+	input, output, cached := int64(100), int64(10), int64(40)
+	for _, record := range []Record{
+		{ID: "crossed-utc-day", CreatedAt: "2026-12-07T23:30:00-02:00", Model: "alpha", Usage: &Usage{InputTokens: &input, OutputTokens: &output, CachedInputTokens: &cached}},
+		{ID: "tie-first", CreatedAt: "2026-12-08T10:00:00Z", Model: "alpha", Usage: &Usage{InputTokens: &input, OutputTokens: &output, CachedInputTokens: &cached}},
+		{ID: "tie-second", CreatedAt: "2026-12-08T10:00:00Z", Model: "alpha", Usage: &Usage{InputTokens: &input, OutputTokens: &output, CachedInputTokens: &cached}},
+		{ID: "unknown", CreatedAt: "2026-12-08T11:00:00Z", Model: "alpha", Usage: &Usage{InputTokens: &input}},
+		{ID: "unpriced", CreatedAt: "2026-12-08T09:00:00Z", Model: "beta", Usage: &Usage{InputTokens: &input, OutputTokens: &output}},
+		{ID: "outside-range", CreatedAt: "2026-12-07T23:59:00Z", Model: "alpha", Usage: &Usage{InputTokens: &input, OutputTokens: &output}},
+	} {
+		if err := store.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inRate, outRate, cachedRate := 0.01, 0.02, 0.001
+	if err := store.SetPrice(Price{Model: "alpha", InputUSDPer1K: &inRate, OutputUSDPer1K: &outRate, CachedInputUSDPer1K: &cachedRate}); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := store.Requests("2026-12-08", "2026-12-08", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs := []string{"unknown", "tie-first", "tie-second", "unpriced", "crossed-utc-day"}
+	if len(rows) != len(wantIDs) {
+		t.Fatalf("expected %d filtered requests, got %+v", len(wantIDs), rows)
+	}
+	for i, id := range wantIDs {
+		if rows[i].ID != id {
+			t.Fatalf("request order at %d = %q, want %q", i, rows[i].ID, id)
+		}
+	}
+	if rows[0].EstimatedCostUSD != nil || !rows[0].UnknownUsage || rows[0].Unpriced {
+		t.Fatalf("incomplete usage should be marked unknown: %+v", rows[0])
+	}
+	if rows[1].EstimatedCostUSD == nil || math.Abs(*rows[1].EstimatedCostUSD-0.00084) > 1e-12 || rows[1].UnknownUsage || rows[1].Unpriced {
+		t.Fatalf("priced request has incorrect estimate or status: %+v", rows[1])
+	}
+	if rows[3].EstimatedCostUSD != nil || rows[3].UnknownUsage || !rows[3].Unpriced {
+		t.Fatalf("request without a configured price should be marked unpriced: %+v", rows[3])
+	}
+
+	alphaRows, err := store.Requests("2026-12-08", "2026-12-08", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alphaRows) != 4 {
+		t.Fatalf("model filter should return only four alpha requests, got %+v", alphaRows)
+	}
+	for _, row := range alphaRows {
+		if row.Model != "alpha" {
+			t.Fatalf("model filter returned %q", row.Model)
+		}
+	}
+}
+
 func TestLegacyKeyUsageMigrationRepairsKeyIDWithoutDoubleCounting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage-costs.json")
 	store, err := Open(path)

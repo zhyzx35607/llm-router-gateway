@@ -227,8 +227,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
+	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:
+		g.handleUsageCostRequests(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/prices":
 		g.handleUsageCostPrices(w, r)
+	case r.URL.Path == "/dashboard/api/usage-costs/requests/export.csv" && r.Method == http.MethodGet:
+		g.handleUsageCostRequestsExport(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/export.csv" && r.Method == http.MethodGet:
 		g.handleUsageCostsExport(w, r)
 	case r.URL.Path == "/dashboard/api/key-usage/keys":
@@ -1006,12 +1010,38 @@ func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
 		return
 	}
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	if model != "" {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.Model == model {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"currency":      "USD",
 		"pricing_basis": usagePricingBasis,
 		"prices":        g.usagePriceList(),
 		"days":          rows,
 	})
+}
+
+func (g *Gateway) handleUsageCostRequests(w http.ResponseWriter, r *http.Request) {
+	requests, err := g.usageCosts.Requests(
+		r.URL.Query().Get("from"),
+		r.URL.Query().Get("to"),
+		strings.TrimSpace(r.URL.Query().Get("model")),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	for i := range requests {
+		requests[i].KeyID = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 }
 
 func (g *Gateway) usagePriceList() []usage_costs.Price {
@@ -1103,10 +1133,37 @@ func (g *Gateway) handleUsageCostsExport(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
 		return
 	}
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	if model != "" {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.Model == model {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="usage-costs.csv"; filename*=UTF-8''`+url.PathEscape("用量账单.csv"))
 	if err := usage_costs.WriteCSV(w, rows); err != nil {
 		log.Printf("write usage-cost CSV: %v", err)
+	}
+}
+
+func (g *Gateway) handleUsageCostRequestsExport(w http.ResponseWriter, r *http.Request) {
+	requests, err := g.usageCosts.Requests(
+		r.URL.Query().Get("from"),
+		r.URL.Query().Get("to"),
+		strings.TrimSpace(r.URL.Query().Get("model")),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-cost-requests.csv"; filename*=UTF-8''`+url.PathEscape("用量请求明细.csv"))
+	if err := usage_costs.WriteRequestCSV(w, requests); err != nil {
+		log.Printf("write usage request CSV: %v", err)
 	}
 }
 
