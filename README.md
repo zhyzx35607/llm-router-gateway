@@ -33,7 +33,17 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ## 音频转写
 
-在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址，网关会请求其 `/audio/transcriptions` 路径；multipart 请求目前支持 `file`、`model` 和可选的 `language` 字段。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。
+在配置的服务商中添加支持 OpenAI 兼容音频转写的模型。`base_url` 填写上游 API 根地址（例如 `http://127.0.0.1:8081/v1`），不要把 `/audio/transcriptions` 写进地址；网关会沿用该服务商的认证，并请求其 `/audio/transcriptions` 路径。`model` 使用配置中的模型别名，网关会将其映射为上游模型 ID。最小配置如下：
+
+```yaml
+providers:
+  - name: whisper-cpp
+    base_url: http://127.0.0.1:8081/v1
+    api_key: ""
+    models:
+      - alias: whisper-local
+        model: whisper-1
+```
 
 此入口只接受一个 `file` 音频文件、一个 `model` 模型别名和可选的 `language` 语言代码。文件上限为 25 MiB，成功响应为包含 `text` 字段的 JSON。当前转写请求不接受其他 multipart 字段，也不通过此入口提供语音合成或实时音频会话。
 
