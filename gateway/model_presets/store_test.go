@@ -81,3 +81,34 @@ func TestApplyDefaultsPreservesExplicitSettings(t *testing.T) {
 		t.Fatalf("preset prompt should be prepended: %#v", messages)
 	}
 }
+
+func TestImportIsAtomicAndPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "presets.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := []Preset{
+		{Name: "writing", Provider: "openai", ModelAlias: "fast", Temperature: 0.7, MaxOutputTokens: 500},
+		{Name: "coding", Provider: "openai", ModelAlias: "careful", Temperature: 0.1, MaxOutputTokens: 900, SystemPrompt: "Use concise steps."},
+	}
+	if imported, err := store.Import(initial); err != nil || len(imported) != 2 {
+		t.Fatalf("import = %d presets, %v", len(imported), err)
+	}
+	if _, err := store.Import([]Preset{
+		{Name: "new-entry", Provider: "openai", ModelAlias: "fast", Temperature: 0.2, MaxOutputTokens: 100},
+		{Name: "WRITING", Provider: "openai", ModelAlias: "careful", Temperature: 0.2, MaxOutputTokens: 100},
+	}); !errors.Is(err, ErrExists) {
+		t.Fatalf("conflicting import error = %v, want ErrExists", err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reopened.List()) != 2 {
+		t.Fatalf("presets after rejected import = %d, want 2", len(reopened.List()))
+	}
+	if _, ok := reopened.Get("new-entry"); ok {
+		t.Fatal("part of rejected import was persisted")
+	}
+}

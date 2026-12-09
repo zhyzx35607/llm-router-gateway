@@ -18,6 +18,9 @@ const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
 const promptInput = document.querySelector('#prompt');
 const streamMode = document.querySelector('#stream-mode');
+const chatPresetSelect = document.querySelector('#chat-preset-select');
+const chatPresetSummary = document.querySelector('#chat-preset-summary');
+const chatNoModelsMessage = document.querySelector('#chat-no-models');
 const imageFileInput = document.querySelector('#image-file');
 const attachImageButton = document.querySelector('#attach-image');
 const imagePreview = document.querySelector('#image-preview');
@@ -41,6 +44,9 @@ const presetCancelButton = document.querySelector('#preset-cancel');
 const presetList = document.querySelector('#preset-list');
 const presetCount = document.querySelector('#preset-count');
 const presetMessage = document.querySelector('#preset-message');
+const presetImportFile = document.querySelector('#preset-import-file');
+const presetImportButton = document.querySelector('#preset-import');
+const presetExportButton = document.querySelector('#preset-export');
 const routePreviewForm = document.querySelector('#route-preview-form');
 const routePreviewModel = document.querySelector('#route-preview-model');
 const routePreviewProfile = document.querySelector('#route-preview-profile');
@@ -146,6 +152,8 @@ let attachedImage = null;
 let imageReadVersion = 0;
 let configuredModels = [];
 let editingPreset = null;
+let modelPresets = [];
+let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
 let expandedRequest = null;
 let providerHealth = null;
 let savedConversations = [];
@@ -183,9 +191,58 @@ function setConnection(state, label) {
   connectionLabel.textContent = label;
 }
 
+function selectedChatPreset() {
+  return modelPresets.find((preset) => preset.name === selectedChatPresetName) || null;
+}
+
+function applySelectedChatPreset() {
+  const preset = selectedChatPreset();
+  if (!preset) {
+    chatPresetSummary.textContent = '选择预设后会自动填入模型、温度、最大输出长度和系统提示词。';
+    updateCopyRequestButton();
+    return;
+  }
+
+  const modelAvailable = chatModels.some((model) => model.id === preset.model);
+  if (modelAvailable && modelSelect.options.length) modelSelect.value = preset.model;
+  const systemPrompt = preset.system_prompt ? `系统提示词：${preset.system_prompt}` : '未设置系统提示词';
+  const availability = modelAvailable ? '' : '；此模型别名当前不可用，请检查网关配置';
+  chatPresetSummary.textContent = `当前预设：${preset.name} · ${preset.provider} / ${preset.model} · 温度 ${preset.temperature} · 最大输出 ${preset.max_tokens} 个令牌 · ${systemPrompt}${availability}`;
+  updateCopyRequestButton();
+}
+
+function renderChatPresetOptions() {
+  chatPresetSelect.replaceChildren(new Option('不使用预设', ''));
+  for (const preset of modelPresets) {
+    chatPresetSelect.add(new Option(`${preset.name} · ${preset.model}`, preset.name));
+  }
+  if (modelPresets.some((preset) => preset.name === selectedChatPresetName)) {
+    chatPresetSelect.value = selectedChatPresetName;
+  } else {
+    selectedChatPresetName = '';
+    localStorage.removeItem('dashboard.selectedModelPreset');
+    chatPresetSelect.value = '';
+  }
+  applySelectedChatPreset();
+}
+
+function selectChatPreset(name, focusPlayground = false) {
+  selectedChatPresetName = modelPresets.some((preset) => preset.name === name) ? name : '';
+  if (selectedChatPresetName) localStorage.setItem('dashboard.selectedModelPreset', selectedChatPresetName);
+  else localStorage.removeItem('dashboard.selectedModelPreset');
+  chatPresetSelect.value = selectedChatPresetName;
+  applySelectedChatPreset();
+  if (focusPlayground) {
+    document.querySelector('#playground').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    promptInput.focus({ preventScroll: true });
+  }
+}
+
 function currentChatRequest() {
   const prompt = promptInput.value.trim();
   if (!modelSelect.value || !prompt) return null;
+  const preset = selectedChatPreset();
+  if (preset && (preset.model !== modelSelect.value || !chatModels.some((model) => model.id === preset.model))) return null;
   if (attachedImage && !selectedModelSupportsVision()) return null;
   const content = attachedImage
     ? [
@@ -194,9 +251,10 @@ function currentChatRequest() {
     ]
     : prompt;
   return {
-    model: modelSelect.value,
+    model: preset ? preset.name : modelSelect.value,
     messages: [{ role: 'user', content }],
     stream: streamMode.checked,
+    ...(preset ? { temperature: preset.temperature, max_tokens: preset.max_tokens } : {}),
   };
 }
 
@@ -214,14 +272,18 @@ function renderChatModelOptions(selectedModel = modelSelect.value) {
   const models = attachedImage
     ? chatModels.filter((model) => healthCapabilities(model).vision)
     : chatModels;
+  const preset = selectedChatPreset();
+  if (preset && models.some((model) => model.id === preset.model)) selectedModel = preset.model;
   modelSelect.replaceChildren();
 
   if (!models.length) {
     modelSelect.add(new Option(attachedImage ? '没有支持图片的模型' : '尚未配置模型', ''));
     modelSelect.disabled = true;
+    chatNoModelsMessage.hidden = chatModels.length > 0;
     return;
   }
 
+  chatNoModelsMessage.hidden = true;
   modelSelect.disabled = false;
   for (const model of models) modelSelect.add(new Option(model.id, model.id));
   if (models.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
@@ -686,11 +748,13 @@ function renderModels(models) {
     renderChatModelOptions();
     modelList.replaceChildren(element('p', 'empty-state', '尚未配置模型别名。'));
     renderPresetModelChoices();
+    renderChatPresetOptions();
     updateCopyRequestButton();
     return;
   }
 
   renderChatModelOptions(selectedModel);
+  renderChatPresetOptions();
   modelList.replaceChildren();
   for (const model of chatModels) {
     const row = element('div', 'model-row-item');
@@ -1027,8 +1091,10 @@ function renderPresetModelChoices(selectedProvider = presetProviderSelect.value,
 }
 
 function presetRequestExample(name) {
+  const preset = modelPresets.find((item) => item.name === name);
   return curlCommand({
     model: name,
+    ...(preset ? { temperature: preset.temperature, max_tokens: preset.max_tokens } : {}),
     messages: [{ role: 'user', content: '你好！' }],
   });
 }
@@ -1058,6 +1124,8 @@ async function copyPresetExample(preset, button) {
 
 function renderPresets(presets) {
   presets = Array.isArray(presets) ? presets : [];
+  modelPresets = presets;
+  renderChatPresetOptions();
   presetCount.textContent = String(presets.length);
   presetList.replaceChildren();
   if (!presets.length) {
@@ -1101,10 +1169,8 @@ function renderPresets(presets) {
     example.append(exampleHeading, code);
 
     const actions = element('div', 'preset-actions');
-    const usePreset = element('a', 'text-button preset-use', '在 Playground 中使用');
-    usePreset.href = `/stream-playground/?preset=${encodeURIComponent(preset.name)}`;
     actions.append(
-      usePreset,
+      presetButton('在请求调试台使用', 'text-button preset-use', () => selectChatPreset(preset.name, true)),
       presetButton('编辑', 'text-button', () => editPreset(preset)),
       presetButton('复制', 'text-button', () => duplicatePreset(preset)),
       presetButton('删除', 'text-button preset-delete', () => deletePreset(preset)),
@@ -1124,6 +1190,47 @@ async function loadPresets() {
     presetList.replaceChildren(element('p', 'empty-state', '无法读取预设，请检查网关状态后刷新页面。'));
     presetCount.textContent = '—';
     setPresetMessage(error.message || '无法读取模型预设。', true);
+  }
+}
+
+async function exportPresets() {
+  try {
+    const result = await fetch('/dashboard/api/model-presets', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, '无法导出模型预设'));
+    const payload = await result.json();
+    const file = new Blob([`${JSON.stringify({ presets: payload.presets || [] }, null, 2)}\n`], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'model-presets.json';
+    link.click();
+    URL.revokeObjectURL(url);
+    setPresetMessage('已导出 model-presets.json。');
+  } catch (error) {
+    setPresetMessage(error.message || '无法导出模型预设。', true);
+  }
+}
+
+async function importPresets() {
+  const file = presetImportFile.files?.[0];
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    const presets = Array.isArray(payload) ? payload : payload.presets;
+    if (!Array.isArray(presets)) throw new Error('JSON 文件应包含 presets 数组。');
+    const result = await fetch('/dashboard/api/model-presets/import', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ presets }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法导入模型预设'));
+    const imported = await result.json();
+    await loadPresets();
+    setPresetMessage(`已导入 ${Array.isArray(imported.presets) ? imported.presets.length : presets.length} 个模型预设。`);
+  } catch (error) {
+    setPresetMessage(error.message || '无法导入模型预设。', true);
+  } finally {
+    presetImportFile.value = '';
   }
 }
 
@@ -2729,7 +2836,12 @@ audioSpeechVoice.addEventListener('change', handleAudioSpeechParameterChange);
 audioSpeechInput.addEventListener('input', handleAudioSpeechParameterChange);
 audioSpeechCopyCurl.addEventListener('click', copyAudioSpeechCurl);
 promptInput.addEventListener('input', updateCopyRequestButton);
-modelSelect.addEventListener('change', updateCopyRequestButton);
+modelSelect.addEventListener('change', () => {
+  const preset = selectedChatPreset();
+  if (preset && modelSelect.value !== preset.model) selectChatPreset('');
+  updateCopyRequestButton();
+});
+chatPresetSelect.addEventListener('change', () => selectChatPreset(chatPresetSelect.value));
 streamMode.addEventListener('change', updateCopyRequestButton);
 imageFileInput.addEventListener('change', () => setAttachedImage(imageFileInput.files?.[0]));
 attachImageButton.addEventListener('click', () => imageFileInput.click());
@@ -2752,6 +2864,9 @@ healthRefresh.addEventListener('click', checkProviders);
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
 presetForm.addEventListener('submit', savePreset);
 presetCancelButton.addEventListener('click', resetPresetForm);
+presetImportButton.addEventListener('click', () => presetImportFile.click());
+presetImportFile.addEventListener('change', importPresets);
+presetExportButton.addEventListener('click', exportPresets);
 newChatButton.addEventListener('click', createNewConversation);
 conversationForm.addEventListener('submit', sendConversationMessage);
 stopGenerationButton.addEventListener('click', () => generationController?.abort());

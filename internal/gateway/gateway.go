@@ -572,6 +572,10 @@ type modelPresetView struct {
 func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 	const base = "/dashboard/api/model-presets"
 	path := strings.TrimPrefix(r.URL.Path, base)
+	if path == "/import" {
+		g.importModelPresets(w, r)
+		return
+	}
 	if path == "/models" && r.Method == http.MethodGet {
 		models := make([]modelPresetModel, 0, len(g.modelList))
 		for _, model := range g.modelList {
@@ -603,7 +607,7 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if g.hasConfiguredAlias(preset.Name) {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "预设名称与已配置的模型别名冲突"})
 				return
 			}
 			if err := g.presets.Create(preset); err != nil {
@@ -633,11 +637,11 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 			Name string `json:"name"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求数据格式不正确"})
 			return
 		}
 		if g.hasConfiguredAlias(input.Name) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "预设名称与已配置的模型别名冲突"})
 			return
 		}
 		if err := g.presets.Duplicate(name, input.Name); err != nil {
@@ -664,7 +668,7 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if g.hasConfiguredAlias(preset.Name) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset name conflicts with a configured model alias"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "预设名称与已配置的模型别名冲突"})
 			return
 		}
 		if err := g.presets.Update(name, preset); err != nil {
@@ -682,6 +686,86 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (g *Gateway) importModelPresets(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无法读取导入文件，请确认文件大小不超过 8 MB"})
+		return
+	}
+	var inputs []struct {
+		Name            string  `json:"name"`
+		Provider        string  `json:"provider"`
+		Model           string  `json:"model"`
+		ModelAlias      string  `json:"model_alias"`
+		Temperature     float64 `json:"temperature"`
+		MaxTokens       int     `json:"max_tokens"`
+		MaxOutputTokens int     `json:"max_output_tokens"`
+		SystemPrompt    string  `json:"system_prompt"`
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		err = json.Unmarshal(trimmed, &inputs)
+	} else {
+		var body struct {
+			Presets []struct {
+				Name            string  `json:"name"`
+				Provider        string  `json:"provider"`
+				Model           string  `json:"model"`
+				ModelAlias      string  `json:"model_alias"`
+				Temperature     float64 `json:"temperature"`
+				MaxTokens       int     `json:"max_tokens"`
+				MaxOutputTokens int     `json:"max_output_tokens"`
+				SystemPrompt    string  `json:"system_prompt"`
+			} `json:"presets"`
+		}
+		err = json.Unmarshal(trimmed, &body)
+		inputs = body.Presets
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "预设 JSON 格式无效"})
+		return
+	}
+	presets := make([]model_presets.Preset, len(inputs))
+	for i, input := range inputs {
+		model := input.Model
+		if model == "" {
+			model = input.ModelAlias
+		}
+		maxTokens := input.MaxTokens
+		if maxTokens == 0 {
+			maxTokens = input.MaxOutputTokens
+		}
+		presets[i] = model_presets.Preset{
+			Name: input.Name, Provider: input.Provider, ModelAlias: model,
+			Temperature: input.Temperature, MaxOutputTokens: maxTokens, SystemPrompt: input.SystemPrompt,
+		}
+		if err := g.validatePresetTarget(presets[i]); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if g.hasConfiguredAlias(presets[i].Name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "预设名称与已配置的模型别名冲突"})
+			return
+		}
+	}
+	imported, err := g.presets.Import(presets)
+	if err != nil {
+		g.writePresetError(w, err)
+		return
+	}
+	views := make([]modelPresetView, 0, len(imported))
+	for _, preset := range imported {
+		views = append(views, g.modelPresetView(preset))
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"presets": views})
 }
 
 type modelPresetModel struct {
@@ -703,7 +787,7 @@ func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (mod
 		SystemPrompt    string  `json:"system_prompt"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
-		return model_presets.Preset{}, fmt.Errorf("invalid request body")
+		return model_presets.Preset{}, fmt.Errorf("请求数据格式不正确")
 	}
 	if input.Model == "" {
 		input.Model = input.ModelAlias
@@ -716,7 +800,7 @@ func (g *Gateway) decodeModelPreset(w http.ResponseWriter, r *http.Request) (mod
 
 func (g *Gateway) validatePresetTarget(preset model_presets.Preset) error {
 	if _, exists := g.modelByProvider[preset.Provider][preset.ModelAlias]; !exists {
-		return fmt.Errorf("model alias %q is not configured for provider %q", preset.ModelAlias, preset.Provider)
+		return fmt.Errorf("服务商“%s”未配置模型“%s”", preset.Provider, preset.ModelAlias)
 	}
 	return nil
 }
@@ -737,11 +821,16 @@ func (g *Gateway) modelPresetView(preset model_presets.Preset) modelPresetView {
 }
 
 func (g *Gateway) writePresetError(w http.ResponseWriter, err error) {
-	status := http.StatusBadRequest
+	status := http.StatusInternalServerError
+	message := "保存预设失败，请稍后重试"
 	if errors.Is(err, model_presets.ErrNotFound) {
 		status = http.StatusNotFound
+		message = err.Error()
+	} else if errors.Is(err, model_presets.ErrExists) || errors.Is(err, model_presets.ErrInvalid) {
+		status = http.StatusBadRequest
+		message = err.Error()
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
@@ -954,7 +1043,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		if preset, ok := g.presets.Get(requestedModel); ok {
 			model, configured := g.modelByProvider[preset.Provider][preset.ModelAlias]
 			if !configured {
-				http.Error(w, fmt.Sprintf("model preset %q refers to a model that is no longer configured", preset.Name), http.StatusBadRequest)
+				http.Error(w, fmt.Sprintf("预设“%s”引用的模型已不在当前配置中", preset.Name), http.StatusBadRequest)
 				return
 			}
 			if err := model_presets.ApplyDefaults(input, preset); err != nil {

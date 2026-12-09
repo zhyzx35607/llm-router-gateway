@@ -88,9 +88,9 @@ go run ./cmd/llm-router --config examples/openai.yaml
 
 ## 模型调用预设
 
-模型调用预设可保存常用的服务商、模型别名、温度、最大输出长度和系统提示。在仪表盘打开“模型预设”管理区，可新建、编辑、复制和删除预设；在请求调试台选择预设后，当前选择会显示在页面中，并随请求发送到网关。未配置模型时，页面会提示先添加服务商和模型。预设名称也可直接作为兼容接口请求中的 `model` 值，网关会按预设选择上游服务商和模型；请求中明确提供的温度或输出长度优先于预设默认值。
+模型调用预设可保存常用的服务商、模型别名、温度、最大输出长度和系统提示。在仪表盘打开“模型预设”管理区，可新建、编辑、复制和删除预设；在请求 Playground 选择预设后，页面会显示当前选择，并将预设对应的服务商、模型和生成参数用于请求。未配置模型时，页面会提示先添加服务商和模型。应用也可直接把预设名称作为兼容接口请求中的 `model` 值；请求中明确提供的温度或输出长度优先于预设默认值。
 
-预设默认保存在网关 YAML 配置同目录下的 `model-presets.json`。可在 YAML 中通过 `model_presets` 指定其他文件路径。仪表盘支持导出及导入易读 JSON 文件，文件格式如下：
+预设默认保存在网关 YAML 配置同目录下的 `model-presets.json`。可在 YAML 中通过 `model_presets` 指定其他文件路径。在仪表盘“模型预设”区域可导出及导入易读 JSON 文件，格式如下：
 
 ```json
 {
@@ -98,7 +98,7 @@ go run ./cmd/llm-router --config examples/openai.yaml
     {
       "name": "writing-fast",
       "provider": "openai",
-      "model": "fast",
+      "model": "cloud",
       "temperature": 0.7,
       "max_tokens": 1024,
       "system_prompt": "请用简洁、自然的中文回答。"
@@ -106,7 +106,7 @@ go run ./cmd/llm-router --config examples/openai.yaml
     {
       "name": "code-careful",
       "provider": "openai",
-      "model": "reasoning",
+      "model": "cloud-4.1-mini",
       "temperature": 0.2,
       "max_tokens": 4096,
       "system_prompt": "先分析问题，再给出可验证的解决方案。"
@@ -115,7 +115,7 @@ go run ./cmd/llm-router --config examples/openai.yaml
 }
 ```
 
-其中 `provider` 必须对应网关中已配置的服务商，`model` 必须对应该服务商下已配置的模型别名。该格式与调试台导出的 JSON 一致；导入时也兼容 `model_alias` 和 `max_output_tokens` 字段。准备好上游配置后，启动网关并打开仪表盘：
+其中 `provider` 必须对应网关中已配置的服务商，`model` 必须对应该服务商下已配置的模型别名。导入仅新增预设；如果文件中的名称与已有预设重复，整批导入会被拒绝，已有预设不会被覆盖。准备好上游配置后，启动网关并打开仪表盘：
 
 ```sh
 export OPENAI_API_KEY='你的 API 密钥'
@@ -131,6 +131,12 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 ```
 
 `temperature` 和 `max_tokens` 会分别映射为聊天请求的 `temperature` 与 `max_tokens`；有预设系统提示时，网关会将它作为系统消息加入对话。导入的 JSON 会按同一预设格式校验，导出文件可备份或复制到其他网关实例。
+
+详细设置步骤见[模型调用预设快速上手](docs/model-presets-quickstart.md)。无需 API 密钥即可运行本地服务商冒烟验证，检查两个预设的保存、切换、请求参数映射和 JSON 导入导出：
+
+```sh
+go run ./scripts/smoke-model-presets --local-provider
+```
 
 ## 模型对照
 
@@ -212,6 +218,7 @@ go run ./cmd/llm-router batch \
 ```sh
 go test ./...
 go vet ./...
+go run ./scripts/smoke-model-presets --local-provider
 bash scripts/smoke_usage_costs.sh
 ```
 

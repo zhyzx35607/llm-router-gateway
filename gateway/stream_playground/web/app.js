@@ -417,8 +417,10 @@ function exportPresets() {
   const link = node('a');
   link.href = url;
   link.download = 'model-presets.json';
+  document.body.append(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
   setPresetStatus(`已导出 ${presets.length} 个预设为 JSON 文件。`);
 }
 
@@ -444,29 +446,17 @@ async function importPresets(file) {
     const payload = JSON.parse(await file.text());
     const entries = Array.isArray(payload) ? payload : Array.isArray(payload?.presets) ? payload.presets : [payload];
     if (!entries.length) throw new Error('JSON 文件中没有预设。');
-    let imported = 0;
-    const failures = [];
-    for (const entry of entries) {
-      let preset;
-      try {
-        preset = importedPreset(entry);
-        const existing = presets.find((item) => item.name.toLowerCase() === preset.name.toLowerCase());
-        const result = await fetch(existing
-          ? `/dashboard/api/model-presets/${encodeURIComponent(existing.name)}`
-          : '/dashboard/api/model-presets', {
-          method: existing ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(preset),
-        });
-        if (!result.ok) throw new Error(await responseError(result, `HTTP ${result.status}`));
-        imported += 1;
-      } catch (error) {
-        failures.push(`${entry?.name || '未命名'}：${error.message || '导入失败'}`);
-      }
-    }
+    const imported = entries.map(importedPreset);
+    const result = await fetch('/dashboard/api/model-presets/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ presets: imported }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, `导入预设失败（HTTP ${result.status}）`));
+    const response = await result.json();
     await loadPresets();
-    if (failures.length) setPresetStatus(`已导入 ${imported} 个；${failures.join('；')}`, imported === 0);
-    else setPresetStatus(`已成功导入 ${imported} 个预设。`);
+    const count = Array.isArray(response.presets) ? response.presets.length : imported.length;
+    setPresetStatus(`已成功导入 ${count} 个预设。`);
   } catch (error) {
     setPresetStatus(error.message || '无法读取 JSON 文件。', true);
   } finally {

@@ -41,6 +41,11 @@ h1 span { color: #85918c; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(270px, .82fr); gap: 16px; align-items: stretch; }
 .panel { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
 .playground { padding: 25px; }
+.chat-no-models { margin: 10px 0 0; padding: 9px 11px; color: #e6bd78; border: 1px solid #4b4029; border-radius: 5px; background: #1b1811; font-size: 10px; line-height: 1.6; }
+.chat-no-models[hidden] { display: none; }
+.chat-preset-picker { margin-top: 16px; }
+.chat-preset-picker select { border-color: #39472e; background: #101610; }
+.chat-preset-summary { margin: 8px 1px 0; color: #87929c; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 h2 { margin: 0; font-size: 17px; letter-spacing: -.035em; font-weight: 600; }
 .panel-heading .eyebrow { margin-bottom: 7px; }
@@ -159,6 +164,8 @@ textarea::placeholder { color: #66717c; }
   .activity { padding: 19px 15px 0; }
   .activity-heading { align-items: flex-start; }
   .activity-tools { align-items: flex-end; flex-direction: column-reverse; gap: 7px; }
+  .presets-heading { align-items: flex-start; flex-direction: column; }
+  .preset-file-actions { justify-content: flex-start; }
   .requests-table th, .requests-table td { padding-right: 9px; padding-left: 9px; }
   .response-heading { flex-wrap: wrap; }
   .response-meta { order: 3; flex-basis: 100%; margin-left: 14px; }
@@ -453,6 +460,7 @@ textarea::placeholder { color: #66717c; }
 .model-presets { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
 .presets-heading { align-items: center; }
 .presets-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
+.preset-file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .presets-layout { display: grid; grid-template-columns: minmax(230px, .7fr) minmax(0, 1.3fr); gap: 24px; margin-top: 19px; }
 .preset-form { align-self: start; padding: 16px; border: 1px solid #252c33; border-radius: 6px; background: #0d1115; }
 .preset-form-heading, .preset-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
