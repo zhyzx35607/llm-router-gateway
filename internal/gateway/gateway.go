@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1152,79 +1151,6 @@ func (g *Gateway) handleUsageCostsExport(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Disposition", `attachment; filename="usage-costs.csv"; filename*=UTF-8''`+url.PathEscape("用量账单.csv"))
 	if err := usage_costs.WriteCSV(w, rows); err != nil {
 		log.Printf("write usage-cost CSV: %v", err)
-	}
-}
-
-func (g *Gateway) handleKeyUsageKeys(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": g.usageCosts.KeyUsageKeys()})
-}
-
-func (g *Gateway) handleKeyUsage(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
-		return
-	}
-	result, err := g.usageCosts.KeyUsage(
-		r.URL.Query().Get("key_id"), r.URL.Query().Get("from"), r.URL.Query().Get("to"),
-	)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围或密钥标识无效"})
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (g *Gateway) handleKeyUsageExport(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
-		return
-	}
-	result, err := g.usageCosts.KeyUsage(
-		r.URL.Query().Get("key_id"), r.URL.Query().Get("from"), r.URL.Query().Get("to"),
-	)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围或密钥标识无效"})
-		return
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="key-usage.csv"; filename*=UTF-8''`+url.PathEscape("密钥用量.csv"))
-	csvWriter := csv.NewWriter(w)
-	if err := csvWriter.Write([]string{"请求 ID", "时间", "密钥标签", "模型", "服务商", "状态", "HTTP 状态码", "输入令牌", "输出令牌", "缓存输入令牌"}); err != nil {
-		log.Printf("write key-usage CSV header: %v", err)
-		return
-	}
-	for _, record := range result.Records {
-		inputTokens, outputTokens, cachedTokens := "", "", ""
-		if record.Tokens != nil {
-			if record.Tokens.Input != nil {
-				inputTokens = strconv.FormatInt(*record.Tokens.Input, 10)
-			}
-			if record.Tokens.Output != nil {
-				outputTokens = strconv.FormatInt(*record.Tokens.Output, 10)
-			}
-			if record.Tokens.CachedInput != nil {
-				cachedTokens = strconv.FormatInt(*record.Tokens.CachedInput, 10)
-			}
-		}
-		row := []string{
-			record.ID, record.Time, record.KeyLabel, record.Model, record.Provider,
-			record.Status, strconv.Itoa(record.StatusCode), inputTokens, outputTokens, cachedTokens,
-		}
-		if err := csvWriter.Write(row); err != nil {
-			log.Printf("write key-usage CSV row: %v", err)
-			return
-		}
-	}
-	csvWriter.Flush()
-	if err := csvWriter.Error(); err != nil {
-		log.Printf("flush key-usage CSV: %v", err)
 	}
 }
 
