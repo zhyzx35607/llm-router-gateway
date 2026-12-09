@@ -716,10 +716,10 @@ func TestConfiguredModelFallbackRetriesOnlyTransientFailures(t *testing.T) {
 	defer server.Close()
 
 	for _, testCase := range []struct {
-		content        string
-		status         int
-		fallback       string
-		response       string
+		content  string
+		status   int
+		fallback string
+		response string
 	}{
 		{content: "healthy", status: http.StatusOK, fallback: "false", response: "preferred"},
 		{content: "unavailable", status: http.StatusOK, fallback: "true", response: "backup"},

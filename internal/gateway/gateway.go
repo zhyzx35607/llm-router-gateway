@@ -21,6 +21,7 @@ import (
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
@@ -136,6 +137,7 @@ type Gateway struct {
 	promptBatches      *prompt_batches.Store
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
+	keyUsage           *key_usage.Store
 	previewProviders   []route_preview.Provider
 	routingProfiles    []routingpolicies.Profile
 	client             *http.Client
@@ -173,6 +175,9 @@ func New(config Config) *Gateway {
 	if config.UsageCostsStore == nil {
 		config.UsageCostsStore = usage_costs.NewMemory()
 	}
+	if config.KeyUsageStore == nil {
+		config.KeyUsageStore = key_usage.NewMemory()
+	}
 	_ = seedUsagePrices(config.UsageCostsStore, config.Providers)
 	models := config.Models()
 	byProvider := make(map[string]map[string]Model, len(config.Providers))
@@ -208,6 +213,7 @@ func New(config Config) *Gateway {
 		promptBatches:    config.PromptBatchStore,
 		promptTemplates:  config.PromptTemplateStore,
 		usageCosts:       config.UsageCostsStore,
+		keyUsage:         config.KeyUsageStore,
 		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
@@ -228,6 +234,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleUsageCostPrices(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/export.csv" && r.Method == http.MethodGet:
 		g.handleUsageCostsExport(w, r)
+	case r.URL.Path == "/dashboard/api/key-usage" && r.Method == http.MethodGet:
+		g.handleKeyUsage(w, r)
+	case r.URL.Path == "/dashboard/api/key-usage/export.csv" && r.Method == http.MethodGet:
+		g.handleKeyUsageExport(w, r)
 	case r.URL.Path == "/dashboard/api/route-preview":
 		g.handleRoutePreview(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/models":
@@ -1004,6 +1014,48 @@ func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (g *Gateway) handleKeyUsage(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	from, to, keyID := query.Get("from"), query.Get("to"), query.Get("key_id")
+	summary, err := g.keyUsage.Summary(from, to, keyID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	requests := []key_usage.Record{}
+	if keyID != "" {
+		requests, err = g.keyUsage.Detail(keyID, from, to)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密钥或日期范围无效"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"keys":     g.keyUsage.Keys(),
+		"summary":  summary,
+		"requests": requests,
+	})
+}
+
+func (g *Gateway) handleKeyUsageExport(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	keyID := query.Get("key_id")
+	if keyID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择一个密钥后再导出明细"})
+		return
+	}
+	rows, err := g.keyUsage.Detail(keyID, query.Get("from"), query.Get("to"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密钥或日期范围无效"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="key-usage.csv"`)
+	if err := key_usage.WriteCSV(w, rows); err != nil {
+		log.Printf("export key usage CSV: %v", err)
+	}
+}
+
 func (g *Gateway) usagePriceList() []usage_costs.Price {
 	prices := g.usageCosts.Prices()
 	byKey := make(map[string]usage_costs.Price, len(prices)+len(g.modelList))
@@ -1144,6 +1196,7 @@ func (g *Gateway) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
+	clientAPIKey := clientAPIKey(r)
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -1260,7 +1313,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			setRouteHeaders(w, route)
-			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+			g.addClientRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)), clientAPIKey)
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
@@ -1271,18 +1324,18 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if stream && response.StatusCode < 300 {
-			g.forwardStream(w, response, route, started)
+			g.forwardStream(w, response, started, route, clientAPIKey)
 			_ = response.Body.Close()
 			return
 		}
-		if err := g.forwardResponse(w, response, route, started); err != nil {
+		if err := g.forwardResponse(w, response, route, started, clientAPIKey); err != nil {
 			if index < len(routes)-1 {
 				_ = response.Body.Close()
 				lastFailureReason = "上游响应读取失败"
 				continue
 			}
 			setRouteHeaders(w, route)
-			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
+			g.addClientRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)), clientAPIKey)
 			http.Error(w, "could not read upstream response", http.StatusBadGateway)
 		}
 		_ = response.Body.Close()
@@ -1296,6 +1349,13 @@ type requestRoute struct {
 	RequestedModel string
 	Fallback       bool
 	FallbackReason string
+}
+
+func clientAPIKey(r *http.Request) string {
+	if scheme, token, ok := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		return strings.TrimSpace(token)
+	}
+	return ""
 }
 
 func (g *Gateway) routesForRequest(profileName, requestedModel string) ([]Model, error) {
@@ -1364,7 +1424,7 @@ func (g *Gateway) configuredFallbackModels(primary Model) ([]Model, error) {
 	return fallbacks, nil
 }
 
-func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) error {
+func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time, apiKey string) error {
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
 		return err
@@ -1392,13 +1452,13 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	}
 	copyResponseHeaders(w.Header(), response.Header)
 	setRouteHeaders(w, route)
-	g.addRecord(record)
+	g.addClientRecord(record, apiKey)
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)
 	return nil
 }
 
-func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, route requestRoute, started time.Time) {
+func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, started time.Time, route requestRoute, apiKey string) {
 	copyResponseHeaders(w.Header(), response.Header)
 	setRouteHeaders(w, route)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1430,7 +1490,7 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			break
 		}
 	}
-	g.addRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)))
+	g.addClientRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)), apiKey)
 }
 
 func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
@@ -1515,6 +1575,38 @@ func modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *fl
 		}
 	}
 	return 0, 0, nil, false
+}
+
+func (g *Gateway) addClientRecord(record RequestRecord, apiKey string) {
+	createdAt, err := time.Parse(time.RFC3339Nano, record.CreatedAt)
+	if err == nil {
+		var inputTokens, outputTokens, totalTokens *int64
+		if record.Usage != nil {
+			if record.Usage.inputKnown {
+				value := int64(record.Usage.PromptTokens)
+				inputTokens = &value
+			}
+			if record.Usage.outputKnown {
+				value := int64(record.Usage.CompletionTokens)
+				outputTokens = &value
+			}
+			if record.Usage.totalKnown {
+				value := int64(record.Usage.TotalTokens)
+				totalTokens = &value
+			} else if inputTokens != nil && outputTokens != nil {
+				value := *inputTokens + *outputTokens
+				totalTokens = &value
+			}
+		}
+		if err := g.keyUsage.Record(key_usage.Request{
+			ID: record.ID, CreatedAt: createdAt, APIKey: apiKey,
+			Model: record.Model, Provider: record.Provider, StatusCode: record.StatusCode,
+			InputTokens: inputTokens, OutputTokens: outputTokens, TotalTokens: totalTokens,
+		}); err != nil {
+			log.Printf("persist key usage record: %v", err)
+		}
+	}
+	g.addRecord(record)
 }
 
 func (g *Gateway) addRecord(record RequestRecord) {

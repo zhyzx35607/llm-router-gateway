@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
@@ -29,6 +30,7 @@ type Config struct {
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
 	UsageCostsStore     *usage_costs.Store
+	KeyUsageStore       *key_usage.Store
 }
 
 type Provider struct {
@@ -60,6 +62,7 @@ type fileConfig struct {
 	PromptBatches   string     `yaml:"prompt_batches"`
 	PromptTemplates string     `yaml:"prompt_templates"`
 	UsageCosts      string     `yaml:"usage_costs"`
+	KeyUsage        string     `yaml:"key_usage"`
 }
 
 type Model struct {
@@ -228,7 +231,19 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("seed usage prices: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+	keyUsagePath := raw.KeyUsage
+	if keyUsagePath == "" {
+		keyUsagePath = "key-usage.jsonl"
+	}
+	if !filepath.IsAbs(keyUsagePath) {
+		keyUsagePath = filepath.Join(filepath.Dir(path), keyUsagePath)
+	}
+	keyUsage, err := key_usage.Open(keyUsagePath)
+	if err != nil {
+		_ = usageCosts.Close()
+		return Config{}, fmt.Errorf("open key usage: %w", err)
+	}
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, KeyUsageStore: keyUsage}, nil
 }
 
 func validateFallbackReferences(fallbacks []modelfallback.Model, providers []Provider) error {

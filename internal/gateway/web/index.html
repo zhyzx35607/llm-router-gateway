@@ -30,6 +30,7 @@
           <a class="health-link" href="#model-fallbacks">故障切换</a>
           <a class="health-link" href="#model-presets">模型预设</a>
           <a class="health-link" href="#provider-health">服务商状态</a>
+          <a class="health-link" href="#key-usage">密钥用量</a>
           <a class="health-link" href="#usage-costs">用量账单</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
         </div>
@@ -677,6 +678,74 @@
         <tbody id="requests-body"><tr><td colspan="11" class="table-empty">暂无请求。发送一条消息即可开始。</td></tr></tbody>
           </table>
         </div>
+      </section>
+
+      <section class="key-usage panel" id="key-usage" aria-label="API 密钥用量">
+        <div class="panel-heading key-usage-heading">
+          <div>
+            <p class="eyebrow">请求统计</p>
+            <h2>API 密钥用量</h2>
+            <p class="key-usage-intro">按密钥查看请求次数、模型分布和用量变化。界面只显示匿名标识，不显示密钥原文。</p>
+          </div>
+          <div class="usage-actions">
+            <button id="key-usage-export" class="text-button" type="button" disabled>下载此密钥 CSV</button>
+            <button id="key-usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+
+        <div class="key-usage-filters">
+          <label for="key-usage-key">API 密钥</label>
+          <select id="key-usage-key" aria-label="按 API 密钥筛选">
+            <option value="">全部密钥</option>
+          </select>
+          <label for="key-usage-from">开始日期</label>
+          <input id="key-usage-from" type="date">
+          <label for="key-usage-to">结束日期</label>
+          <input id="key-usage-to" type="date">
+          <button id="key-usage-apply" class="text-button" type="button">应用筛选</button>
+        </div>
+        <p id="key-usage-message" class="key-usage-message" role="status" aria-live="polite"></p>
+
+        <div class="key-usage-summary" aria-label="密钥请求统计">
+          <div><span>请求次数</span><strong id="key-usage-request-count">—</strong></div>
+          <div><span>输入令牌</span><strong id="key-usage-input-tokens">—</strong></div>
+          <div><span>输出令牌</span><strong id="key-usage-output-tokens">—</strong></div>
+          <div><span>总令牌</span><strong id="key-usage-total-tokens">—</strong></div>
+        </div>
+
+        <div class="key-usage-grid">
+          <section class="key-usage-subsection" aria-label="模型分布">
+            <h3>模型分布</h3>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>模型</th><th>服务商</th><th>请求数</th><th>总令牌</th></tr></thead>
+                <tbody id="key-usage-models"><tr><td colspan="4" class="table-empty">正在加载…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="key-usage-subsection" aria-label="每日用量">
+            <h3>每日用量</h3>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>日期（UTC）</th><th>请求数</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th></tr></thead>
+                <tbody id="key-usage-days"><tr><td colspan="5" class="table-empty">正在加载…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section class="key-usage-details" aria-label="密钥请求明细">
+          <div class="key-usage-details-heading">
+            <h3>请求明细</h3>
+            <span id="key-usage-detail-count" class="key-usage-detail-count"></span>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table key-usage-table">
+              <thead><tr><th>时间（UTC）</th><th>模型</th><th>服务商</th><th>状态码</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th></tr></thead>
+              <tbody id="key-usage-request-rows"><tr><td colspan="7" class="table-empty">选择一个密钥查看请求明细。</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </section>
 
       <section class="usage-costs panel" id="usage-costs" aria-label="用量账单">
