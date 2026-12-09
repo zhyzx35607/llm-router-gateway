@@ -73,6 +73,8 @@ providers:
         input_cost_per_1k_tokens: 0.001
         output_cost_per_1k_tokens: 0.002
         cached_input_cost_per_1k_tokens: 0.0002
+      - alias: smoke-model-two
+        model: fixture-model-two
 YAML
 
 go build -o "$tmpdir/llm-router" ./cmd/llm-router
@@ -87,13 +89,16 @@ done
 if [[ "$ready" != 1 ]]; then cat "$tmpdir/gateway.log" >&2; echo "网关未能启动" >&2; exit 1; fi
 
 python3 - "$base_url" <<'PY'
-import csv, datetime, io, json, math, sys, urllib.request
+import csv, datetime, hashlib, io, json, math, sys, urllib.request
 
 base = sys.argv[1]
-def request(path, body=None, method="GET"):
+def request(path, body=None, method="GET", headers=None):
     data = None if body is None else json.dumps(body).encode()
+    request_headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
     req = urllib.request.Request(base + path, data=data, method=method,
-        headers={"Content-Type": "application/json", "Accept": "application/json"})
+        headers=request_headers)
     with urllib.request.urlopen(req) as response: return response.read().decode()
 
 normal = json.loads(request("/v1/chat/completions", {"model":"smoke-model", "messages":[{"role":"user", "content":"SMOKE_NORMAL"}]}, "POST"))
@@ -151,5 +156,53 @@ assert any((item.get("usage") or {}).get("cached_tokens") == 10 for item in reco
 assert any((item.get("usage") or {}).get("cached_tokens") == 20 for item in records), records
 dashboard = request("/dashboard")
 assert "用量账单" in dashboard, "仪表盘缺少用量账单入口"
-print("通过：普通/流式请求、未知用量、单价配置、今日/月度汇总、日期筛选与 CSV 导出")
+
+key_a = "router-smoke-alpha-20261209"
+key_b = "router-smoke-beta-20261209"
+key_a_id = "key_" + hashlib.sha256(key_a.encode()).hexdigest()
+key_b_id = "key_" + hashlib.sha256(key_b.encode()).hexdigest()
+for model, marker, key in (
+    ("smoke-model", "KEY_USAGE_ALPHA_ONE", key_a),
+    ("smoke-model-two", "KEY_USAGE_ALPHA_TWO", key_a),
+    ("smoke-model", "KEY_USAGE_BETA_ONE", key_b),
+):
+    completion = json.loads(request("/v1/chat/completions", {
+        "model": model, "messages": [{"role": "user", "content": marker}],
+    }, "POST", {"Authorization": "Bearer " + key}))
+    assert completion["choices"][0]["finish_reason"] == "stop", completion
+
+key_list_text = request("/dashboard/api/key-usage/keys")
+key_list = json.loads(key_list_text)["keys"]
+keys_by_id = {row["id"]: row for row in key_list}
+assert keys_by_id[key_a_id]["requests"] == 2, key_list
+assert keys_by_id[key_b_id]["requests"] == 1, key_list
+assert key_a not in key_list_text and key_b not in key_list_text, key_list_text
+
+key_query = f"?key_id={key_a_id}&from={today}&to={today}"
+key_usage_text = request("/dashboard/api/key-usage" + key_query)
+key_usage = json.loads(key_usage_text)
+assert key_usage["key_id"] == key_a_id and key_usage["requests"] == 2, key_usage
+assert {row["model"]: row["requests"] for row in key_usage["models"]} == {
+    "smoke-model": 1, "smoke-model-two": 1,
+}, key_usage
+assert key_usage["daily"] == [{"date": today, "requests": 2,
+    "input_tokens": 200, "output_tokens": 40, "cached_input_tokens": 20}], key_usage
+assert len(key_usage["records"]) == 2, key_usage
+assert {row["model"] for row in key_usage["records"]} == {"smoke-model", "smoke-model-two"}, key_usage
+assert all(row["status_code"] == 200 and row["tokens"]["input"] == 100 and row["tokens"]["output"] == 20
+    for row in key_usage["records"]), key_usage
+assert key_a not in key_usage_text and key_b not in key_usage_text, key_usage_text
+
+key_csv_text = request("/dashboard/api/key-usage/export.csv" + key_query)
+key_csv = list(csv.DictReader(io.StringIO(key_csv_text)))
+assert len(key_csv) == 2, key_csv
+assert {row["模型"] for row in key_csv} == {"smoke-model", "smoke-model-two"}, key_csv
+assert all(row["密钥标签"] == keys_by_id[key_a_id]["label"] for row in key_csv), key_csv
+assert all(row["输入令牌"] == "100" and row["输出令牌"] == "20" for row in key_csv), key_csv
+assert key_a not in key_csv_text and key_b not in key_csv_text, key_csv_text
+
+tomorrow = (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1)).isoformat()
+empty_key_usage = json.loads(request(f"/dashboard/api/key-usage?key_id={key_a_id}&from={tomorrow}&to={tomorrow}"))
+assert empty_key_usage["requests"] == 0 and empty_key_usage["records"] == [], empty_key_usage
+print("通过：普通/流式请求、未知用量、单价配置、日期汇总与 CSV，以及双密钥筛选、模型分布、明细和 CSV")
 PY
