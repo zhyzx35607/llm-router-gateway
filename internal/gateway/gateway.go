@@ -41,6 +41,7 @@ import (
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	usagebreakdown "github.com/zhyzx35607/llm-router-gateway/gateway/usage_breakdown"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_dashboard"
 )
 
 //go:embed web/*
@@ -154,6 +155,7 @@ type Gateway struct {
 	promptLibrary      *prompt_library.Store
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
+	usageDashboard     http.Handler
 	previewProviders   []route_preview.Provider
 	routingProfiles    []routingpolicies.Profile
 	client             *http.Client
@@ -247,6 +249,7 @@ func New(config Config) *Gateway {
 		client:           &http.Client{},
 		healthProviders:  healthProviders,
 	}
+	gateway.usageDashboard = usage_dashboard.NewHandler(gateway.usageCosts)
 	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
 	gateway.speechGeneration = speech_generation.NewHandler(gateway.resolveSpeechModels, gateway.client)
 	return gateway
@@ -262,6 +265,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		usageBreakdownPage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
+	case r.URL.Path == "/dashboard/api/usage-trends" || r.URL.Path == "/dashboard/api/usage-trends/export.csv":
+		g.usageDashboard.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:
 		g.handleUsageCostRequests(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/prices":
@@ -2075,6 +2080,10 @@ func (g *Gateway) addRecord(record RequestRecord) {
 			value := int64(record.Usage.CompletionTokens)
 			usage.OutputTokens = &value
 		}
+		if record.Usage.totalKnown || record.Usage.TotalTokens != 0 {
+			value := int64(record.Usage.TotalTokens)
+			usage.TotalTokens = &value
+		}
 		if record.Usage.CachedTokens != nil {
 			value := int64(*record.Usage.CachedTokens)
 			usage.CachedInputTokens = &value
@@ -2082,7 +2091,7 @@ func (g *Gateway) addRecord(record RequestRecord) {
 	}
 	if err := g.usageCosts.Append(usage_costs.Record{
 		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
-		Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
+		LatencyMS: &record.LatencyMS, Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
 		Status: record.Status, StatusCode: record.StatusCode,
 	}); err != nil {
 		log.Printf("persist usage-cost record: %v", err)

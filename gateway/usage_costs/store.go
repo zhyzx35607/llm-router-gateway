@@ -23,6 +23,7 @@ type Usage struct {
 	InputTokens       *int64 `json:"input_tokens"`
 	OutputTokens      *int64 `json:"output_tokens"`
 	CachedInputTokens *int64 `json:"cached_input_tokens,omitempty"`
+	TotalTokens       *int64 `json:"total_tokens,omitempty"`
 }
 
 // Record is the billing-relevant part of a completed gateway request.
@@ -30,6 +31,7 @@ type Record struct {
 	ID         string `json:"id"`
 	CreatedAt  string `json:"created_at"`
 	Model      string `json:"model"`
+	LatencyMS  *int64 `json:"latency_ms,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Usage      *Usage `json:"usage"`
 	KeyID      string `json:"key_id,omitempty"`
@@ -262,6 +264,9 @@ func mergeRecord(current, update Record) Record {
 	if update.StatusCode == 0 {
 		update.StatusCode = current.StatusCode
 	}
+	if update.LatencyMS == nil {
+		update.LatencyMS = cloneInt64(current.LatencyMS)
+	}
 	if update.Usage == nil {
 		update.Usage = current.Usage
 	} else if current.Usage != nil {
@@ -273,6 +278,9 @@ func mergeRecord(current, update Record) Record {
 		}
 		if update.Usage.CachedInputTokens == nil {
 			update.Usage.CachedInputTokens = cloneInt64(current.Usage.CachedInputTokens)
+		}
+		if update.Usage.TotalTokens == nil {
+			update.Usage.TotalTokens = cloneInt64(current.Usage.TotalTokens)
 		}
 	}
 	return update
@@ -476,6 +484,17 @@ func (s *Store) Requests(from, to, model string) ([]RequestDetail, error) {
 	return result, nil
 }
 
+// Snapshot returns a deep copy of all persisted usage records.
+func (s *Store) Snapshot() []Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	result := make([]Record, len(s.records))
+	for i := range s.records {
+		result[i] = cloneRecord(s.records[i])
+	}
+	return result
+}
+
 func estimateCost(record Record, prices map[string]Price) (cost *float64, unknownUsage, unpriced bool) {
 	usage := record.Usage
 	if usage == nil || usage.InputTokens == nil || usage.OutputTokens == nil || *usage.InputTokens < 0 || *usage.OutputTokens < 0 {
@@ -596,11 +615,13 @@ func addKnown(total **int64, value *int64) {
 }
 
 func cloneRecord(record Record) Record {
+	record.LatencyMS = cloneInt64(record.LatencyMS)
 	if record.Usage != nil {
 		usage := *record.Usage
 		usage.InputTokens = cloneInt64(usage.InputTokens)
 		usage.OutputTokens = cloneInt64(usage.OutputTokens)
 		usage.CachedInputTokens = cloneInt64(usage.CachedInputTokens)
+		usage.TotalTokens = cloneInt64(usage.TotalTokens)
 		record.Usage = &usage
 	}
 	return record

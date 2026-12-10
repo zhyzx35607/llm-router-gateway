@@ -8,9 +8,11 @@
     <link rel="stylesheet" href="/dashboard.css">
     <link rel="stylesheet" href="/model-compare.css">
     <link rel="stylesheet" href="/provider-latency.css">
+    <link rel="stylesheet" href="/usage-trends.css">
     <script src="/dashboard.js" defer></script>
     <script src="/model-compare.js" defer></script>
     <script src="/provider-latency.js" defer></script>
+    <script src="/usage-trends.js" defer></script>
   </head>
   <body>
     <main class="shell">
@@ -36,6 +38,7 @@
           <a class="health-link" href="#model-presets">模型预设</a>
           <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#key-usage">密钥用量</a>
+          <a class="health-link" href="#usage-trends">调用趋势</a>
           <a class="health-link" href="/usage-breakdown/">用量与费用</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
         </div>
@@ -51,6 +54,58 @@
           <span class="endpoint-label">API 接口</span>
           <code>POST <b>/v1/chat/completions</b></code>
           <span class="endpoint-note">请使用模型别名作为模型名称</span>
+        </div>
+      </section>
+
+      <section class="usage-trends panel" id="usage-trends" aria-labelledby="usage-trends-heading" lang="zh-CN">
+        <div class="panel-heading usage-trends-heading">
+          <div>
+            <p class="eyebrow">近期真实请求</p>
+            <h2 id="usage-trends-heading">调用、耗时与令牌趋势</h2>
+            <p class="usage-trends-intro">根据网关请求记录汇总，可按日期范围和模型筛选。</p>
+          </div>
+          <a id="usage-trends-export" class="text-button usage-trends-export" href="/dashboard/api/usage-trends/export.csv">下载 CSV</a>
+        </div>
+
+        <form id="usage-trends-filters" class="usage-trends-filters">
+          <label class="usage-trends-field" for="usage-trends-from">开始日期<input id="usage-trends-from" name="from" type="date" required></label>
+          <span class="usage-trends-separator" aria-hidden="true">—</span>
+          <label class="usage-trends-field" for="usage-trends-to">结束日期<input id="usage-trends-to" name="to" type="date" required></label>
+          <label class="usage-trends-field usage-trends-model" for="usage-trends-model">模型<select id="usage-trends-model" name="model"><option value="">全部模型</option></select></label>
+          <button class="send-button usage-trends-submit" type="submit"><span>查询趋势</span><span aria-hidden="true">↗</span></button>
+          <div class="usage-trends-ranges" aria-label="快捷日期范围">
+            <button class="text-button" type="button" data-usage-range="7">近 7 天</button>
+            <button class="text-button" type="button" data-usage-range="30">近 30 天</button>
+            <button class="text-button" type="button" data-usage-range="90">近 90 天</button>
+          </div>
+        </form>
+
+        <p id="usage-trends-status" class="usage-trends-status" role="status" aria-live="polite">正在读取调用记录…</p>
+        <div class="usage-trends-results" id="usage-trends-results" hidden>
+          <div class="usage-trends-metrics" aria-label="所选范围汇总">
+            <article class="usage-trends-metric"><span>调用次数</span><strong id="usage-trends-requests">—</strong><small>包含已记录的成功与失败请求</small></article>
+            <article class="usage-trends-metric"><span>平均响应耗时</span><strong id="usage-trends-latency">—</strong><small>只统计有耗时记录的请求</small></article>
+            <article class="usage-trends-metric"><span>输入令牌</span><strong id="usage-trends-input">—</strong><small>来自上游返回用量</small></article>
+            <article class="usage-trends-metric"><span>输出令牌</span><strong id="usage-trends-output">—</strong><small>来自上游返回用量</small></article>
+          </div>
+
+          <div class="usage-trends-charts">
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-calls-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-calls-title">调用次数</h3><p>按日与模型汇总</p></div><span>次 / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-calls" aria-label="调用次数趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-calls-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-latency-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-latency-title">响应耗时</h3><p>每日平均响应耗时</p></div><span>毫秒</span></div>
+              <div class="usage-trends-plot" id="usage-trends-latency-chart" aria-label="响应耗时趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-latency-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-tokens-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-tokens-title">令牌用量</h3><p>每日总令牌用量（优先使用上游总量）</p></div><span>令牌 / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-tokens" aria-label="令牌用量趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-tokens-legend" aria-label="模型图例"></div>
+            </section>
+          </div>
         </div>
       </section>
 

@@ -70,6 +70,39 @@ func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
 	}
 }
 
+func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage-costs.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latency, input, output, total := int64(32), int64(5), int64(7), int64(12)
+	if err := store.Append(Record{
+		ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha", LatencyMS: &latency,
+		Usage: &Usage{InputTokens: &input, OutputTokens: &output, TotalTokens: &total},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	first := store.Snapshot()
+	if len(first) != 1 || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
+		t.Fatalf("restored record = %#v", first)
+	}
+	*first[0].LatencyMS = 999
+	*first[0].Usage.InputTokens = 999
+	second := store.Snapshot()
+	if *second[0].LatencyMS != 32 || *second[0].Usage.InputTokens != 5 {
+		t.Fatalf("snapshot shares mutable data with store: %#v", second[0])
+	}
+}
+
 func TestSummarySeparatesProvidersWithTheSameModelAlias(t *testing.T) {
 	store := NewMemory()
 	in1, out1 := int64(100), int64(10)

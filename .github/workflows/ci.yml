@@ -15,7 +15,7 @@ jobs:
           cache: true
       - name: Check formatting
         run: |
-          unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' | xargs -0 -r gofmt -l)"
+          unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf '%s\n' "$unformatted"
             exit 1
@@ -27,6 +27,7 @@ jobs:
           node --check internal/gateway/web/dashboard.js
           node --check internal/gateway/web/model-compare.js
           node --check internal/gateway/web/provider-latency.js
+          node --check internal/gateway/web/usage-trends.js
           node --check gateway/model_playground/web/app.js
           node --check gateway/usage_breakdown/web/app.js
       - run: go build ./...
@@ -35,6 +36,7 @@ jobs:
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
+      - run: bash scripts/smoke_usage_trends.sh
       - run: bash scripts/smoke-speech-generation.sh
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
