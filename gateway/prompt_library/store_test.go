@@ -46,16 +46,29 @@ func TestTemplatePersistenceRenderAndDelete(t *testing.T) {
 		t.Fatalf("reloaded template = %#v, exists=%v", loaded, exists)
 	}
 	loaded.Description = "已更新用途"
-	if _, err := reopened.Update(loaded.ID, loaded); err != nil {
+	updated, err := reopened.Update(loaded.ID, loaded)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.Delete(loaded.ID); err != nil {
+	reopened, err = Open(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(path); err != nil {
+	loaded, exists = reopened.Get(created.ID)
+	if !exists || loaded.Description != updated.Description {
+		t.Fatalf("updated template after reopening = %#v, exists=%v", loaded, exists)
+	}
+	if err := reopened.Delete(created.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.Delete(loaded.ID); err != ErrNotFound {
-		t.Fatalf("second delete error = %v, want ErrNotFound", err)
+	reopened, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := reopened.Get(created.ID); exists {
+		t.Fatal("deleted template remained after reopening")
+	}
+	if err := reopened.Delete(created.ID); err != ErrNotFound {
+		t.Fatalf("delete missing template error = %v, want ErrNotFound", err)
 	}
 }

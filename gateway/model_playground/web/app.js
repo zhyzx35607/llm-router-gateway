@@ -17,6 +17,7 @@ const loadTemplateButton = document.querySelector('#load-template');
 const newTemplateButton = document.querySelector('#new-template');
 const editTemplateButton = document.querySelector('#edit-template');
 const deleteTemplateButton = document.querySelector('#delete-template');
+const templateDescriptionPreview = document.querySelector('#template-description-preview');
 const templateStatus = document.querySelector('#template-status');
 const templateEditor = document.querySelector('#template-editor');
 const templateEditorTitle = document.querySelector('#template-editor-title');
@@ -197,13 +198,16 @@ function selectedTemplate() {
 }
 
 function updateTemplateControls() {
-  const hasSelection = Boolean(selectedTemplate());
+  const template = selectedTemplate();
+  const hasSelection = Boolean(template);
   loadTemplateButton.disabled = isRunning || !hasSelection;
   editTemplateButton.disabled = isRunning || !hasSelection;
   deleteTemplateButton.disabled = isRunning || !hasSelection;
   newTemplateButton.disabled = isRunning;
   saveTemplateButton.disabled = isRunning;
   cancelTemplateEditButton.disabled = isRunning;
+  templateDescriptionPreview.textContent = template?.description || '';
+  templateDescriptionPreview.hidden = !template?.description;
 }
 
 function setTemplateStatus(message, isError = false) {
