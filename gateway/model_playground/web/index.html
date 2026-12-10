@@ -20,62 +20,65 @@
 
       <section class="intro">
         <div>
-          <p class="eyebrow">真实网关请求 · 并排比较</p>
+          <p class="eyebrow">真实网关请求 · 本地保存</p>
           <h1>模型试用</h1>
-          <p class="intro-copy">用同一个问题试用已配置的模型，观察回答如何生成，并比较首字延迟、总耗时和服务端返回的用量。</p>
+          <p class="intro-copy">保存多轮对话，在下一轮切换模型继续交流。会话保存在网关本地；每轮都会显示网关返回的模型、耗时和用量。</p>
         </div>
         <div class="endpoint-card">
           <span class="endpoint-label">聊天接口</span>
           <code>POST <b>/v1/chat/completions</b></code>
-          <span class="endpoint-note">每个模型都会独立经过当前网关路由</span>
+          <span class="endpoint-note">每轮真实经过当前网关路由</span>
         </div>
       </section>
 
-      <section class="workspace" aria-labelledby="workspace-title">
-        <div class="workspace-heading">
-          <div>
-            <p class="eyebrow">同一提示词，最多三个模型</p>
-            <h2 id="workspace-title">选择模型并开始试用</h2>
+      <section class="workspace" aria-label="多轮模型试用工作台">
+        <aside class="sessions-panel" aria-labelledby="sessions-title">
+          <div class="sessions-heading">
+            <div>
+              <p class="eyebrow">网关本地</p>
+              <h2 id="sessions-title">我的会话</h2>
+            </div>
+            <button id="new-session" class="quiet-button" type="button">新建</button>
           </div>
-          <button id="refresh-models" class="quiet-button" type="button">重新读取模型</button>
-        </div>
+          <p id="sessions-status" class="sessions-status" role="status" aria-live="polite"></p>
+          <div id="session-list" class="session-list" aria-label="已保存的会话"></div>
+        </aside>
 
-        <div class="model-section">
-          <div class="section-label-row">
-            <h3>已配置模型</h3>
-            <span id="selection-count" class="selection-count" aria-live="polite">已选择 0 / 3</span>
-          </div>
-          <p id="model-status" class="status-line" role="status" aria-live="polite">正在读取网关模型…</p>
-          <fieldset id="model-list" class="model-list" disabled aria-label="选择要试用的模型"></fieldset>
-        </div>
+        <section class="chat-panel" aria-labelledby="chat-title">
+          <header class="chat-heading">
+            <div class="chat-title-wrap">
+              <p class="eyebrow">多轮聊天</p>
+              <h2 id="chat-title">新会话</h2>
+            </div>
+            <div class="session-actions">
+              <button id="rename-session" class="quiet-button" type="button">重命名</button>
+              <button id="delete-session" class="quiet-button danger-button" type="button">删除</button>
+            </div>
+          </header>
 
-        <form id="playground-form" class="composer">
-          <label for="prompt">你的问题</label>
-          <textarea id="prompt" rows="5" maxlength="20000" placeholder="输入希望比较的提示词。每个所选模型都会收到相同内容。" required></textarea>
-          <div class="composer-footer">
-            <span id="request-status" class="request-status" role="status" aria-live="polite">选择至少一个模型并输入问题</span>
-            <button id="send-request" class="send-button" type="submit" disabled>发送试用 <span aria-hidden="true">↗</span></button>
+          <div class="model-row">
+            <label for="model-select">本轮使用模型</label>
+            <select id="model-select" disabled aria-describedby="model-status"></select>
+            <button id="refresh-models" class="quiet-button" type="button">刷新模型</button>
+            <span id="model-status" class="model-status" role="status" aria-live="polite">正在读取模型…</span>
           </div>
-        </form>
+
+          <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="对话消息">
+            <div class="empty-state"><span aria-hidden="true">✳</span><p>发送第一条消息，开始与模型对话。</p></div>
+          </div>
+
+          <form id="playground-form" class="composer">
+            <label for="prompt">发送消息</label>
+            <textarea id="prompt" rows="4" maxlength="20000" placeholder="输入消息；按 Ctrl 或 ⌘ + Enter 发送" required></textarea>
+            <div class="composer-footer">
+              <span id="request-status" class="request-status" role="status" aria-live="polite">选择模型并输入消息</span>
+              <button id="send-request" class="send-button" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+        </section>
       </section>
 
-      <section class="results-section" aria-labelledby="results-title">
-        <div class="results-heading">
-          <div>
-            <p class="eyebrow">实时流式回答</p>
-            <h2 id="results-title">试用结果</h2>
-          </div>
-          <p id="results-note" class="results-note">选择模型并发送问题后，回答会显示在这里。</p>
-        </div>
-        <div id="results-grid" class="results-grid" aria-live="polite" aria-label="各模型的试用回答">
-          <div class="empty-state">
-            <span class="empty-icon" aria-hidden="true">✳</span>
-            <p>等待试用请求</p>
-          </div>
-        </div>
-      </section>
-
-      <footer class="page-note">首字延迟从发送请求开始，计到收到第一个文本片段。用量仅在模型服务实际返回时显示。</footer>
+      <footer class="page-note">会话保存在网关的本地会话存储中。切换模型只影响下一轮；网关会收到本会话的完整消息上下文。</footer>
     </main>
   </body>
 </html>

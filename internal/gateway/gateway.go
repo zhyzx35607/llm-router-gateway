@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_sessions"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelaliases "github.com/zhyzx35607/llm-router-gateway/gateway/model_aliases"
@@ -147,6 +148,7 @@ type Gateway struct {
 	presets            *model_presets.Store
 	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
+	chatSessions       *chat_sessions.Store
 	promptBatches      *prompt_batches.Store
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
@@ -182,6 +184,9 @@ func New(config Config) *Gateway {
 	}
 	if config.ChatStore == nil {
 		config.ChatStore = chat_workspace.NewMemory()
+	}
+	if config.ChatSessionStore == nil {
+		config.ChatSessionStore = chat_sessions.NewMemory()
 	}
 	if config.PromptBatchStore == nil {
 		config.PromptBatchStore = prompt_batches.NewMemory()
@@ -227,6 +232,7 @@ func New(config Config) *Gateway {
 		presets:          config.PresetStore,
 		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
+		chatSessions:     config.ChatSessionStore,
 		promptBatches:    config.PromptBatchStore,
 		promptTemplates:  config.PromptTemplateStore,
 		usageCosts:       config.UsageCostsStore,
@@ -291,6 +297,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handlePromptTemplates(w, r)
 	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
 		g.handleChats(w, r)
+	case r.URL.Path == chatSessionsPath || strings.HasPrefix(r.URL.Path, chatSessionsPath+"/"):
+		g.handleChatSessions(w, r)
 	case r.URL.Path == "/dashboard/api/prompt-batches" || strings.HasPrefix(r.URL.Path, "/dashboard/api/prompt-batches/"):
 		g.handlePromptBatches(w, r)
 	case r.URL.Path == "/v1/models" && r.Method == http.MethodGet:
@@ -2033,6 +2041,8 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 func setRouteHeaders(w http.ResponseWriter, route requestRoute) {
 	w.Header().Set("X-LLM-Router-Requested-Model", route.RequestedModel)
 	w.Header().Set("X-LLM-Router-Model", route.Model.Alias)
+	w.Header().Set("X-LLM-Router-Provider", route.Model.Provider.Name)
+	w.Header().Set("X-LLM-Router-Upstream-Model", route.Model.Model)
 	w.Header().Set("X-LLM-Router-Fallback", strconv.FormatBool(route.Fallback))
 }
 

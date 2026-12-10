@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_sessions"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
@@ -31,6 +32,7 @@ type Config struct {
 	PresetStore         *model_presets.Store
 	ModelFallbackStore  *modelfallback.Store
 	ChatStore           *chat_workspace.Store
+	ChatSessionStore    *chat_sessions.Store
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
 	UsageCostsStore     *usage_costs.Store
@@ -65,6 +67,7 @@ type fileConfig struct {
 	ModelAliases    string     `yaml:"model_aliases"`
 	ModelFallbacks  string     `yaml:"model_fallbacks"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
+	ChatSessions    string     `yaml:"chat_sessions"`
 	PromptBatches   string     `yaml:"prompt_batches"`
 	PromptTemplates string     `yaml:"prompt_templates"`
 	UsageCosts      string     `yaml:"usage_costs"`
@@ -225,6 +228,17 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("open chat workspace: %w", err)
 	}
+	chatSessionsPath := raw.ChatSessions
+	if chatSessionsPath == "" {
+		chatSessionsPath = "chat-sessions.json"
+	}
+	if !filepath.IsAbs(chatSessionsPath) {
+		chatSessionsPath = filepath.Join(filepath.Dir(path), chatSessionsPath)
+	}
+	chatSessions, err := chat_sessions.Open(chatSessionsPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open chat sessions: %w", err)
+	}
 	promptBatchesPath := raw.PromptBatches
 	if promptBatchesPath == "" {
 		promptBatchesPath = "prompt-batches.json"
@@ -292,7 +306,7 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
 }
 
 func validateModelAliasReferences(aliases []modelaliases.Alias, providers []Provider) error {
