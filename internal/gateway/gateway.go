@@ -32,6 +32,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
@@ -135,6 +136,7 @@ type Gateway struct {
 	speechGeneration   http.Handler
 	modelByProvider    map[string]map[string]Model
 	modelList          []Model
+	routingPresets     *routingpresets.Store
 	presets            *model_presets.Store
 	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
@@ -153,6 +155,9 @@ type Gateway struct {
 }
 
 func New(config Config) *Gateway {
+	if config.RoutingPresetStore == nil {
+		config.RoutingPresetStore = routingpresets.NewMemory()
+	}
 	if config.PresetStore == nil {
 		config.PresetStore = model_presets.NewMemory()
 	}
@@ -207,6 +212,7 @@ func New(config Config) *Gateway {
 	gateway := &Gateway{
 		modelByProvider:  byProvider,
 		modelList:        models,
+		routingPresets:   config.RoutingPresetStore,
 		presets:          config.PresetStore,
 		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
@@ -262,6 +268,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
 		g.handleModelPresets(w, r)
+	case r.URL.Path == "/dashboard/api/routing-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/routing-presets/"):
+		g.handleRoutingPresets(w, r)
 	case r.URL.Path == "/dashboard/api/model-fallbacks":
 		g.handleModelFallbacks(w, r)
 	case r.URL.Path == promptTemplatesPath || strings.HasPrefix(r.URL.Path, promptTemplatesPath+"/"):
@@ -1409,6 +1417,10 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	if input == nil {
+		http.Error(w, "request body must be a JSON object", http.StatusBadRequest)
+		return
+	}
 	var alias string
 	if modelData, exists := input["model"]; exists {
 		if err := json.Unmarshal(modelData, &alias); err != nil {
@@ -1427,10 +1439,46 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	delete(input, "router_profile")
+	var requestedPreset string
+	if presetData, exists := input["router_preset"]; exists {
+		if err := json.Unmarshal(presetData, &requestedPreset); err != nil {
+			http.Error(w, "router_preset must be a string", http.StatusBadRequest)
+			return
+		}
+	}
+	delete(input, "router_preset")
 	requestedModel := strings.TrimSpace(alias)
 	requestedProvider := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
 	var routes []Model
-	if !g.hasConfiguredAlias(requestedModel) {
+	var selectedPreset routingpresets.Preset
+	applyPreset := false
+	if requestedPreset != "" {
+		var exists bool
+		selectedPreset, exists = g.routingPresets.Get(requestedPreset)
+		if !exists {
+			http.Error(w, "未找到请求指定的路由方案", http.StatusBadRequest)
+			return
+		}
+		applyPreset = true
+	} else if requestedModel == "" || strings.EqualFold(requestedModel, "auto") {
+		selectedPreset, applyPreset = g.routingPresets.Active()
+	}
+	if applyPreset {
+		var routeErr error
+		routes, routeErr = g.routingPresetRoutes(selectedPreset)
+		if routeErr != nil {
+			http.Error(w, routeErr.Error(), http.StatusBadRequest)
+			return
+		}
+		profileName = selectedPreset.RouterProfile
+		requestedProvider = selectedPreset.Provider
+		if selectedPreset.Temperature != nil {
+			input["temperature"], _ = json.Marshal(*selectedPreset.Temperature)
+		}
+		if selectedPreset.MaxTokens != nil {
+			input["max_tokens"], _ = json.Marshal(*selectedPreset.MaxTokens)
+		}
+	} else if !g.hasConfiguredAlias(requestedModel) {
 		if preset, ok := g.presets.Get(requestedModel); ok {
 			model, configured := g.modelByProvider[preset.Provider][preset.ModelAlias]
 			if !configured {

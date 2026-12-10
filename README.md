@@ -222,6 +222,57 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 go run ./scripts/smoke-model-presets --local-provider
 ```
 
+## 模型路由方案
+
+模型路由方案用于保存常用的模型别名和路由参数，并将一个方案设为当前方案。在仪表盘首页导航中打开“路由方案”，即可创建、编辑、删除方案，或将方案设为当前方案。每个方案需要唯一名称和已配置的模型别名，可选填写服务商、路由配置档、温度和最大输出长度。
+
+方案默认保存在网关 YAML 配置同目录下的 `routing-presets.json`。可在 YAML 中通过 `routing_presets` 指定其他文件路径：
+
+```yaml
+routing_presets: routing-presets.json
+```
+
+方案文件包含 `presets` 列表和可选的当前方案 `active`。例如：
+
+```json
+{
+  "presets": [
+    {
+      "name": "writing-fast",
+      "provider": "openai",
+      "model": "cloud",
+      "temperature": 0.2,
+      "max_tokens": 1024
+    }
+  ],
+  "active": "writing-fast"
+}
+```
+
+`name` 和 `model` 为必填项；`provider`、`router_profile`、`temperature` 和 `max_tokens` 可选。模型别名和服务商需与网关中的配置对应。通常可直接在仪表盘管理方案，无需手工编辑 JSON。
+
+选择方案后，兼容聊天请求使用 `"model":"auto"` 即会按当前方案路由；省略 `model` 时也会使用当前方案。请求正文还可以通过 `router_preset` 指定要使用的方案名称，并省略 `model`：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"auto","messages":[{"role":"user","content":"你好"}]}'
+```
+
+例如，指定使用名为 `writing-fast` 的方案：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"router_preset":"writing-fast","messages":[{"role":"user","content":"帮我写一封简短的感谢信。"}]}'
+```
+
+网关响应和仪表盘请求记录会显示实际使用模型。运行本地兼容服务冒烟脚本，可验证方案保存、切换后上游收到的模型及温度和最大输出长度：
+
+```sh
+bash scripts/smoke-routing-presets.sh
+```
+
 ## 模型对照
 
 在主仪表盘的“模型对照”区域，勾选两到三个已配置模型，输入共同的问题，也可填写系统提示，然后开始对照。网关会并发调用各模型对应的真实上游；每张结果卡并排显示模型和服务商、完整回答、耗时、上游返回的令牌用量及可估算费用。费用需要上游返回用量，并为模型配置输入和输出单价；缺少用量或价格时会明确显示不可用。每个回答可单独复制，也可将本次提示词、回答、耗时、用量、费用和失败信息导出为 CSV。单个模型调用失败时，结果会指出对应模型，其他模型的回答仍会保留。

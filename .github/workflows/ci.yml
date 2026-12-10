@@ -36,3 +36,4 @@ jobs:
       - run: bash scripts/smoke-speech-generation.sh
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
+      - run: bash scripts/smoke-routing-presets.sh

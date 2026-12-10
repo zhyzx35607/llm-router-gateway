@@ -17,6 +17,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 	"gopkg.in/yaml.v3"
 )
@@ -25,6 +26,7 @@ type Config struct {
 	Address             string
 	Providers           []Provider
 	RoutingProfiles     []routingpolicies.Profile
+	RoutingPresetStore  *routingpresets.Store
 	PresetStore         *model_presets.Store
 	ModelFallbackStore  *modelfallback.Store
 	ChatStore           *chat_workspace.Store
@@ -56,6 +58,7 @@ type fileConfig struct {
 	} `yaml:"server"`
 	Providers       []Provider `yaml:"providers"`
 	RoutingProfiles string     `yaml:"routing_profiles"`
+	RoutingPresets  string     `yaml:"routing_presets"`
 	ModelPresets    string     `yaml:"model_presets"`
 	ModelFallbacks  string     `yaml:"model_fallbacks"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
@@ -169,6 +172,20 @@ func LoadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("close routing profiles: %w", closeErr)
 		}
 	}
+	routingPresetsPath := raw.RoutingPresets
+	if routingPresetsPath == "" {
+		routingPresetsPath = "routing-presets.json"
+	}
+	if !filepath.IsAbs(routingPresetsPath) {
+		routingPresetsPath = filepath.Join(filepath.Dir(path), routingPresetsPath)
+	}
+	routingPresets, err := routingpresets.Open(routingPresetsPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open routing presets: %w", err)
+	}
+	if err := validateRoutingPresets(routingPresets.List(), raw.Providers, profiles); err != nil {
+		return Config{}, err
+	}
 	presetsPath := raw.ModelPresets
 	if presetsPath == "" {
 		presetsPath = "model-presets.json"
@@ -258,7 +275,40 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+}
+
+func validateRoutingPresets(presets []routingpresets.Preset, providers []Provider, profiles []routingpolicies.Profile) error {
+	for _, preset := range presets {
+		modelFound := false
+		for _, provider := range providers {
+			if preset.Provider != "" && !strings.EqualFold(provider.Name, preset.Provider) {
+				continue
+			}
+			for _, model := range provider.Models {
+				if strings.EqualFold(model.Alias, preset.Model) {
+					modelFound = true
+					break
+				}
+			}
+		}
+		if !modelFound {
+			return fmt.Errorf("路由方案 %q 引用了未配置的模型或服务商", preset.Name)
+		}
+		if preset.RouterProfile != "" {
+			profileFound := false
+			for _, profile := range profiles {
+				if strings.EqualFold(profile.Name, preset.RouterProfile) {
+					profileFound = true
+					break
+				}
+			}
+			if !profileFound {
+				return fmt.Errorf("路由方案 %q 引用了未配置的路由配置 %q", preset.Name, preset.RouterProfile)
+			}
+		}
+	}
+	return nil
 }
 
 func validateFallbackReferences(fallbacks []modelfallback.Model, providers []Provider) error {
