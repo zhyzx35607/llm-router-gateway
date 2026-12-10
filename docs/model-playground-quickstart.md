@@ -47,6 +47,8 @@ BASE_URL='http://127.0.0.1:9000' bash scripts/smoke-model-playground.sh cloud cl
 
 一次包含模型切换、刷新恢复和继续聊天的四轮真实上游验收记录见[多轮会话验收](model-playground-live-acceptance.md)。
 
+在同一会话中保存并复用变量模板、切换到另一真实模型完成第二轮请求的记录见[提示词模板双模型验收](model-playground-prompt-template-live-acceptance.md)。
+
 ## 费用和用量
 
 每轮都会向所选模型发起真实上游请求，可能按服务商规则产生费用。用量仅来自上游响应；请求耗时来自网关的实际调用记录。实际费用以服务商账单为准。配置令牌单价后，可在网关账单中查看估算费用。
