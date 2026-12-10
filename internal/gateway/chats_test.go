@@ -23,7 +23,7 @@ func TestChatWorkspaceAPIReopensSavedConversation(t *testing.T) {
 	server := httptest.NewServer(New(config))
 	defer server.Close()
 
-	createdResponse, err := http.Post(server.URL+"/dashboard/api/chats", "application/json", strings.NewReader(`{"title":"New chat","system_instruction":"Be concise","model":"local","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi","model":"local"}]}`))
+	createdResponse, err := http.Post(server.URL+"/dashboard/api/chats", "application/json", strings.NewReader(`{"title":"New chat","system_instruction":"Be concise","model":"local","router_preset":"balanced","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi","model":"local"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +36,11 @@ func TestChatWorkspaceAPIReopensSavedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	createdResponse.Body.Close()
-	if created.ID == "" || len(created.Messages) != 2 {
+	if created.ID == "" || len(created.Messages) != 2 || created.RouterPreset != "balanced" {
 		t.Fatalf("created conversation = %+v", created)
 	}
 
-	updateBody := `{"title":"Renamed chat","system_instruction":"Answer with detail","model":"local","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi","model":"local"},{"role":"user","content":"continue"}]}`
+	updateBody := `{"title":"Renamed chat","system_instruction":"Answer with detail","model":"local","router_preset":"coding","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi","model":"local"},{"role":"user","content":"continue"}]}`
 	updatedResponse, err := http.NewRequest(http.MethodPut, server.URL+"/dashboard/api/chats/"+created.ID, strings.NewReader(updateBody))
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestChatWorkspaceAPIReopensSavedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	getResponse.Body.Close()
-	if getResponse.StatusCode != http.StatusOK || saved.Title != "Renamed chat" || saved.SystemInstruction != "Answer with detail" || len(saved.Messages) != 3 {
+	if getResponse.StatusCode != http.StatusOK || saved.Title != "Renamed chat" || saved.SystemInstruction != "Answer with detail" || saved.RouterPreset != "coding" || len(saved.Messages) != 3 {
 		t.Fatalf("reopened conversation = %+v, status=%d", saved, getResponse.StatusCode)
 	}
 	markdownResponse, err := http.Get(reopened.URL + "/dashboard/api/chats/" + created.ID + "/export?format=markdown")

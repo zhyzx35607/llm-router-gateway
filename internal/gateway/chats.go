@@ -23,6 +23,7 @@ type chatInput struct {
 	Title             string                   `json:"title"`
 	SystemInstruction string                   `json:"system_instruction"`
 	Model             string                   `json:"model"`
+	RouterPreset      string                   `json:"router_preset,omitempty"`
 	Messages          []chat_workspace.Message `json:"messages"`
 }
 
@@ -160,7 +161,7 @@ func decodeChatInput(w http.ResponseWriter, r *http.Request) (chatInput, error) 
 func (input chatInput) conversation() chat_workspace.Conversation {
 	return chat_workspace.Conversation{
 		Title: input.Title, SystemInstruction: input.SystemInstruction,
-		Model: input.Model, Messages: input.Messages,
+		Model: input.Model, RouterPreset: input.RouterPreset, Messages: input.Messages,
 	}
 }
 

@@ -33,6 +33,7 @@ type Conversation struct {
 	Title             string    `json:"title"`
 	SystemInstruction string    `json:"system_instruction"`
 	Model             string    `json:"model"`
+	RouterPreset      string    `json:"router_preset,omitempty"`
 	CreatedAt         string    `json:"created_at"`
 	UpdatedAt         string    `json:"updated_at"`
 	Messages          []Message `json:"messages"`
@@ -191,6 +192,7 @@ func normalize(chat Conversation) (Conversation, error) {
 		return Conversation{}, fmt.Errorf("%w: title must be 160 characters or fewer", ErrInvalid)
 	}
 	chat.Model = strings.TrimSpace(chat.Model)
+	chat.RouterPreset = strings.TrimSpace(chat.RouterPreset)
 	if chat.Messages == nil {
 		chat.Messages = []Message{}
 	}
