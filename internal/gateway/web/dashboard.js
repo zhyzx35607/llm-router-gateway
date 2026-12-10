@@ -187,6 +187,8 @@ let editingPreset = null;
 let modelPresets = [];
 let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
 let expandedRequest = null;
+let requestsCache = [];
+const requestReplayStates = new Map();
 let providerHealth = null;
 let savedConversations = [];
 let activeConversation = null;
@@ -1909,6 +1911,291 @@ function requestCell(model, subtitle = '') {
   return cell;
 }
 
+const replayNumberFields = [
+  ['temperature', '温度'],
+  ['top_p', 'Top P'],
+  ['max_tokens', '最大令牌数'],
+  ['max_completion_tokens', '最大完成令牌数'],
+  ['n', '候选数量'],
+  ['presence_penalty', '存在惩罚'],
+  ['frequency_penalty', '频率惩罚'],
+  ['seed', '随机种子'],
+];
+const replaySimpleFields = [...replayNumberFields.map(([name]) => name), 'stop', 'stream'];
+
+function replayState(request) {
+  if (!requestReplayStates.has(request.id)) {
+    requestReplayStates.set(request.id, {
+      opened: false,
+      loading: false,
+      busy: false,
+      status: '',
+      error: false,
+      originalPayload: null,
+      draft: null,
+      result: null,
+      newRecord: null,
+    });
+  }
+  return requestReplayStates.get(request.id);
+}
+
+function initializeReplayDraft(state, payload) {
+  const extra = Object.fromEntries(Object.entries(payload).filter(([key]) => !['model', 'messages', ...replaySimpleFields].includes(key)));
+  state.originalPayload = payload;
+  state.draft = {
+    model: payload.model || '',
+    messages: JSON.stringify(payload.messages || [], null, 2),
+    extra: JSON.stringify(extra, null, 2),
+    values: Object.fromEntries(replaySimpleFields.map((key) => [
+      key,
+      key === 'stream' ? Boolean(payload.stream) : (payload[key] === undefined ? '' : JSON.stringify(payload[key])),
+    ])),
+  };
+}
+
+function replayField(labelText, input, className = '') {
+  const wrapper = element('div', `replay-field${className ? ` ${className}` : ''}`);
+  const label = element('label', 'field-label', labelText);
+  label.htmlFor = input.id;
+  wrapper.append(label, input);
+  return wrapper;
+}
+
+function createReplayEditor(id, state) {
+  const form = element('form', 'request-replay-form');
+  form.noValidate = true;
+  const modelInput = element('input');
+  modelInput.id = `replay-model-${id}`;
+  modelInput.type = 'text';
+  modelInput.value = state.draft.model;
+  modelInput.dataset.replayField = 'model';
+  modelInput.required = true;
+  form.append(replayField('模型', modelInput, 'replay-model-field'));
+
+  const messagesInput = element('textarea');
+  messagesInput.id = `replay-messages-${id}`;
+  messagesInput.rows = 8;
+  messagesInput.value = state.draft.messages;
+  messagesInput.dataset.replayField = 'messages';
+  messagesInput.spellcheck = false;
+  form.append(replayField('消息（JSON）', messagesInput, 'replay-messages-field'));
+
+  const params = element('div', 'request-replay-params');
+  for (const [name, label] of replayNumberFields) {
+    const input = element('input');
+    input.id = `replay-${name}-${id}`;
+    input.type = 'number';
+    input.step = 'any';
+    input.value = state.draft.values[name];
+    input.dataset.replayField = name;
+    params.append(replayField(label, input));
+  }
+  const stopInput = element('input');
+  stopInput.id = `replay-stop-${id}`;
+  stopInput.type = 'text';
+  stopInput.value = state.draft.values.stop;
+  stopInput.placeholder = 'JSON 字符串或数组';
+  stopInput.dataset.replayField = 'stop';
+  params.append(replayField('停止序列（JSON）', stopInput));
+
+  const streamLabel = element('label', 'replay-stream-field');
+  const streamInput = element('input');
+  streamInput.type = 'checkbox';
+  streamInput.checked = state.draft.values.stream;
+  streamInput.dataset.replayField = 'stream';
+  streamLabel.append(streamInput, element('span', '', '流式响应'));
+  params.append(streamLabel);
+  form.append(params);
+
+  const extraInput = element('textarea');
+  extraInput.id = `replay-extra-${id}`;
+  extraInput.rows = 5;
+  extraInput.value = state.draft.extra;
+  extraInput.dataset.replayField = 'extra';
+  extraInput.spellcheck = false;
+  form.append(replayField('其他请求参数（JSON）', extraInput, 'replay-extra-field'));
+
+  const actions = element('div', 'request-replay-actions');
+  const status = element('p', `request-replay-status${state.error ? ' error' : ''}`, state.status);
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const send = element('button', 'send-button', state.busy ? '正在发送…' : '发送请求');
+  send.type = 'submit';
+  send.disabled = state.busy;
+  const close = element('button', 'text-button', '收起编辑');
+  close.type = 'button';
+  close.disabled = state.busy;
+  close.addEventListener('click', () => {
+    state.opened = false;
+    renderRequests(requestsCache);
+  });
+  actions.append(status, send, close);
+  form.append(actions);
+
+  form.addEventListener('input', (event) => updateReplayDraft(state, event.target));
+  form.addEventListener('change', (event) => updateReplayDraft(state, event.target));
+  form.addEventListener('submit', (event) => sendReplayRequest(event, id, state));
+  return form;
+}
+
+function updateReplayDraft(state, input) {
+  const field = input.dataset.replayField;
+  if (!field || !state.draft) return;
+  if (field === 'model' || field === 'messages' || field === 'extra') state.draft[field] = input.value;
+  else state.draft.values[field] = field === 'stream' ? input.checked : input.value;
+}
+
+function replayRequestBody(state) {
+  const body = { ...state.originalPayload };
+  const model = state.draft.model.trim();
+  if (!model) throw new Error('请填写模型名称。');
+  body.model = model;
+  try {
+    body.messages = JSON.parse(state.draft.messages);
+  } catch {
+    throw new Error('消息必须是有效的 JSON。');
+  }
+  if (!Array.isArray(body.messages) || !body.messages.length) throw new Error('至少需要一条消息。');
+  for (const name of replayNumberFields.map(([key]) => key)) {
+    const raw = state.draft.values[name];
+    if (raw === '') delete body[name];
+    else {
+      const value = Number(raw);
+      if (!Number.isFinite(value)) throw new Error(`${name} 必须是有效数字。`);
+      body[name] = value;
+    }
+  }
+  const stop = state.draft.values.stop.trim();
+  if (stop) {
+    try {
+      body.stop = JSON.parse(stop);
+    } catch {
+      throw new Error('停止序列必须是有效的 JSON。');
+    }
+  } else {
+    delete body.stop;
+  }
+  body.stream = state.draft.values.stream;
+  let extra;
+  try {
+    extra = JSON.parse(state.draft.extra || '{}');
+  } catch {
+    throw new Error('其他请求参数必须是有效的 JSON。');
+  }
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw new Error('其他请求参数必须是 JSON 对象。');
+  for (const key of Object.keys(body)) {
+    if (!['model', 'messages', ...replaySimpleFields].includes(key)) delete body[key];
+  }
+  return Object.assign({}, extra, body);
+}
+
+function responseContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((part) => part?.text || '').join('');
+  return '';
+}
+
+async function replayResponse(result, stream) {
+  if (!result.ok) throw new Error((await result.text()) || `请求失败（${result.status}）`);
+  if (!stream) {
+    const payload = await result.json();
+    return {
+      content: responseContent(payload.choices?.[0]?.message?.content),
+      usage: payload.usage || null,
+      model: payload.model || '',
+    };
+  }
+  if (!result.body) throw new Error('上游未返回响应数据流。');
+  const reader = result.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let usage = null;
+  let model = '';
+  const consume = (rawEvent) => {
+    const chunk = parseSSEEvent(rawEvent);
+    if (!chunk) return;
+    content += responseContent(chunk.choices?.[0]?.delta?.content);
+    if (chunk.usage) usage = chunk.usage;
+    if (chunk.model) model = chunk.model;
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+    let boundary;
+    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+      const rawEvent = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      consume(rawEvent);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) consume(buffer);
+  return { content, usage, model };
+}
+
+async function sendReplayRequest(event, id, state) {
+  event.preventDefault();
+  if (state.busy) return;
+  let body;
+  try {
+    body = replayRequestBody(state);
+  } catch (error) {
+    state.status = error.message;
+    state.error = true;
+    renderRequests(requestsCache);
+    return;
+  }
+  const previousIDs = new Set(requestsCache.map((request) => request.id));
+  const started = performance.now();
+  state.busy = true;
+  state.status = '正在通过网关发送请求…';
+  state.error = false;
+  renderRequests(requestsCache);
+  try {
+    const result = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const replayed = await replayResponse(result, body.stream);
+    state.result = { ...replayed, latencyMs: performance.now() - started, submittedModel: body.model };
+    state.status = '请求完成，新记录已写入请求历史。';
+    state.error = false;
+    state.busy = false;
+    const items = await loadRequests();
+    state.newRecord = items.find((request) => !previousIDs.has(request.id)) || null;
+    renderRequests(items);
+  } catch (error) {
+    state.status = error.message || '无法完成此请求。';
+    state.error = true;
+    state.busy = false;
+    renderRequests(requestsCache);
+    await loadRequests();
+  }
+}
+
+function renderReplayComparison(original, state) {
+  if (!state.result) return null;
+  const comparison = element('div', 'request-replay-comparison');
+  const card = (title, content, record, fallbackLatency) => {
+    const section = element('section', 'request-replay-result');
+    section.append(element('h4', '', title));
+    const facts = element('div', 'request-replay-facts');
+    const latency = Number(record?.latency_ms);
+    facts.append(element('span', '', `耗时 ${Number.isFinite(latency) ? formatElapsed(latency) : formatElapsed(fallbackLatency)}`));
+    facts.append(element('span', '', `令牌 ${formatTokens(record?.usage || (title === '新请求' ? state.result.usage : null))}`));
+    facts.append(element('span', '', `费用 ${formatCost(record?.estimated_cost_usd)}`));
+    section.append(facts);
+    section.append(element('p', 'request-detail-content', content || '模型未返回文本内容。'));
+    return section;
+  };
+  comparison.append(card('原请求', original.content || '', original, 0));
+  comparison.append(card('新请求', state.result.content, state.newRecord, state.result.latencyMs));
+  return comparison;
+}
+
 function requestDetail(request) {
   const row = element('tr', 'request-detail-row');
   const cell = element('td');
@@ -1931,14 +2218,69 @@ function requestDetail(request) {
   addFact('故障切换', didFallback ? '已切换' : '未切换', didFallback ? 'fallback-used' : '');
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
+  const replay = replayState(request);
   detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
     ? request.content
     : '未记录响应内容。';
-  detail.append(element('p', 'request-detail-content', content));
+  if (replay.result) {
+    detail.append(renderReplayComparison(request, replay));
+  } else {
+    detail.append(element('p', 'request-detail-content', content));
+  }
+  const replayActions = element('div', 'request-replay-toolbar');
+  const replayButton = element('button', 'text-button', replay.loading ? '正在恢复…' : (replay.opened ? '收起重放' : '重新发送'));
+  replayButton.type = 'button';
+  replayButton.disabled = replay.loading || replay.busy;
+  replayButton.addEventListener('click', () => {
+    if (replay.opened) {
+      replay.opened = false;
+      renderRequests(requestsCache);
+      return;
+    }
+    if (replay.originalPayload) {
+      replay.opened = true;
+      renderRequests(requestsCache);
+      return;
+    }
+    loadReplayRequest(request.id, replay);
+  });
+  replayActions.append(replayButton);
+  if (replay.status && !replay.opened) {
+    replayActions.append(element('p', `request-replay-status${replay.error ? ' error' : ''}`, replay.status));
+  }
+  detail.append(replayActions);
+  if (replay.opened) {
+    if (replay.draft) detail.append(createReplayEditor(request.id, replay));
+    else detail.append(element('p', 'request-replay-status', replay.status || '正在恢复请求…'));
+  }
   cell.append(detail);
   row.append(cell);
   return row;
+}
+
+async function loadReplayRequest(id, state) {
+  state.loading = true;
+  state.status = '';
+  state.error = false;
+  renderRequests(requestsCache);
+  try {
+    const result = await fetch(`/api/requests/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(`无法读取请求详情（${result.status}）`);
+    const payload = await result.json();
+    if (!payload.replay_request || typeof payload.replay_request !== 'object') {
+      throw new Error('这条请求没有可恢复的输入快照。新请求输入超过 1 MiB 时不会保存重放参数。');
+    }
+    initializeReplayDraft(state, payload.replay_request);
+    state.opened = true;
+    state.status = '已恢复原请求，可修改后再次发送。';
+  } catch (error) {
+    state.status = error.message || '无法恢复原请求。';
+    state.error = true;
+  } finally {
+    state.loading = false;
+    renderRequests(requestsCache);
+  }
 }
 
 function renderRequests(items) {
@@ -2006,11 +2348,14 @@ async function loadRequests() {
     const result = await fetch(`/api/requests?${query}`, { headers: { Accept: 'application/json' } });
     if (!result.ok) throw new Error(`Request history returned ${result.status}`);
     const payload = await result.json();
-    renderRequests(Array.isArray(payload.requests) ? payload.requests : []);
+    requestsCache = Array.isArray(payload.requests) ? payload.requests : [];
+    renderRequests(requestsCache);
     document.querySelector('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    return requestsCache;
   } catch (error) {
     requestCount.textContent = '请求历史暂不可用';
     console.error('Could not load recent requests:', error);
+    return requestsCache;
   }
 }
 

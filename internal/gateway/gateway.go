@@ -29,6 +29,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
@@ -112,23 +113,24 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 }
 
 type RequestRecord struct {
-	ID               string   `json:"id"`
-	CreatedAt        string   `json:"created_at"`
-	RequestedModel   string   `json:"requested_model,omitempty"`
-	Profile          string   `json:"profile,omitempty"`
-	Model            string   `json:"model"`
-	Provider         string   `json:"provider"`
-	Upstream         string   `json:"upstream"`
-	UpstreamModel    string   `json:"upstream_model"`
-	LatencyMS        int64    `json:"latency_ms"`
-	EstimatedCostUSD *float64 `json:"estimated_cost_usd"`
-	Fallback         bool     `json:"fallback"`
-	StatusCode       int      `json:"status_code"`
-	Usage            *Usage   `json:"usage"`
-	Content          string   `json:"content"`
-	Status           string   `json:"status"`
-	FallbackReason   string   `json:"fallback_reason,omitempty"`
-	KeyID            string   `json:"-"`
+	ID               string          `json:"id"`
+	CreatedAt        string          `json:"created_at"`
+	RequestedModel   string          `json:"requested_model,omitempty"`
+	Profile          string          `json:"profile,omitempty"`
+	Model            string          `json:"model"`
+	Provider         string          `json:"provider"`
+	Upstream         string          `json:"upstream"`
+	UpstreamModel    string          `json:"upstream_model"`
+	LatencyMS        int64           `json:"latency_ms"`
+	EstimatedCostUSD *float64        `json:"estimated_cost_usd"`
+	Fallback         bool            `json:"fallback"`
+	StatusCode       int             `json:"status_code"`
+	Usage            *Usage          `json:"usage"`
+	Content          string          `json:"content"`
+	Status           string          `json:"status"`
+	FallbackReason   string          `json:"fallback_reason,omitempty"`
+	KeyID            string          `json:"-"`
+	ReplayRequest    json.RawMessage `json:"-"`
 }
 
 type Gateway struct {
@@ -288,6 +290,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleChat(w, r)
 	case r.URL.Path == "/api/requests" && r.Method == http.MethodGet:
 		g.handleRequests(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/requests/") && r.Method == http.MethodGet:
+		g.handleRequestDetail(w, r)
 	case strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/api/"):
 		http.NotFound(w, r)
 	case r.URL.Path == "/dashboard" || r.URL.Path == "/dashboard/":
@@ -464,6 +468,9 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法生成模型请求"})
 		return
 	}
+	var replayInput map[string]json.RawMessage
+	_ = json.Unmarshal(body, &replayInput)
+	compareRoute.ReplayRequest = request_replay.Capture(replayInput, selected.Alias, "")
 	upstreamURL, err := completionURL(selected.Provider.BaseURL)
 	if err != nil {
 		result.LatencyMS = time.Since(started).Milliseconds()
@@ -1119,6 +1126,32 @@ func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
 }
 
+func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/requests/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	g.mu.RLock()
+	var found *RequestRecord
+	for index := range g.recent {
+		if g.recent[index].ID == id {
+			record := g.recent[index]
+			found = &record
+			break
+		}
+	}
+	g.mu.RUnlock()
+	if found == nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"request":        found,
+		"replay_request": json.RawMessage(found.ReplayRequest),
+	})
+}
+
 const usagePricingBasis = "所有费用均以 USD 估算，按当前保存的每千令牌单价回算所选日期；缓存输入单价未填写时按普通输入单价计算。上游未返回缓存令牌数时，已知输入令牌按普通输入单价估算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。"
 
 func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
@@ -1536,6 +1569,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		input["stream_options"], _ = json.Marshal(options)
 	}
+	replayRequest := request_replay.Capture(input, requestedModel, profileName)
 	started := time.Now()
 	keyID := inboundKeyID(r)
 	lastFailureReason := ""
@@ -1567,6 +1601,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		route := requestRoute{
 			Model: model, Profile: profileName, RequestedModel: alias,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
+			ReplayRequest: replayRequest,
 		}
 		response, err := g.client.Do(req)
 		if err != nil {
@@ -1622,6 +1657,7 @@ type requestRoute struct {
 	Fallback       bool
 	FallbackReason string
 	KeyID          string
+	ReplayRequest  json.RawMessage
 }
 
 func inboundKeyID(r *http.Request) string {
@@ -1838,6 +1874,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		Content:          content,
 		Status:           status,
 		KeyID:            route.KeyID,
+		ReplayRequest:    route.ReplayRequest,
 	}
 }
 
