@@ -32,6 +32,7 @@
           <a class="health-link" href="/stream-playground/">流式调试台</a>
           <a class="health-link" href="#route-preview">路由预览</a>
           <a class="health-link" href="#model-fallbacks">故障切换</a>
+          <a class="health-link" href="#model-aliases">模型别名</a>
           <a class="health-link" href="#model-presets">模型预设</a>
           <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#key-usage">密钥用量</a>
@@ -619,6 +620,43 @@
             <pre id="route-preview-curl" class="route-preview-curl"></pre>
           </div>
         </section>
+      </section>
+
+      <section class="model-aliases panel" id="model-aliases" aria-labelledby="model-aliases-heading" lang="zh-CN">
+        <div class="panel-heading aliases-heading">
+          <div>
+            <p class="eyebrow">按用途快速选择</p>
+            <h2 id="model-aliases-heading">模型别名</h2>
+            <p class="aliases-intro">为已配置模型设置易记名称。客户端使用别名发起请求，网关会转发到对应的服务商和模型。</p>
+          </div>
+        </div>
+        <p id="model-alias-message" class="alias-message" role="status" aria-live="polite"></p>
+        <div class="aliases-layout">
+          <form id="model-alias-form" class="alias-form">
+            <div class="alias-form-heading">
+              <h3 id="model-alias-form-title">新建别名</h3>
+              <button id="model-alias-cancel" class="text-button" type="button" hidden>取消编辑</button>
+            </div>
+            <label class="field-label" for="model-alias-name">中文别名</label>
+            <input id="model-alias-name" name="name" type="text" maxlength="64" autocomplete="off" placeholder="例如：快速写作" required>
+
+            <label class="field-label" for="model-alias-target">映射到已配置模型</label>
+            <select id="model-alias-target" name="target" required disabled>
+              <option value="">正在加载模型…</option>
+            </select>
+
+            <label class="alias-enabled-field"><input id="model-alias-enabled" name="enabled" type="checkbox" checked> 启用此别名</label>
+            <p id="model-alias-no-models" class="alias-no-models" role="status" hidden>尚未配置模型。请先添加服务商和模型，再创建别名。</p>
+            <button id="model-alias-save" class="send-button alias-save" type="submit" disabled><span>新建别名</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="alias-list-wrap">
+            <div class="alias-list-heading">
+              <h3>已配置的别名</h3>
+              <span id="model-alias-count" class="count-pill">—</span>
+            </div>
+            <div id="model-alias-list" class="alias-list"><p class="empty-state">正在加载模型别名…</p></div>
+          </div>
+        </div>
       </section>
 
       <section class="model-presets panel" id="model-presets" aria-label="模型预设" lang="zh-CN">

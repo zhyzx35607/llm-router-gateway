@@ -36,6 +36,17 @@ const removeImageButton = document.querySelector('#remove-image');
 const healthList = document.querySelector('#provider-health-list');
 const healthMessage = document.querySelector('#health-message');
 const healthRefresh = document.querySelector('#refresh-provider-health');
+const modelAliasForm = document.querySelector('#model-alias-form');
+const modelAliasNameInput = document.querySelector('#model-alias-name');
+const modelAliasTargetSelect = document.querySelector('#model-alias-target');
+const modelAliasEnabledInput = document.querySelector('#model-alias-enabled');
+const modelAliasNoModelsMessage = document.querySelector('#model-alias-no-models');
+const modelAliasFormTitle = document.querySelector('#model-alias-form-title');
+const modelAliasSaveButton = document.querySelector('#model-alias-save');
+const modelAliasCancelButton = document.querySelector('#model-alias-cancel');
+const modelAliasList = document.querySelector('#model-alias-list');
+const modelAliasCount = document.querySelector('#model-alias-count');
+const modelAliasMessage = document.querySelector('#model-alias-message');
 const presetForm = document.querySelector('#preset-form');
 const presetNameInput = document.querySelector('#preset-name');
 const presetProviderSelect = document.querySelector('#preset-provider');
@@ -183,6 +194,9 @@ let imageReadVersion = 0;
 let configuredModels = [];
 let fallbackDrafts = new Map();
 let fallbackSettingsLoaded = false;
+let modelAliases = [];
+let modelAliasTargets = [];
+let editingModelAlias = null;
 let editingPreset = null;
 let modelPresets = [];
 let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
@@ -1284,6 +1298,173 @@ function presetRequestExample(name) {
 function setPresetMessage(message, isError = false) {
   presetMessage.textContent = message;
   presetMessage.classList.toggle('error', isError);
+}
+
+function setModelAliasMessage(message, isError = false) {
+  modelAliasMessage.textContent = message;
+  modelAliasMessage.classList.toggle('error', isError);
+}
+
+function renderModelAliasTargets(selectedProvider = '', selectedModelAlias = '') {
+  modelAliasNoModelsMessage.hidden = modelAliasTargets.length > 0;
+  modelAliasTargetSelect.replaceChildren();
+  if (!modelAliasTargets.length) {
+    modelAliasTargetSelect.add(new Option('尚未配置模型', ''));
+    modelAliasTargetSelect.disabled = true;
+    modelAliasSaveButton.disabled = true;
+    return;
+  }
+
+  modelAliasTargetSelect.disabled = false;
+  modelAliasTargets.forEach((target, index) => {
+    const label = `${target.provider} / ${target.alias} → ${target.upstream_model}`;
+    modelAliasTargetSelect.add(new Option(label, String(index)));
+  });
+  const selectedIndex = modelAliasTargets.findIndex((target) =>
+    target.provider === selectedProvider && target.alias === selectedModelAlias);
+  modelAliasTargetSelect.value = String(selectedIndex >= 0 ? selectedIndex : 0);
+  modelAliasSaveButton.disabled = false;
+}
+
+function resetModelAliasForm() {
+  editingModelAlias = null;
+  modelAliasForm.reset();
+  modelAliasEnabledInput.checked = true;
+  modelAliasFormTitle.textContent = '新建别名';
+  modelAliasSaveButton.querySelector('span').textContent = '新建别名';
+  modelAliasCancelButton.hidden = true;
+  renderModelAliasTargets();
+}
+
+function editModelAlias(alias) {
+  editingModelAlias = alias.name;
+  modelAliasNameInput.value = alias.name;
+  modelAliasEnabledInput.checked = alias.enabled;
+  renderModelAliasTargets(alias.provider, alias.model_alias);
+  modelAliasFormTitle.textContent = `编辑：${alias.name}`;
+  modelAliasSaveButton.querySelector('span').textContent = '保存修改';
+  modelAliasCancelButton.hidden = false;
+  modelAliasNameInput.focus();
+  setModelAliasMessage(`正在编辑“${alias.name}”。`);
+}
+
+function renderModelAliases(aliases) {
+  modelAliases = Array.isArray(aliases) ? aliases : [];
+  modelAliasCount.textContent = String(modelAliases.length);
+  modelAliasList.replaceChildren();
+  if (!modelAliases.length) {
+    modelAliasList.append(element('p', 'empty-state', '还没有模型别名。填写左侧表单，为已配置模型创建易记名称。'));
+    return;
+  }
+
+  for (const alias of modelAliases) {
+    const card = element('article', 'alias-card');
+    const heading = element('div', 'alias-card-heading');
+    const identity = element('div', 'alias-identity');
+    identity.append(element('h4', 'alias-name', alias.name));
+    identity.append(element('span', `alias-status${alias.enabled ? '' : ' disabled'}`, alias.enabled ? '已启用' : '已停用'));
+    heading.append(identity);
+
+    const target = modelAliasTargets.find((item) => item.provider === alias.provider && item.alias === alias.model_alias);
+    const routing = element('div', 'alias-routing');
+    routing.append(element('span', 'alias-detail-label', '服务商'));
+    routing.append(element('code', 'alias-target-value', alias.provider || '—'));
+    routing.append(element('span', 'alias-detail-label', '配置模型别名'));
+    routing.append(element('code', 'alias-target-value', alias.model_alias || '—'));
+    routing.append(element('span', 'alias-detail-label', '上游模型'));
+    routing.append(element('code', 'alias-target-value alias-upstream-value', target?.upstream_model || '未找到目标模型'));
+
+    const actions = element('div', 'alias-actions');
+    actions.append(presetButton('编辑', 'text-button', () => editModelAlias(alias)));
+    actions.append(presetButton(alias.enabled ? '停用' : '启用', 'text-button', () => toggleModelAlias(alias)));
+    actions.append(presetButton('删除', 'text-button alias-delete', () => deleteModelAlias(alias)));
+    card.append(heading, routing, actions);
+    modelAliasList.append(card);
+  }
+}
+
+async function loadModelAliases() {
+  try {
+    const result = await fetch('/dashboard/api/model-aliases', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, '无法读取模型别名'));
+    const payload = await result.json();
+    modelAliasTargets = Array.isArray(payload.models) ? payload.models : [];
+    renderModelAliasTargets();
+    renderModelAliases(payload.aliases);
+    return true;
+  } catch (error) {
+    modelAliasTargets = [];
+    modelAliases = [];
+    renderModelAliasTargets();
+    modelAliasCount.textContent = '—';
+    modelAliasList.replaceChildren(element('p', 'empty-state', '无法读取模型别名，请检查网关状态后刷新页面。'));
+    setModelAliasMessage(error.message || '无法读取模型别名。', true);
+    return false;
+  }
+}
+
+async function saveModelAlias(event) {
+  event.preventDefault();
+  if (!modelAliasForm.reportValidity()) return;
+  const target = modelAliasTargets[Number(modelAliasTargetSelect.value)];
+  if (!target) return;
+  const alias = {
+    name: modelAliasNameInput.value.trim(),
+    provider: target.provider,
+    model_alias: target.alias,
+    enabled: modelAliasEnabledInput.checked,
+  };
+  const oldName = editingModelAlias;
+  const editing = oldName !== null;
+  modelAliasSaveButton.disabled = true;
+  try {
+    const path = editing
+      ? `/dashboard/api/model-aliases/${encodeURIComponent(oldName)}`
+      : '/dashboard/api/model-aliases';
+    const result = await fetch(path, {
+      method: editing ? 'PUT' : 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(alias),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法保存模型别名'));
+    resetModelAliasForm();
+    if (await loadModelAliases()) setModelAliasMessage(`别名“${alias.name}”已${editing ? '更新' : '创建'}。`);
+  } catch (error) {
+    setModelAliasMessage(error.message || '无法保存模型别名。', true);
+  } finally {
+    modelAliasSaveButton.disabled = modelAliasTargets.length === 0;
+  }
+}
+
+async function toggleModelAlias(alias) {
+  const updated = { ...alias, enabled: !alias.enabled };
+  try {
+    const result = await fetch(`/dashboard/api/model-aliases/${encodeURIComponent(alias.name)}`, {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(updated),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法更新模型别名状态'));
+    if (editingModelAlias === alias.name) resetModelAliasForm();
+    if (await loadModelAliases()) setModelAliasMessage(`别名“${alias.name}”已${updated.enabled ? '启用' : '停用'}。`);
+  } catch (error) {
+    setModelAliasMessage(error.message || '无法更新模型别名状态。', true);
+  }
+}
+
+async function deleteModelAlias(alias) {
+  if (!window.confirm(`确定删除模型别名“${alias.name}”吗？`)) return;
+  try {
+    const result = await fetch(`/dashboard/api/model-aliases/${encodeURIComponent(alias.name)}`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法删除模型别名'));
+    if (editingModelAlias === alias.name) resetModelAliasForm();
+    if (await loadModelAliases()) setModelAliasMessage(`别名“${alias.name}”已删除。`);
+  } catch (error) {
+    setModelAliasMessage(error.message || '无法删除模型别名。', true);
+  }
 }
 
 function presetButton(label, className, onClick) {
@@ -3873,6 +4054,8 @@ routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 healthRefresh.addEventListener('click', checkProviders);
+modelAliasForm.addEventListener('submit', saveModelAlias);
+modelAliasCancelButton.addEventListener('click', resetModelAliasForm);
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
 presetForm.addEventListener('submit', savePreset);
 presetCancelButton.addEventListener('click', resetPresetForm);
@@ -3920,6 +4103,7 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadModelAliases();
 loadPromptTemplates();
 loadPromptBatches();
 loadSavedConversations();

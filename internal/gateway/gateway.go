@@ -283,7 +283,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelPresets(w, r)
 	case r.URL.Path == "/dashboard/api/routing-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/routing-presets/"):
 		g.handleRoutingPresets(w, r)
-	case r.URL.Path == "/dashboard/api/model-aliases":
+	case r.URL.Path == "/dashboard/api/model-aliases" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-aliases/"):
 		g.handleModelAliases(w, r)
 	case r.URL.Path == "/dashboard/api/model-fallbacks":
 		g.handleModelFallbacks(w, r)
@@ -976,6 +976,129 @@ func (g *Gateway) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (g *Gateway) handleModelAliases(w http.ResponseWriter, r *http.Request) {
+	const base = "/dashboard/api/model-aliases"
+	path := strings.TrimPrefix(r.URL.EscapedPath(), base)
+	if path == "" {
+		switch r.Method {
+		case http.MethodGet:
+			models := make([]modelAliasTarget, 0, len(g.modelList))
+			for _, model := range g.modelList {
+				models = append(models, modelAliasTarget{
+					Alias: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model,
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"aliases": g.modelAliases.List(), "models": models})
+		case http.MethodPost:
+			alias, err := decodeModelAlias(w, r)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if err := g.validateModelAlias(alias, ""); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			if err := g.modelAliases.Create(alias); err != nil {
+				g.writeModelAliasError(w, err)
+				return
+			}
+			created, _ := g.modelAliases.Get(alias.Name)
+			writeJSON(w, http.StatusCreated, created)
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	if !strings.HasPrefix(path, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	encodedName := strings.TrimPrefix(path, "/")
+	if encodedName == "" || strings.Contains(encodedName, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	name, err := url.PathUnescape(encodedName)
+	if err != nil || strings.TrimSpace(name) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		alias, err := decodeModelAlias(w, r)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := g.validateModelAlias(alias, name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := g.modelAliases.Update(name, alias); err != nil {
+			g.writeModelAliasError(w, err)
+			return
+		}
+		updated, _ := g.modelAliases.Get(alias.Name)
+		writeJSON(w, http.StatusOK, updated)
+	case http.MethodDelete:
+		if err := g.modelAliases.Delete(name); err != nil {
+			g.writeModelAliasError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Allow", "PUT, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+type modelAliasTarget struct {
+	Alias         string `json:"alias"`
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+}
+
+func decodeModelAlias(w http.ResponseWriter, r *http.Request) (modelaliases.Alias, error) {
+	var alias modelaliases.Alias
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&alias); err != nil {
+		return modelaliases.Alias{}, fmt.Errorf("请求数据格式不正确")
+	}
+	return alias, nil
+}
+
+func (g *Gateway) validateModelAlias(alias modelaliases.Alias, oldName string) error {
+	provider := strings.TrimSpace(alias.Provider)
+	modelAlias := strings.TrimSpace(alias.ModelAlias)
+	if _, exists := g.modelByProvider[provider][modelAlias]; !exists {
+		return fmt.Errorf("服务商“%s”未配置模型“%s”", provider, modelAlias)
+	}
+	name := strings.TrimSpace(alias.Name)
+	if oldName == "" || !strings.EqualFold(name, oldName) {
+		if g.hasConfiguredAlias(name) {
+			return fmt.Errorf("模型别名与已配置的模型名称冲突")
+		}
+		if _, exists := g.presets.Get(name); exists {
+			return fmt.Errorf("模型别名与预设名称冲突")
+		}
+	}
+	return nil
+}
+
+func (g *Gateway) writeModelAliasError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	message := "保存模型别名失败，请稍后重试"
+	if errors.Is(err, modelaliases.ErrNotFound) {
+		status = http.StatusNotFound
+		message = err.Error()
+	} else if errors.Is(err, modelaliases.ErrExists) || errors.Is(err, modelaliases.ErrInvalid) {
+		status = http.StatusBadRequest
+		message = err.Error()
+	}
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
 func (g *Gateway) importModelPresets(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -1524,6 +1647,23 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		if selectedPreset.MaxTokens != nil {
 			input["max_tokens"], _ = json.Marshal(*selectedPreset.MaxTokens)
 		}
+	} else if configuredAlias, exists := g.modelAliases.Get(requestedModel); exists {
+		if !configuredAlias.Enabled {
+			http.Error(w, "模型别名已停用", http.StatusBadRequest)
+			return
+		}
+		model, configured := g.modelByProvider[configuredAlias.Provider][configuredAlias.ModelAlias]
+		if !configured {
+			http.Error(w, "模型别名引用的模型未配置", http.StatusBadRequest)
+			return
+		}
+		var routeErr error
+		routes, routeErr = g.routesForModel(model, nil)
+		if routeErr != nil {
+			http.Error(w, routeErr.Error(), http.StatusBadRequest)
+			return
+		}
+		profileName = ""
 	} else if !g.hasConfiguredAlias(requestedModel) {
 		if preset, ok := g.presets.Get(requestedModel); ok {
 			model, configured := g.modelByProvider[preset.Provider][preset.ModelAlias]
