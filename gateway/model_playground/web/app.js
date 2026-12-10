@@ -12,11 +12,31 @@ const chatTitle = document.querySelector('#chat-title');
 const newSessionButton = document.querySelector('#new-session');
 const renameSessionButton = document.querySelector('#rename-session');
 const deleteSessionButton = document.querySelector('#delete-session');
+const templateSelect = document.querySelector('#template-select');
+const loadTemplateButton = document.querySelector('#load-template');
+const newTemplateButton = document.querySelector('#new-template');
+const editTemplateButton = document.querySelector('#edit-template');
+const deleteTemplateButton = document.querySelector('#delete-template');
+const templateStatus = document.querySelector('#template-status');
+const templateEditor = document.querySelector('#template-editor');
+const templateEditorTitle = document.querySelector('#template-editor-title');
+const templateNameInput = document.querySelector('#template-name');
+const templateDescriptionInput = document.querySelector('#template-description');
+const templateSystemPromptInput = document.querySelector('#template-system-prompt');
+const templateUserPromptInput = document.querySelector('#template-user-prompt');
+const saveTemplateButton = document.querySelector('#save-template');
+const cancelTemplateEditButton = document.querySelector('#cancel-template-edit');
+const templateVariables = document.querySelector('#template-variables');
+const templateVariableFields = document.querySelector('#template-variable-fields');
+const templateUseStatus = document.querySelector('#template-use-status');
 
 const lastModelStorageKey = 'llm-router.model-playground.last-model';
 let models = [];
 let sessions = [];
+let templates = [];
 let activeSession = null;
+let activeTemplate = null;
+let editingTemplateID = '';
 let isRunning = false;
 
 refreshModelsButton.addEventListener('click', loadModels);
@@ -25,6 +45,13 @@ renameSessionButton.addEventListener('click', renameSession);
 deleteSessionButton.addEventListener('click', deleteSession);
 modelSelect.addEventListener('change', saveSelectedModel);
 playgroundForm.addEventListener('submit', sendMessage);
+templateSelect.addEventListener('change', updateTemplateControls);
+loadTemplateButton.addEventListener('click', loadSelectedTemplate);
+newTemplateButton.addEventListener('click', () => openTemplateEditor());
+editTemplateButton.addEventListener('click', () => openTemplateEditor(selectedTemplate()));
+deleteTemplateButton.addEventListener('click', deleteSelectedTemplate);
+saveTemplateButton.addEventListener('click', savePromptTemplate);
+cancelTemplateEditButton.addEventListener('click', closeTemplateEditor);
 promptInput.addEventListener('input', updateFormState);
 promptInput.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -36,7 +63,7 @@ promptInput.addEventListener('keydown', (event) => {
 initialize();
 
 async function initialize() {
-  await Promise.all([loadModels(), loadSessions()]);
+  await Promise.all([loadModels(), loadSessions(), loadPromptTemplates()]);
 }
 
 function modelKey(model) {
@@ -135,6 +162,207 @@ async function sessionRequest(path, method = 'GET', body) {
     throw new Error(message || 'HTTP ' + response.status);
   }
   return response.status === 204 ? {} : response.json();
+}
+
+async function loadPromptTemplates() {
+  setTemplateStatus('正在读取提示词模板…');
+  try {
+    await refreshTemplateList();
+    setTemplateStatus(templates.length ? '选择模板后载入即可填写变量并发送。' : '还没有模板，可以新建一个常用提示词。');
+  } catch (error) {
+    renderTemplateOptions();
+    setTemplateStatus('无法读取提示词模板：' + error.message, true);
+  }
+}
+
+async function refreshTemplateList(selectedID = templateSelect.value) {
+  const payload = await sessionRequest('/dashboard/api/prompt-library');
+  templates = Array.isArray(payload.templates) ? payload.templates : [];
+  renderTemplateOptions(selectedID);
+}
+
+function renderTemplateOptions(selectedID = '') {
+  templateSelect.replaceChildren();
+  templateSelect.add(new Option(templates.length ? '选择提示词模板…' : '暂无模板，请新建', ''));
+  for (const template of templates) {
+    templateSelect.add(new Option(template.name, template.id));
+  }
+  if (templates.some((template) => template.id === selectedID)) templateSelect.value = selectedID;
+  templateSelect.disabled = isRunning || !templates.length;
+  updateTemplateControls();
+}
+
+function selectedTemplate() {
+  return templates.find((template) => template.id === templateSelect.value);
+}
+
+function updateTemplateControls() {
+  const hasSelection = Boolean(selectedTemplate());
+  loadTemplateButton.disabled = isRunning || !hasSelection;
+  editTemplateButton.disabled = isRunning || !hasSelection;
+  deleteTemplateButton.disabled = isRunning || !hasSelection;
+  newTemplateButton.disabled = isRunning;
+  saveTemplateButton.disabled = isRunning;
+  cancelTemplateEditButton.disabled = isRunning;
+}
+
+function setTemplateStatus(message, isError = false) {
+  templateStatus.textContent = message;
+  templateStatus.classList.toggle('error', isError);
+}
+
+function openTemplateEditor(template = null) {
+  if (isRunning) return;
+  editingTemplateID = template?.id || '';
+  templateEditorTitle.textContent = editingTemplateID ? '编辑提示词模板' : '新建提示词模板';
+  templateNameInput.value = template?.name || '';
+  templateDescriptionInput.value = template?.description || '';
+  templateSystemPromptInput.value = template?.system_prompt || '';
+  templateUserPromptInput.value = template?.user_prompt || '';
+  templateEditor.hidden = false;
+  templateNameInput.focus();
+}
+
+function closeTemplateEditor() {
+  templateEditor.hidden = true;
+  editingTemplateID = '';
+}
+
+async function savePromptTemplate() {
+  if (isRunning) return;
+  const template = {
+    name: templateNameInput.value.trim(),
+    description: templateDescriptionInput.value.trim(),
+    system_prompt: templateSystemPromptInput.value,
+    user_prompt: templateUserPromptInput.value,
+  };
+  if (!template.name) {
+    setTemplateStatus('请填写模板名称。', true);
+    templateNameInput.focus();
+    return;
+  }
+  if (!template.system_prompt.trim() && !template.user_prompt.trim()) {
+    setTemplateStatus('系统提示词和用户提示词至少填写一项。', true);
+    templateUserPromptInput.focus();
+    return;
+  }
+
+  saveTemplateButton.disabled = true;
+  setTemplateStatus('正在保存模板…');
+  try {
+    const path = '/dashboard/api/prompt-library' + (editingTemplateID ? '/' + encodeURIComponent(editingTemplateID) : '');
+    const payload = await sessionRequest(path, editingTemplateID ? 'PUT' : 'POST', template);
+    const saved = payload.template;
+    const previousValues = activeTemplate?.id === saved?.id ? templateValues() : {};
+    await refreshTemplateList(saved?.id || '');
+    closeTemplateEditor();
+    if (activeTemplate?.id === saved?.id) activateTemplate(saved, previousValues);
+    setTemplateStatus('模板“' + (saved?.name || template.name) + '”已保存。');
+  } catch (error) {
+    setTemplateStatus('无法保存模板：' + error.message, true);
+  } finally {
+    updateTemplateControls();
+  }
+}
+
+async function deleteSelectedTemplate() {
+  const template = selectedTemplate();
+  if (!template || isRunning) return;
+  if (!window.confirm('确定删除模板“' + template.name + '”吗？')) return;
+  deleteTemplateButton.disabled = true;
+  try {
+    await sessionRequest('/dashboard/api/prompt-library/' + encodeURIComponent(template.id), 'DELETE');
+    if (activeTemplate?.id === template.id) {
+      activeTemplate = null;
+      templateVariableFields.replaceChildren();
+      templateVariables.hidden = true;
+      updateFormState();
+    }
+    await refreshTemplateList('');
+    setTemplateStatus('模板“' + template.name + '”已删除。');
+  } catch (error) {
+    setTemplateStatus('无法删除模板：' + error.message, true);
+  } finally {
+    updateTemplateControls();
+  }
+}
+
+function loadSelectedTemplate() {
+  const template = selectedTemplate();
+  if (!template) return;
+  activateTemplate(template);
+  setTemplateStatus('已载入模板“' + template.name + '”。填写变量后即可发送。');
+  updateFormState();
+}
+
+function activateTemplate(template, previousValues = {}) {
+  activeTemplate = template;
+  templateVariableFields.replaceChildren();
+  const fields = getTemplateVariables(template);
+  const values = {};
+  for (const name of fields) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'template-variable-field';
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'template-variable-' + name;
+    input.name = name;
+    input.required = true;
+    input.autocomplete = 'off';
+    input.placeholder = '填写“' + name + '”';
+    input.value = previousValues[name] || '';
+    values[name] = input.value;
+    label.htmlFor = input.id;
+    label.textContent = name;
+    input.addEventListener('input', updateTemplateExpansion);
+    wrapper.append(label, input);
+    templateVariableFields.append(wrapper);
+  }
+  templateVariables.hidden = fields.length === 0;
+  if (fields.length) templateUseStatus.textContent = '必填变量填写后，发送内容会使用展开后的用户提示词。';
+  promptInput.value = fillTemplate(template.user_prompt, values);
+  updateTemplateExpansion();
+}
+
+function getTemplateVariables(template) {
+  const fields = [];
+  const seen = new Set();
+  const pattern = /\{\{\s*([\p{L}_][\p{L}\p{N}_]*)\s*\}\}/gu;
+  for (const prompt of [template.system_prompt || '', template.user_prompt || '']) {
+    for (const match of prompt.matchAll(pattern)) {
+      if (!seen.has(match[1])) {
+        fields.push(match[1]);
+        seen.add(match[1]);
+      }
+    }
+  }
+  return fields;
+}
+
+function templateValues() {
+  const values = {};
+  for (const input of templateVariableFields.querySelectorAll('input')) values[input.name] = input.value;
+  return values;
+}
+
+function fillTemplate(prompt, values) {
+  return prompt.replace(/\{\{\s*([\p{L}_][\p{L}\p{N}_]*)\s*\}\}/gu, (_, name) => values[name] ?? '');
+}
+
+function missingTemplateValues() {
+  if (!activeTemplate) return [];
+  return getTemplateVariables(activeTemplate).filter((name) => !(templateValues()[name] || '').trim());
+}
+
+function updateTemplateExpansion() {
+  if (!activeTemplate) return;
+  const values = templateValues();
+  promptInput.value = fillTemplate(activeTemplate.user_prompt, values);
+  const missing = missingTemplateValues();
+  if (missing.length) templateUseStatus.textContent = '请填写：' + missing.map((name) => '「' + name + '」').join('、');
+  else templateUseStatus.textContent = '变量已填写；展开后的系统提示词和用户提示词会保存到当前会话。';
+  updateFormState();
 }
 
 async function loadSessions() {
@@ -289,12 +517,13 @@ function renderMessages() {
 
 function createMessageElement(message, options = {}) {
   const item = document.createElement('article');
-  item.className = 'message ' + (message.role === 'assistant' ? 'assistant' : 'user') + (options.pending ? ' pending' : '');
+  const roleClass = message.role === 'assistant' ? 'assistant' : message.role === 'system' ? 'system' : 'user';
+  item.className = 'message ' + roleClass + (options.pending ? ' pending' : '');
   const header = document.createElement('header');
   header.className = 'message-heading';
   const role = document.createElement('span');
   role.className = 'message-role';
-  role.textContent = message.role === 'assistant' ? '助手' : '你';
+  role.textContent = message.role === 'assistant' ? '助手' : message.role === 'system' ? '系统提示词' : message.role === 'user' ? '你' : '消息';
   header.append(role);
   if (message.role === 'assistant' && (message.model || message.provider || message.latency_ms != null || message.usage)) {
     const meta = document.createElement('span');
@@ -327,9 +556,11 @@ function updateFormState() {
   if (isRunning) return;
   const hasPrompt = promptInput.value.trim().length > 0;
   const hasModel = Boolean(selectedModel());
-  sendButton.disabled = !activeSession || !hasModel || !hasPrompt;
+  const missingVariables = missingTemplateValues();
+  sendButton.disabled = !activeSession || !hasModel || !hasPrompt || missingVariables.length > 0;
   if (!activeSession) setRequestStatus('正在准备会话…');
   else if (!hasModel) setRequestStatus('请先配置模型');
+  else if (missingVariables.length) setRequestStatus('请先填写提示词模板变量');
   else if (!hasPrompt) setRequestStatus('输入消息后发送；可在每轮切换模型');
   else setRequestStatus('将通过网关向“' + selectedModel().alias + '”发送完整对话上下文');
 }
@@ -342,24 +573,34 @@ function setRequestStatus(message, isError = false) {
 async function sendMessage(event) {
   event.preventDefault();
   const model = selectedModel();
-  const content = promptInput.value.trim();
-  if (isRunning || !activeSession || !model || !content) return;
+  const content = promptInput.value;
+  if (isRunning || !activeSession || !model || !content.trim()) return;
+  const missingVariables = missingTemplateValues();
+  if (missingVariables.length) {
+    setRequestStatus('请先填写提示词模板变量：' + missingVariables.join('、'), true);
+    return;
+  }
 
   isRunning = true;
-  const userMessage = { role: 'user', content, created_at: new Date().toISOString() };
+  const turnMessages = [];
+  const createdAt = new Date().toISOString();
+  if (activeTemplate && activeTemplate.system_prompt.trim()) {
+    turnMessages.push({ role: 'system', content: fillTemplate(activeTemplate.system_prompt, templateValues()), created_at: createdAt });
+  }
+  turnMessages.push({ role: 'user', content, created_at: createdAt });
   activeSession.model = model.alias;
   activeSession.provider = model.provider || '';
-  activeSession.messages.push(userMessage);
+  activeSession.messages.push(...turnMessages);
   if (!activeSession.title || activeSession.title === '新会话') {
     activeSession.title = content.replace(/\s+/g, ' ').slice(0, 36) || '新会话';
   }
-  promptInput.value = '';
+  if (!activeTemplate) promptInput.value = '';
   setBusy(true);
   renderActiveSession();
   try {
     await saveActiveSession();
   } catch (error) {
-    activeSession.messages.pop();
+    activeSession.messages.splice(-turnMessages.length, turnMessages.length);
     renderActiveSession();
     setBusy(false);
     setRequestStatus('无法保存消息，未发送请求：' + error.message, true);
@@ -413,6 +654,14 @@ function setBusy(busy) {
   renameSessionButton.disabled = busy || !activeSession;
   deleteSessionButton.disabled = busy || !activeSession;
   sessionList.querySelectorAll('button').forEach((button) => { button.disabled = busy; });
+  templateSelect.disabled = busy || !templates.length;
+  loadTemplateButton.disabled = busy || !selectedTemplate();
+  editTemplateButton.disabled = busy || !selectedTemplate();
+  deleteTemplateButton.disabled = busy || !selectedTemplate();
+  newTemplateButton.disabled = busy;
+  saveTemplateButton.disabled = busy;
+  cancelTemplateEditButton.disabled = busy;
+  templateVariableFields.querySelectorAll('input').forEach((input) => { input.disabled = busy; });
   if (!busy) updateFormState();
 }
 

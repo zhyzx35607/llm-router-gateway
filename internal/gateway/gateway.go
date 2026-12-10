@@ -29,6 +29,7 @@ import (
 	modelplayground "github.com/zhyzx35607/llm-router-gateway/gateway/model_playground"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_library"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
@@ -150,6 +151,7 @@ type Gateway struct {
 	chats              *chat_workspace.Store
 	chatSessions       *chat_sessions.Store
 	promptBatches      *prompt_batches.Store
+	promptLibrary      *prompt_library.Store
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
 	previewProviders   []route_preview.Provider
@@ -190,6 +192,9 @@ func New(config Config) *Gateway {
 	}
 	if config.PromptBatchStore == nil {
 		config.PromptBatchStore = prompt_batches.NewMemory()
+	}
+	if config.PromptLibraryStore == nil {
+		config.PromptLibraryStore = prompt_library.NewMemory()
 	}
 	if config.PromptTemplateStore == nil {
 		config.PromptTemplateStore = prompt_templates.NewMemory()
@@ -234,6 +239,7 @@ func New(config Config) *Gateway {
 		chats:            config.ChatStore,
 		chatSessions:     config.ChatSessionStore,
 		promptBatches:    config.PromptBatchStore,
+		promptLibrary:    config.PromptLibraryStore,
 		promptTemplates:  config.PromptTemplateStore,
 		usageCosts:       config.UsageCostsStore,
 		previewProviders: previewProviders,
@@ -295,6 +301,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelFallbacks(w, r)
 	case r.URL.Path == promptTemplatesPath || strings.HasPrefix(r.URL.Path, promptTemplatesPath+"/"):
 		g.handlePromptTemplates(w, r)
+	case r.URL.Path == promptLibraryPath || strings.HasPrefix(r.URL.Path, promptLibraryPath+"/"):
+		g.handlePromptLibrary(w, r)
 	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
 		g.handleChats(w, r)
 	case r.URL.Path == chatSessionsPath || strings.HasPrefix(r.URL.Path, chatSessionsPath+"/"):

@@ -213,7 +213,7 @@ func normalize(session Session) (Session, error) {
 	}
 	for i := range session.Messages {
 		message := &session.Messages[i]
-		if message.Role != "user" && message.Role != "assistant" {
+		if message.Role != "system" && message.Role != "user" && message.Role != "assistant" {
 			return Session{}, fmt.Errorf("%w: 第 %d 条消息的角色不受支持", ErrInvalid, i+1)
 		}
 		if message.CreatedAt == "" {

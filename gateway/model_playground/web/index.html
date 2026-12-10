@@ -56,6 +56,47 @@
             </div>
           </header>
 
+          <section class="prompt-library" aria-labelledby="prompt-library-title">
+            <div class="prompt-library-heading">
+              <div>
+                <p class="eyebrow">常用提示词</p>
+                <h3 id="prompt-library-title">提示词模板库</h3>
+              </div>
+              <button id="new-template" class="quiet-button" type="button">新建模板</button>
+            </div>
+            <p class="prompt-library-help">用 <code>{{主题}}</code> 这类变量名标记内容（支持中文、字母、数字和下划线）；载入后填写变量，即可用当前模型发送并保存到本会话。</p>
+            <div class="template-toolbar">
+              <label class="visually-hidden" for="template-select">选择提示词模板</label>
+              <select id="template-select" disabled>
+                <option value="">正在读取模板…</option>
+              </select>
+              <button id="load-template" class="quiet-button" type="button" disabled>载入</button>
+              <button id="edit-template" class="quiet-button" type="button" disabled>编辑</button>
+              <button id="delete-template" class="quiet-button danger-button" type="button" disabled>删除</button>
+            </div>
+            <p id="template-status" class="template-status" role="status" aria-live="polite"></p>
+            <div id="template-editor" class="template-editor" hidden>
+              <h4 id="template-editor-title">新建提示词模板</h4>
+              <label for="template-name">模板名称</label>
+              <input id="template-name" type="text" maxlength="120" placeholder="例如：产品文案评审" required>
+              <label for="template-description">用途说明</label>
+              <input id="template-description" type="text" maxlength="500" placeholder="说明何时使用此模板">
+              <label for="template-system-prompt">系统提示词</label>
+              <textarea id="template-system-prompt" rows="3" maxlength="200000" placeholder="可留空；例如：你是一位 {{角色}}。"></textarea>
+              <label for="template-user-prompt">用户提示词</label>
+              <textarea id="template-user-prompt" rows="4" maxlength="200000" placeholder="例如：请评审以下内容：{{内容}}" required></textarea>
+              <div class="template-editor-actions">
+                <button id="cancel-template-edit" class="quiet-button" type="button">取消</button>
+                <button id="save-template" class="send-button" type="button">保存模板</button>
+              </div>
+            </div>
+            <div id="template-variables" class="template-variables" hidden>
+              <h4>填写模板变量</h4>
+              <div id="template-variable-fields" class="template-variable-fields"></div>
+              <p id="template-use-status" class="template-status" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+
           <div class="model-row">
             <label for="model-select">本轮使用模型</label>
             <select id="model-select" disabled aria-describedby="model-status"></select>

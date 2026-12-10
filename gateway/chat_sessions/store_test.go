@@ -72,3 +72,27 @@ func TestSessionPersistsTurnsAndSupportsCRUD(t *testing.T) {
 		t.Fatal("已删除的会话仍然存在")
 	}
 }
+
+func TestSessionPersistsExpandedSystemPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := store.Create(Session{Messages: []Message{
+		{Role: "system", Content: "你是旅行规划助手，预算为 500 元。"},
+		{Role: "user", Content: "请规划两天行程。"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, exists := store.Get(created.ID)
+	if !exists || len(saved.Messages) != 2 || saved.Messages[0].Role != "system" || saved.Messages[0].Content != "你是旅行规划助手，预算为 500 元。" {
+		t.Fatalf("展开后的系统提示词未保存在会话中: %+v, exists=%t", saved, exists)
+	}
+}
