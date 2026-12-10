@@ -258,6 +258,53 @@ bash scripts/smoke-model-playground.sh cloud cloud-4.1-mini
 
 更详细的配置和冒烟步骤见[模型试用快速开始](docs/model-playground-quickstart.md)。
 
+## 提示词模板
+
+提示词模板用于保存需要反复使用的指令，并在网关页面中直接试用。打开首页的“提示词模板”区域，点击“新建模板”，填写名称、说明和提示词。用 `{{字段名}}` 添加变量，例如 `{{audience}}` 和 `{{source_text}}`；保存后每个变量都会生成一个填写框。选择网关中已配置的模型并填写变量，点击“生成预览”检查替换后的提示词，或点击“发送给模型”直接发起真实请求。模型回答会显示在模板区域下方，可点击“复制回答”；也可以点击“在对话中使用”，将提示词带入对话工作区继续交流。
+
+模板列表支持编辑、复制和删除，也可以导入或导出 JSON。模板默认保存到网关配置文件同目录的 `prompt-templates.json`，可在 YAML 中通过 `prompt_templates` 指定其他路径。示例配置如下：
+
+```yaml
+prompt_templates: prompt-templates.json
+
+providers:
+  - name: local
+    base_url: http://127.0.0.1:9011/v1
+    api_key: ""
+    models:
+      - alias: local
+        model: demo-budget-model
+```
+
+模板也提供简洁的 HTTP 接口，便于脚本化管理。创建并渲染一个模板：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/prompt-templates \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"产品摘要","description":"面向指定读者整理素材","prompt":"请为 {{audience}} 总结以下内容：\n\n{{source_text}}"}'
+
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/prompt-templates/render \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"请为 {{audience}} 总结以下内容：\n\n{{source_text}}","values":{"audience":"新用户","source_text":"第一行素材\n第二行素材"}}'
+```
+
+渲染结果可通过模板运行接口发送给已配置的模型。将创建接口返回的 `id` 放入路径，`model` 使用配置中的模型别名：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/prompt-templates/TEMPLATE_ID/run \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local","values":{"audience":"新用户","source_text":"第一行素材\n第二行素材"}}'
+```
+
+响应包含 `rendered_prompt` 和 `completion`。无需外部密钥时，可用本地演示上游完成一次实跑。先启动演示上游，再启动网关：
+
+```sh
+python3 scripts/demo_provider.py --name local --port 9011
+go run ./cmd/llm-router --config examples/demo.yaml
+```
+
+打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，在“提示词模板”中选择 `budget` 模型，创建模板、填写变量并点击“发送给模型”，确认“模型回答”显示后点击“复制回答”。运行 `bash scripts/smoke-prompt-templates-local.sh` 可自动启动本地兼容演示端点与网关，验证模板保存、变量替换、真实网关请求和响应结果；脚本会自动清理临时进程和文件。
+
 ## 用量账单
 
 在主网关仪表盘的“用量账单”中选择日期范围，可按日、服务商和模型查看输入令牌、输出令牌、缓存输入令牌、请求数和估算费用，也可下载 CSV。默认费用币种为美元（USD）。

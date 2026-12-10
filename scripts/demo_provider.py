@@ -7,7 +7,7 @@ import json
 import time
 
 
-def make_handler(name, latency_ms):
+def make_handler(name, latency_ms, echo_prompt):
     class DemoProvider(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/health":
@@ -44,6 +44,14 @@ def make_handler(name, latency_ms):
             length = int(self.headers.get("Content-Length", "0"))
             request = json.loads(self.rfile.read(length))
             time.sleep(latency_ms / 1000)
+            prompt = ""
+            if echo_prompt:
+                messages = request.get("messages", [])
+                if messages:
+                    prompt = messages[-1].get("content", "")
+                answer = f"{name} echo:\n{prompt}"
+            else:
+                answer = f"{name} served {request.get('model', 'unknown model')}"
             response = {
                 "id": "demo-completion",
                 "object": "chat.completion",
@@ -52,7 +60,7 @@ def make_handler(name, latency_ms):
                         "index": 0,
                         "message": {
                             "role": "assistant",
-                            "content": f"{name} served {request.get('model', 'unknown model')}",
+                            "content": answer,
                         },
                         "finish_reason": "stop",
                     }
@@ -81,8 +89,9 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--latency-ms", type=int, default=0)
+    parser.add_argument("--echo-prompt", action="store_true", help="echo the last user prompt in the completion")
     args = parser.parse_args()
-    HTTPServer(("127.0.0.1", args.port), make_handler(args.name, args.latency_ms)).serve_forever()
+    HTTPServer(("127.0.0.1", args.port), make_handler(args.name, args.latency_ms, args.echo_prompt)).serve_forever()
 
 
 if __name__ == "__main__":

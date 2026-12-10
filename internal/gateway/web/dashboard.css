@@ -283,7 +283,7 @@ textarea::placeholder { color: #66717c; }
 .template-empty { display: grid; min-height: 215px; align-content: center; justify-items: center; text-align: center; }
 .template-empty h3 { margin: 0; color: #dce4e9; font-size: 13px; }
 .template-empty p { margin: 7px 0 0; color: #77828d; font-size: 10px; }
-.template-empty[hidden], .template-builder[hidden], .template-editor[hidden], .template-preview[hidden] { display: none; }
+.template-empty[hidden], .template-builder[hidden], .template-editor[hidden], .template-preview[hidden], .template-result[hidden] { display: none; }
 .template-selected-heading { align-items: flex-start; padding-bottom: 14px; border-bottom: 1px solid #252b33; }
 .template-selected-heading .eyebrow { margin-bottom: 5px; }
 .template-description { margin: 5px 0 0; color: #84909a; font-size: 10px; line-height: 1.5; }
@@ -306,6 +306,17 @@ textarea::placeholder { color: #66717c; }
 .template-render-status { color: #84908c; font-size: 10px; }
 .template-render-status.error { color: #ef9785; }
 .template-preview-actions .send-button:disabled { opacity: .5; cursor: not-allowed; }
+.template-result { margin-top: 14px; padding: 12px; border: 1px solid #303740; border-radius: 6px; background: #0b0e12; }
+.template-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.template-result-heading .eyebrow { margin-bottom: 5px; }
+.template-result-heading h4 { margin: 0; color: #cbd4da; font-size: 11px; font-weight: 600; }
+.template-result-tools { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.template-result-model { max-width: 240px; overflow: hidden; color: #9cac91; font: 9px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.template-result-tools .text-button { padding: 5px 7px; }
+.template-result-status { margin: 10px 0 0; color: #84908c; font-size: 10px; line-height: 1.5; }
+.template-result-status:empty { display: none; }
+.template-result-status.error { color: #ef9785; }
+.template-result-text { max-height: 420px; overflow: auto; margin: 8px 0 0; padding: 11px; color: #d0d7dc; border: 1px solid #252c33; border-radius: 5px; background: #11161b; font: 11px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .template-editor { display: grid; gap: 8px; }
 .template-editor-heading { align-items: center; margin-bottom: 3px; }
 .template-editor-heading .eyebrow { margin-bottom: 5px; }

@@ -94,11 +94,17 @@ const templateDeleteButton = document.querySelector('#template-delete');
 const templateModel = document.querySelector('#template-model');
 const templateFields = document.querySelector('#template-fields');
 const templateRenderButton = document.querySelector('#template-render');
+const templateSendButton = document.querySelector('#template-send');
 const templatePreview = document.querySelector('#template-preview');
 const templatePreviewCount = document.querySelector('#template-preview-count');
 const templatePreviewText = document.querySelector('#template-preview-text');
 const templateRenderStatus = document.querySelector('#template-render-status');
 const templateOpenChatButton = document.querySelector('#template-open-chat');
+const templateResult = document.querySelector('#template-result');
+const templateResultModel = document.querySelector('#template-result-model');
+const templateCopyResultButton = document.querySelector('#template-copy-result');
+const templateResultStatus = document.querySelector('#template-result-status');
+const templateResultText = document.querySelector('#template-result-text');
 const templateEditor = document.querySelector('#template-editor');
 const templateEditorTitle = document.querySelector('#template-editor-title');
 const templateNameInput = document.querySelector('#template-name');
@@ -190,6 +196,7 @@ let promptTemplates = [];
 let selectedPromptTemplateID = '';
 let editingPromptTemplateID = '';
 let renderedTemplatePrompt = null;
+let promptTemplateRunVersion = 0;
 let preserveConversationPrompt = false;
 let batchFile = null;
 let batchPreviewRows = [];
@@ -2766,12 +2773,14 @@ function renderTemplateModelChoices(selected = templateModel.value) {
   if (!chatModels.length) {
     templateModel.add(new Option('尚未配置模型', ''));
     templateModel.disabled = true;
+    templateSendButton.disabled = true;
     return;
   }
   for (const model of chatModels) templateModel.add(new Option(model.id, model.id));
   if (chatModels.some((model) => model.id === selected)) templateModel.value = selected;
   else templateModel.selectedIndex = 0;
   templateModel.disabled = false;
+  templateSendButton.disabled = !selectedPromptTemplateID;
 }
 
 function clearTemplatePreview() {
@@ -2781,6 +2790,19 @@ function clearTemplatePreview() {
   templateRenderStatus.textContent = '';
   templateRenderStatus.classList.remove('error');
   templateOpenChatButton.disabled = true;
+  clearTemplateResult();
+}
+
+function clearTemplateResult() {
+  promptTemplateRunVersion++;
+  templateResult.hidden = true;
+  templateResultModel.textContent = '';
+  templateResultStatus.textContent = '';
+  templateResultStatus.classList.remove('error');
+  templateResultText.textContent = '';
+  templateCopyResultButton.disabled = true;
+  templateCopyResultButton.textContent = '复制回答';
+  templateSendButton.disabled = !templateModel.value || !selectedPromptTemplateID;
 }
 
 function renderTemplateFields(names) {
@@ -2798,7 +2820,7 @@ function renderTemplateFields(names) {
     input.id = inputID;
     input.rows = 3;
     input.dataset.templateField = name;
-    input.placeholder = `Enter ${name.replaceAll('_', ' ')}`;
+    input.placeholder = `填写${name.replaceAll('_', ' ')}`;
     input.addEventListener('input', clearTemplatePreview);
     field.append(label, input);
     templateFields.append(field);
@@ -2901,7 +2923,7 @@ async function savePromptTemplate(event) {
     const saved = await result.json();
     editingPromptTemplateID = '';
     await loadPromptTemplates(saved.id || selectedPromptTemplateID);
-    setTemplateMessage(`Saved “${saved.name || body.name}”.`);
+    setTemplateMessage(`已保存“${saved.name || body.name}”。`);
   } catch (error) {
     setTemplateEditorMessage(error.message || '无法保存模板', true);
   }
@@ -2948,7 +2970,7 @@ async function renderPromptTemplate() {
   );
   templateRenderButton.disabled = true;
   templateRenderStatus.classList.remove('error');
-  templateRenderStatus.textContent = 'Rendering…';
+  templateRenderStatus.textContent = '正在生成预览…';
   try {
     const result = await promptTemplateRequest('/dashboard/api/prompt-templates/render', 'POST', {
       prompt: template.prompt,
@@ -2960,7 +2982,7 @@ async function renderPromptTemplate() {
     templatePreviewText.textContent = renderedTemplatePrompt;
     templatePreviewCount.textContent = `${renderedTemplatePrompt.length.toLocaleString()} 个字符`;
     templatePreview.hidden = false;
-    templateRenderStatus.textContent = '预览内容与即将在对话中打开的提示词一致。';
+    templateRenderStatus.textContent = '预览内容与即将在对话中使用的提示词一致。';
     templateOpenChatButton.disabled = !templateModel.value;
   } catch (error) {
     renderedTemplatePrompt = null;
@@ -2972,6 +2994,69 @@ async function renderPromptTemplate() {
   } finally {
     templateRenderButton.disabled = false;
   }
+}
+
+async function runPromptTemplate() {
+  const template = promptTemplates.find((item) => item.id === selectedPromptTemplateID);
+  if (!template || !templateModel.value) return;
+  const values = Object.fromEntries(
+    [...templateFields.querySelectorAll('[data-template-field]')]
+      .map((input) => [input.dataset.templateField, input.value]),
+  );
+  const requestVersion = ++promptTemplateRunVersion;
+  const model = templateModel.value;
+  templateSendButton.disabled = true;
+  templateResult.hidden = false;
+  templateResultModel.textContent = model;
+  templateResultStatus.textContent = '正在发送请求…';
+  templateResultStatus.classList.remove('error');
+  templateResultText.textContent = '';
+  templateCopyResultButton.disabled = true;
+  templateCopyResultButton.textContent = '复制回答';
+
+  try {
+    const result = await promptTemplateRequest(
+      `/dashboard/api/prompt-templates/${encodeURIComponent(template.id)}/run`,
+      'POST',
+      { model, values },
+    );
+    if (!result.ok) throw new Error(await responseError(result, '模型请求失败'));
+    const payload = await result.json();
+    if (requestVersion !== promptTemplateRunVersion) return;
+
+    renderedTemplatePrompt = typeof payload.rendered_prompt === 'string' ? payload.rendered_prompt : '';
+    templatePreviewText.textContent = renderedTemplatePrompt;
+    templatePreviewCount.textContent = `${renderedTemplatePrompt.length.toLocaleString()} 个字符`;
+    templatePreview.hidden = false;
+    templateRenderStatus.textContent = '已发送的提示词';
+    templateOpenChatButton.disabled = !templateModel.value;
+
+    const content = payload.completion?.choices?.[0]?.message?.content;
+    const answer = typeof content === 'string'
+      ? content
+      : (Array.isArray(content)
+        ? content.map((part) => typeof part?.text === 'string' ? part.text : '').join('')
+        : '');
+    templateResultModel.textContent = payload.completion?.model || model;
+    templateResultText.textContent = answer;
+    templateResultStatus.textContent = answer ? '请求完成' : '请求完成，模型未返回文本内容。';
+    templateCopyResultButton.disabled = !answer;
+  } catch (error) {
+    if (requestVersion !== promptTemplateRunVersion) return;
+    templateResultStatus.textContent = error.message || '模型请求失败';
+    templateResultStatus.classList.add('error');
+  } finally {
+    if (requestVersion === promptTemplateRunVersion) {
+      templateSendButton.disabled = !templateModel.value || !selectedPromptTemplateID;
+    }
+  }
+}
+
+async function copyPromptTemplateResult() {
+  if (!templateResultText.textContent) return;
+  const copied = await copyText(templateResultText.textContent);
+  templateCopyResultButton.textContent = copied ? '已复制' : '复制失败';
+  if (!copied) templateResultStatus.textContent = '复制失败，请检查浏览器剪贴板权限。';
 }
 
 function openRenderedTemplateInChat() {
@@ -2994,7 +3079,7 @@ async function importPromptTemplates() {
     if (!result.ok) throw new Error(await responseError(result, '无法导入模板'));
     const payload = await result.json();
     await loadPromptTemplates(payload.templates?.[0]?.id || selectedPromptTemplateID);
-    setTemplateMessage(`Imported ${payload.imported ?? payload.templates?.length ?? 'templates'}.`);
+    setTemplateMessage(`已导入 ${payload.imported ?? payload.templates?.length ?? 0} 个模板。`);
   } catch (error) {
     setTemplateMessage(error.message || '无法导入模板', true);
   } finally {
@@ -3457,9 +3542,12 @@ templateEditButton.addEventListener('click', () => {
 templateDuplicateButton.addEventListener('click', duplicatePromptTemplate);
 templateDeleteButton.addEventListener('click', deletePromptTemplate);
 templateRenderButton.addEventListener('click', renderPromptTemplate);
+templateSendButton.addEventListener('click', runPromptTemplate);
+templateCopyResultButton.addEventListener('click', copyPromptTemplateResult);
 templateOpenChatButton.addEventListener('click', openRenderedTemplateInChat);
 templateModel.addEventListener('change', () => {
   templateOpenChatButton.disabled = renderedTemplatePrompt === null || !templateModel.value;
+  clearTemplateResult();
 });
 templateImportButton.addEventListener('click', () => templateImportFile.click());
 templateImportFile.addEventListener('change', importPromptTemplates);

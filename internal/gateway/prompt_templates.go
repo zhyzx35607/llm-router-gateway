@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -43,6 +44,9 @@ func (g *Gateway) handlePromptTemplates(w http.ResponseWriter, r *http.Request) 
 	case "/render":
 		g.renderPromptTemplate(w, r)
 		return
+	case "/run":
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "prompt template id is required"})
+		return
 	case "/import":
 		g.importPromptTemplates(w, r)
 		return
@@ -68,6 +72,10 @@ func (g *Gateway) handlePromptTemplates(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := parts[0]
+	if len(parts) == 2 && parts[1] == "run" {
+		g.runPromptTemplate(w, r, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "duplicate" {
 		g.duplicatePromptTemplate(w, r, id)
 		return
@@ -106,6 +114,71 @@ func (g *Gateway) handlePromptTemplates(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Allow", "GET, PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (g *Gateway) runPromptTemplate(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var input struct {
+		Model  string            `json:"model"`
+		Values map[string]string `json:"values"`
+	}
+	if err := decodePromptTemplate(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if strings.TrimSpace(input.Model) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model is required"})
+		return
+	}
+	template, exists := g.promptTemplates.Get(id)
+	if !exists {
+		writePromptTemplateError(w, prompt_templates.ErrNotFound)
+		return
+	}
+	rendered, err := prompt_templates.Render(template.Prompt, input.Values)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	requestBody, err := json.Marshal(map[string]any{
+		"model":    strings.TrimSpace(input.Model),
+		"messages": []map[string]string{{"role": "user", "content": rendered}},
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode chat request"})
+		return
+	}
+	chatRequest := r.Clone(r.Context())
+	chatRequest.Method = http.MethodPost
+	chatRequest.URL.Path = "/v1/chat/completions"
+	chatRequest.URL.RawPath = ""
+	chatRequest.URL.RawQuery = ""
+	chatRequest.Body = io.NopCloser(bytes.NewReader(requestBody))
+	chatRequest.ContentLength = int64(len(requestBody))
+	chatRequest.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	g.handleChat(response, chatRequest)
+	result := response.Result()
+	defer result.Body.Close()
+	if result.StatusCode < http.StatusOK || result.StatusCode >= http.StatusMultipleChoices {
+		copyResponseHeaders(w.Header(), result.Header)
+		w.WriteHeader(result.StatusCode)
+		_, _ = io.Copy(w, result.Body)
+		return
+	}
+	var completion json.RawMessage
+	if err := json.NewDecoder(result.Body).Decode(&completion); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "invalid chat completion response"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rendered_prompt": rendered,
+		"completion":      completion,
+	})
 }
 
 func (g *Gateway) renderPromptTemplate(w http.ResponseWriter, r *http.Request) {

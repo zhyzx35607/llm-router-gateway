@@ -130,7 +130,7 @@
           <div>
             <p class="eyebrow">重复使用提示词</p>
             <h2>提示词模板</h2>
-            <p class="template-intro">填写命名字段并预览生成的提示词，然后继续对话。</p>
+            <p class="template-intro">填写模板字段并选择已配置模型，可先预览提示词，也可直接发送并查看回答。</p>
           </div>
           <div class="template-toolbar">
             <input id="template-import-file" type="file" accept=".json,application/json" hidden>
@@ -177,6 +177,7 @@
               <div class="template-actions">
                 <span class="template-action-help">字段内容会按原样插入。</span>
                 <button id="template-render" class="send-button" type="button"><span>生成预览</span><span aria-hidden="true">↻</span></button>
+                <button id="template-send" class="send-button" type="button" disabled><span>发送给模型</span><span aria-hidden="true">↗</span></button>
               </div>
               <section id="template-preview" class="template-preview" aria-label="生成的提示词" hidden>
                 <div class="template-preview-heading"><h4>生成的提示词</h4><span id="template-preview-count" class="count-pill"></span></div>
@@ -185,6 +186,17 @@
                   <span id="template-render-status" class="template-render-status" role="status" aria-live="polite"></span>
                   <button id="template-open-chat" class="send-button" type="button" disabled><span>在对话中使用</span><span aria-hidden="true">↗</span></button>
                 </div>
+              </section>
+              <section id="template-result" class="template-result" aria-label="模型回答" aria-live="polite" hidden>
+                <div class="template-result-heading">
+                  <div><p class="eyebrow">请求结果</p><h4>模型回答</h4></div>
+                  <div class="template-result-tools">
+                    <span id="template-result-model" class="template-result-model"></span>
+                    <button id="template-copy-result" class="text-button" type="button" disabled>复制回答</button>
+                  </div>
+                </div>
+                <p id="template-result-status" class="template-result-status" role="status" aria-live="polite"></p>
+                <pre id="template-result-text" class="template-result-text"></pre>
               </section>
             </section>
             <form id="template-editor" class="template-editor" hidden>
