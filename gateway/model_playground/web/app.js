@@ -263,13 +263,32 @@ async function runModel(model, prompt, result) {
         return;
       }
 
+      if (chunk.error) {
+        const message = typeof chunk.error === 'string' ? chunk.error : chunk.error.message;
+        if (message) throw new Error('模型服务返回错误：' + message);
+      }
+
       if (chunk.usage && typeof chunk.usage === 'object') {
         result.usage.textContent = formatUsage(chunk.usage);
       }
-      const content = chunk.choices && chunk.choices[0] && chunk.choices[0].delta
+      const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta
         ? chunk.choices[0].delta.content
         : '';
-      if (typeof content !== 'string' || content.length === 0) return;
+      let content = '';
+      if (typeof delta === 'string') {
+        content = delta;
+      } else if (Array.isArray(delta)) {
+        for (const part of delta) {
+          if (typeof part === 'string') {
+            content += part;
+            continue;
+          }
+          if (part && part.type === 'text' && typeof part.text === 'string') {
+            content += part.text;
+          }
+        }
+      }
+      if (!content) return;
 
       if (!hasText) {
         hasText = true;
@@ -354,7 +373,7 @@ function formatUsage(usage) {
   if (Number.isFinite(input)) values.push('输入 ' + input);
   if (Number.isFinite(output)) values.push('输出 ' + output);
   if (Number.isFinite(usage.total_tokens)) values.push('合计 ' + usage.total_tokens);
-  return values.length ? values.join(' · ') + ' tokens' : '模型已返回用量';
+  return values.length ? values.join(' · ') + ' 令牌' : '模型已返回用量';
 }
 
 async function copyResponse(content, button) {
