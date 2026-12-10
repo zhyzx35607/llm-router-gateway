@@ -23,6 +23,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
+	modelaliases "github.com/zhyzx35607/llm-router-gateway/gateway/model_aliases"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	modelplayground "github.com/zhyzx35607/llm-router-gateway/gateway/model_playground"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
@@ -142,6 +143,7 @@ type Gateway struct {
 	modelByProvider    map[string]map[string]Model
 	modelList          []Model
 	routingPresets     *routingpresets.Store
+	modelAliases       *modelaliases.Store
 	presets            *model_presets.Store
 	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
@@ -162,6 +164,9 @@ type Gateway struct {
 func New(config Config) *Gateway {
 	if config.RoutingPresetStore == nil {
 		config.RoutingPresetStore = routingpresets.NewMemory()
+	}
+	if config.ModelAliasStore == nil {
+		config.ModelAliasStore = modelaliases.NewMemory()
 	}
 	if config.PresetStore == nil {
 		config.PresetStore = model_presets.NewMemory()
@@ -218,6 +223,7 @@ func New(config Config) *Gateway {
 		modelByProvider:  byProvider,
 		modelList:        models,
 		routingPresets:   config.RoutingPresetStore,
+		modelAliases:     config.ModelAliasStore,
 		presets:          config.PresetStore,
 		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
@@ -277,6 +283,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelPresets(w, r)
 	case r.URL.Path == "/dashboard/api/routing-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/routing-presets/"):
 		g.handleRoutingPresets(w, r)
+	case r.URL.Path == "/dashboard/api/model-aliases":
+		g.handleModelAliases(w, r)
 	case r.URL.Path == "/dashboard/api/model-fallbacks":
 		g.handleModelFallbacks(w, r)
 	case r.URL.Path == promptTemplatesPath || strings.HasPrefix(r.URL.Path, promptTemplatesPath+"/"):
