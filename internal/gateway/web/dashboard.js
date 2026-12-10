@@ -2147,6 +2147,8 @@ async function sendReplayRequest(event, id, state) {
     renderRequests(requestsCache);
     return;
   }
+  const provider = typeof body.router_provider === 'string' ? body.router_provider.trim() : '';
+  delete body.router_provider;
   const previousIDs = new Set(requestsCache.map((request) => request.id));
   const started = performance.now();
   state.busy = true;
@@ -2156,7 +2158,11 @@ async function sendReplayRequest(event, id, state) {
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: body.stream ? 'text/event-stream' : 'application/json',
+        ...(provider ? { 'X-Router-Provider': provider } : {}),
+      },
       body: JSON.stringify(body),
     });
     const replayed = await replayResponse(result, body.stream);

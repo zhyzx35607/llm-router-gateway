@@ -471,6 +471,6 @@ bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 ```
 
-请求重放冒烟脚本会启动真实网关进程和本地 OpenAI 兼容上游，发起请求后从历史记录恢复并重放，核对新的请求记录。账单验收脚本会启动真实网关进程和本地 OpenAI 兼容测试上游，分别发送普通与流式请求，检查请求统计、按当前单价汇总结果和 CSV 导出。其他演示脚本位于 `scripts/` 目录。
+请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单验收脚本会启动真实网关进程和本地 OpenAI 兼容测试上游，分别发送普通与流式请求，检查请求统计、按当前单价汇总结果和 CSV 导出。其他演示脚本位于 `scripts/` 目录。
 
 如需用真实上游验证“用量账单”的日期和模型筛选、单次请求记录及请求 CSV，请设置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`，再运行 `bash scripts/smoke_usage_breakdown.sh`。脚本发送一条真实聊天请求；该请求可能产生上游费用。可选设置 `USAGE_BREAKDOWN_UPSTREAM_MODEL` 指定上游模型。

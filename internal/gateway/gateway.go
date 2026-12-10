@@ -29,8 +29,8 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
-	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
@@ -470,7 +470,7 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	}
 	var replayInput map[string]json.RawMessage
 	_ = json.Unmarshal(body, &replayInput)
-	compareRoute.ReplayRequest = request_replay.Capture(replayInput, selected.Alias, "")
+	compareRoute.ReplayRequest = request_replay.Capture(replayInput, selected.Alias, "", selected.Provider.Name)
 	upstreamURL, err := completionURL(selected.Provider.BaseURL)
 	if err != nil {
 		result.LatencyMS = time.Since(started).Milliseconds()
@@ -1569,7 +1569,6 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		input["stream_options"], _ = json.Marshal(options)
 	}
-	replayRequest := request_replay.Capture(input, requestedModel, profileName)
 	started := time.Now()
 	keyID := inboundKeyID(r)
 	lastFailureReason := ""
@@ -1601,7 +1600,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		route := requestRoute{
 			Model: model, Profile: profileName, RequestedModel: alias,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
-			ReplayRequest: replayRequest,
+			ReplayRequest: request_replay.Capture(input, model.Alias, profileName, model.Provider.Name),
 		}
 		response, err := g.client.Do(req)
 		if err != nil {

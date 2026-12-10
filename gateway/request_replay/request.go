@@ -12,17 +12,21 @@ var generationFields = []string{
 	"temperature", "top_p", "max_tokens", "max_completion_tokens", "n", "stop",
 	"presence_penalty", "frequency_penalty", "seed", "response_format", "tools",
 	"tool_choice", "parallel_tool_calls", "stream", "stream_options", "reasoning_effort",
-	"service_tier", "verbosity", "logprobs", "top_logprobs",
+	"service_tier", "verbosity", "logprobs", "top_logprobs", "logit_bias",
+	"functions", "function_call", "modalities", "audio",
 }
 
 // Capture returns the model, profile, messages, and supported generation
-// parameters from an accepted request. Routing-only fields are normalized to
-// the values used by the gateway.
-func Capture(input map[string]json.RawMessage, model, profile string) json.RawMessage {
-	request := make(map[string]json.RawMessage, len(generationFields)+3)
+// parameters from an accepted request. The model and provider pin the route
+// used for this history record, independent of later preset changes.
+func Capture(input map[string]json.RawMessage, model, profile, provider string) json.RawMessage {
+	request := make(map[string]json.RawMessage, len(generationFields)+4)
 	request["model"], _ = json.Marshal(model)
-	if profile != "" {
+	if profile != "" && provider == "" {
 		request["router_profile"], _ = json.Marshal(profile)
+	}
+	if provider != "" {
+		request["router_provider"], _ = json.Marshal(provider)
 	}
 	for _, field := range append([]string{"messages"}, generationFields...) {
 		if value, exists := input[field]; exists {

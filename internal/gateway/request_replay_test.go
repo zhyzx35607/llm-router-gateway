@@ -18,21 +18,28 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 			Role    string `json:"role"`
 			Content string `json:"content"`
 		} `json:"messages"`
-		Temperature     float64 `json:"temperature"`
-		TopP            float64 `json:"top_p"`
-		MaxTokens       int     `json:"max_tokens"`
-		Seed            int     `json:"seed"`
-		PresencePenalty float64 `json:"presence_penalty"`
+		Temperature     float64           `json:"temperature"`
+		TopP            float64           `json:"top_p"`
+		MaxTokens       int               `json:"max_tokens"`
+		Seed            int               `json:"seed"`
+		PresencePenalty float64           `json:"presence_penalty"`
+		LogitBias       map[string]int    `json:"logit_bias"`
+		Functions       []json.RawMessage `json:"functions"`
+		FunctionCall    json.RawMessage   `json:"function_call"`
+		Modalities      []string          `json:"modalities"`
+		Audio           map[string]string `json:"audio"`
+		RouterProvider  string            `json:"router_provider"`
 	}
 	var (
-		mu       sync.Mutex
-		upstream []completionRequest
+		mu             sync.Mutex
+		upstream       []completionRequest
+		authorizations []string
 	)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("upstream path = %q", r.URL.Path)
 		}
-		if r.Header.Get("Authorization") != "Bearer replay-test-key" {
+		if r.Header.Get("Authorization") != "Bearer alternate-test-key" {
 			t.Errorf("upstream authorization header = %q", r.Header.Get("Authorization"))
 		}
 		var request completionRequest
@@ -41,6 +48,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		}
 		mu.Lock()
 		upstream = append(upstream, request)
+		authorizations = append(authorizations, r.Header.Get("Authorization"))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}`, fmt.Sprintf("answer at %.1f", request.Temperature))
@@ -48,13 +56,17 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	defer provider.Close()
 
 	config := testConfig(provider.URL, "replay-test-key")
+	config.Providers = append(config.Providers, Provider{
+		Name: "alternate", BaseURL: provider.URL + "/v1", APIKey: "alternate-test-key",
+		Models: []ModelConfig{{Alias: "local", Model: "alternate-upstream"}},
+	})
 	config.Providers[0].Models[0].InputCostPer1KTokens = costRate(2)
 	config.Providers[0].Models[0].OutputCostPer1KTokens = costRate(10)
 	gateway := httptest.NewServer(New(config))
 	defer gateway.Close()
 
-	originalBody := `{"model":"local","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":42,"presence_penalty":0.3}`
-	originalResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", originalBody)
+	originalBody := `{"model":"local","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":42,"presence_penalty":0.3,"logit_bias":{"50256":-100},"functions":[{"name":"lookup","parameters":{"type":"object"}}],"function_call":{"name":"lookup"},"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`
+	originalResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", originalBody, "alternate")
 	if originalResponse.StatusCode != http.StatusOK || !strings.Contains(originalResponse.Body, "answer at 0.2") {
 		t.Fatalf("original request = %d %s", originalResponse.StatusCode, originalResponse.Body)
 	}
@@ -94,17 +106,18 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if err := json.NewDecoder(detailResponse.Body).Decode(&detail); err != nil {
 		t.Fatal(err)
 	}
-	if replay := detail.ReplayRequest; replay.Model != "local" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 42 || replay.PresencePenalty != 0.3 {
+	if replay := detail.ReplayRequest; replay.Model != "local" || replay.RouterProvider != "alternate" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 42 || replay.PresencePenalty != 0.3 || replay.LogitBias["50256"] != -100 || len(replay.Functions) != 1 || string(replay.FunctionCall) != `{"name":"lookup"}` || len(replay.Modalities) != 2 || replay.Audio["voice"] != "alloy" || replay.Audio["format"] != "wav" {
 		t.Fatalf("restored request did not preserve model, messages, or generation parameters: %+v", replay)
 	}
 
 	modified := detail.ReplayRequest
 	modified.Temperature = 0.8
+	modified.RouterProvider = "" // The dashboard sends this routing hint as X-Router-Provider.
 	modifiedBody, err := json.Marshal(modified)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", string(modifiedBody))
+	replayResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", string(modifiedBody), detail.ReplayRequest.RouterProvider)
 	if replayResponse.StatusCode != http.StatusOK || !strings.Contains(replayResponse.Body, "answer at 0.8") {
 		t.Fatalf("replayed request = %d %s", replayResponse.StatusCode, replayResponse.Body)
 	}
@@ -120,9 +133,12 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		if index == 1 {
 			wantTemperature = 0.8
 		}
-		if call.Model != "upstream-model" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != "Compare these two approaches." || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 {
+		if call.Model != "alternate-upstream" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != "Compare these two approaches." || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
 			t.Fatalf("routed provider request %d = %+v", index+1, call)
 		}
+	}
+	if len(authorizations) != 2 || authorizations[0] != "Bearer alternate-test-key" || authorizations[1] != "Bearer alternate-test-key" {
+		t.Fatalf("replay did not preserve selected provider: authorization headers %v", authorizations)
 	}
 
 	history := readReplayTestHistory(t, gateway.URL)
@@ -158,7 +174,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	}
 }
 
-func postReplayTestRequest(t *testing.T, endpoint, body string) struct {
+func postReplayTestRequest(t *testing.T, endpoint, body string, provider ...string) struct {
 	StatusCode int
 	Body       string
 } {
@@ -168,6 +184,9 @@ func postReplayTestRequest(t *testing.T, endpoint, body string) struct {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if len(provider) != 0 && provider[0] != "" {
+		request.Header.Set("X-Router-Provider", provider[0])
+	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

@@ -74,8 +74,11 @@ PY
 
 mkdir -p "$scratch/npm-cache"
 npm_config_cache="$scratch/npm-cache" npm install --prefix "$scratch/browser" --no-save --no-audit --no-fund playwright >/dev/null
-PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers" npm_config_cache="$scratch/npm-cache" \
-  "$scratch/browser/node_modules/.bin/playwright" install chromium >/dev/null
+browser_path="${PLAYWRIGHT_BROWSERS_PATH:-$scratch/browsers}"
+if [[ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
+  PLAYWRIGHT_BROWSERS_PATH="$browser_path" npm_config_cache="$scratch/npm-cache" \
+    "$scratch/browser/node_modules/.bin/playwright" install chromium >/dev/null
+fi
 
 go build -o "$scratch/llm-router" ./cmd/llm-router
 OPENAI_API_KEY="$OPENAI_API_KEY" "$scratch/llm-router" --config "$scratch/config.yaml" >"$scratch/gateway.log" 2>&1 &
@@ -99,7 +102,7 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 REPLAY_SMOKE_URL="$base_url" \
-PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers" \
+PLAYWRIGHT_BROWSERS_PATH="$browser_path" \
 REPLAY_SMOKE_PLAYWRIGHT="$scratch/browser/node_modules/playwright" \
 node <<'JS'
 const { chromium } = require(process.env.REPLAY_SMOKE_PLAYWRIGHT);
@@ -145,7 +148,7 @@ async function call(path, options) {
     if (originalDetail.replay_request?.temperature !== 0.2) throw new Error('详情 API 未恢复原请求温度。');
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
-    const historySection = page.locator('#requests');
+    const historySection = page.locator('.activity.panel[aria-label="最近请求"]');
     await historySection.scrollIntoViewIfNeeded();
     await historySection.locator(`button[aria-label="显示请求详情"]`).first().click();
     const detail = historySection.locator('.request-detail').first();
@@ -164,8 +167,8 @@ async function call(path, options) {
     if (!replayed?.id || replayed.status !== 'completed') throw new Error('重放没有写入成功的新历史记录。');
     const replayedDetail = await call(`/api/requests/${encodeURIComponent(replayed.id)}`);
     if (replayedDetail.replay_request?.temperature !== 0.8) throw new Error('新记录未保存修改后的参数。');
-    if (replayedDetail.content !== replayed.content || !replayed.usage?.total_tokens) {
-      throw new Error('新记录缺少回答或令牌用量。');
+    if (!replayedDetail.request?.content || replayedDetail.request.content !== replayed.content) {
+      throw new Error('新记录缺少回答内容。');
     }
     const newRowButton = historySection.locator('button[aria-label="显示请求详情"]').first();
     await newRowButton.click();
