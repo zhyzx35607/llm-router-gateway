@@ -359,6 +359,7 @@ bash scripts/smoke-model-playground.sh cloud cloud-4.1-mini
 请求会按实际服务商规则计费。页面中的令牌用量来自上游响应；若上游没有返回用量，页面会标记未提供。实际费用以服务商账单为准。没有可用模型凭据或上游服务时，可以检查页面和配置读取，但必须将真实模型试用记为未完成，不能用固定回答演示代替。
 
 更详细的配置和冒烟步骤见[模型试用快速开始](docs/model-playground-quickstart.md)。
+真实上游多轮会话的模型切换、刷新恢复和用量验收结果见[模型试用多轮会话验收](docs/model-playground-live-acceptance.md)。
 
 ## 提示词模板
 
