@@ -36,11 +36,14 @@ import (
 	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
+	usagebreakdown "github.com/zhyzx35607/llm-router-gateway/gateway/usage_breakdown"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
 //go:embed web/*
 var dashboardFiles embed.FS
+
+var usageBreakdownPage = usagebreakdown.NewHandler()
 
 type Usage struct {
 	PromptTokens     int  `json:"prompt_tokens,omitempty"`
@@ -237,6 +240,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
 		streamplayground.NewHandler().ServeHTTP(w, r)
+	case r.URL.Path == "/usage-breakdown" || strings.HasPrefix(r.URL.Path, "/usage-breakdown/"):
+		usageBreakdownPage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:

@@ -4,11 +4,9 @@ set -euo pipefail
 workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$workspace_root"
 
-if [[ -z "${OPENAI_BASE_URL:-}" || -z "${OPENAI_API_KEY:-}" ]]; then
-  echo "请设置 OPENAI_BASE_URL 和 OPENAI_API_KEY 后运行本脚本。" >&2
-  echo "可用 USAGE_BREAKDOWN_UPSTREAM_MODEL 指定真实上游模型。" >&2
-  exit 2
-fi
+# 默认使用本机 Ollama；也支持显式指定其他真实 OpenAI 兼容模型端点。
+upstream_base_url="${USAGE_BREAKDOWN_BASE_URL:-${OPENAI_BASE_URL:-http://127.0.0.1:11434/v1}}"
+upstream_api_key="${OPENAI_API_KEY:-}"
 
 scratch="$(mktemp -d "$workspace_root/.usage-breakdown-smoke.XXXXXX")"
 gateway_pid=
@@ -26,33 +24,45 @@ input_rate="${USAGE_BREAKDOWN_INPUT_USD_PER_1K:-0.00015}"
 output_rate="${USAGE_BREAKDOWN_OUTPUT_USD_PER_1K:-0.0006}"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 
-OPENAI_BASE_URL="$OPENAI_BASE_URL" \
-OPENAI_API_KEY="$OPENAI_API_KEY" \
+OPENAI_BASE_URL="$upstream_base_url" \
+OPENAI_API_KEY="$upstream_api_key" \
 USAGE_BREAKDOWN_UPSTREAM_MODEL="${USAGE_BREAKDOWN_UPSTREAM_MODEL:-}" \
 USAGE_BREAKDOWN_MODEL_ALIAS="$model_alias" \
 USAGE_BREAKDOWN_INPUT_USD_PER_1K="$input_rate" \
 USAGE_BREAKDOWN_OUTPUT_USD_PER_1K="$output_rate" \
 python3 - "$scratch/config.json" "$port" <<'PY'
 import json
+import ipaddress
 import os
 import sys
+import urllib.parse
 import urllib.request
 
 config_path, port = sys.argv[1:]
 base_url = os.environ["OPENAI_BASE_URL"].rstrip("/")
 api_key = os.environ["OPENAI_API_KEY"]
 model = os.environ["USAGE_BREAKDOWN_UPSTREAM_MODEL"]
+endpoint = urllib.parse.urlsplit(base_url)
+try:
+    local_endpoint = endpoint.hostname == "localhost" or ipaddress.ip_address(endpoint.hostname or "").is_loopback
+except ValueError:
+    local_endpoint = False
+if endpoint.scheme not in ("http", "https") or not endpoint.hostname:
+    raise SystemExit("请将 USAGE_BREAKDOWN_BASE_URL 或 OPENAI_BASE_URL 设置为真实模型的 HTTP(S) 兼容端点。")
+if not local_endpoint and not api_key:
+    raise SystemExit("外部模型端点需设置 OPENAI_API_KEY；本机 Ollama 等无认证端点可留空。")
 if not model:
-    request = urllib.request.Request(
-        base_url + "/models", headers={"Authorization": "Bearer " + api_key}
-    )
+    headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+    request = urllib.request.Request(base_url + "/models", headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             models = json.loads(response.read()).get("data", [])
         available = [item.get("id") for item in models if isinstance(item.get("id"), str) and item["id"]]
-    except Exception:
-        available = []
-    model = "gpt-4o-mini" if "gpt-4o-mini" in available else (available[0] if available else "gpt-4o-mini")
+    except Exception as error:
+        raise SystemExit("无法读取真实模型目录；请先启动本地模型服务，或设置 USAGE_BREAKDOWN_BASE_URL 与 USAGE_BREAKDOWN_UPSTREAM_MODEL。") from error
+    if not available:
+        raise SystemExit("模型目录为空；请先在本地服务中下载模型，或设置 USAGE_BREAKDOWN_UPSTREAM_MODEL。")
+    model = "gpt-4o-mini" if "gpt-4o-mini" in available else available[0]
 
 config = {
     "server": {"address": f"127.0.0.1:{port}"},
@@ -73,10 +83,12 @@ with open(config_path, "w", encoding="utf-8") as stream:
     json.dump(config, stream)
 PY
 
-mkdir -p "$scratch/gotmp"
-GOTMPDIR="$scratch/gotmp" \
+mkdir -p "$scratch/go-cache" "$scratch/go-mod" "$scratch/go-tmp"
+GOCACHE="$scratch/go-cache" \
+GOMODCACHE="$scratch/go-mod" \
+GOTMPDIR="$scratch/go-tmp" \
   go build -o "$scratch/llm-router" ./cmd/llm-router
-(cd "$scratch" && exec "$scratch/llm-router" --config "$scratch/config.json") >"$scratch/gateway.log" 2>&1 &
+(cd "$scratch" && OPENAI_API_KEY="$upstream_api_key" exec "$scratch/llm-router" --config "$scratch/config.json") >"$scratch/gateway.log" 2>&1 &
 gateway_pid=$!
 base_url="http://127.0.0.1:$port"
 
@@ -133,9 +145,12 @@ def request(path, body=None):
 
 chat_body, _ = request("/v1/chat/completions", {
     "model": model,
-    "messages": [{"role": "user", "content": "Reply with exactly OK."}],
+    "messages": [{"role": "user", "content": "请用一句话介绍你自己，并说明你可以帮用户完成什么任务。"}],
 })
 chat = json.loads(chat_body)
+choices = chat.get("choices") or []
+answer = choices[0].get("message", {}).get("content") if choices else None
+assert isinstance(answer, str) and answer.strip(), chat
 usage = chat.get("usage") or {}
 input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
 output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
@@ -193,8 +208,8 @@ assert csv_record[11] == "否", csv_record
 assert math.isclose(float(csv_record[9]), expected_cost, rel_tol=1e-8, abs_tol=1e-12), csv_record
 assert csv_record[10] == "否", csv_record
 
-dashboard, _ = request("/dashboard")
-html = dashboard.decode("utf-8")
-assert 'id="usage-costs"' in html and "单次请求明细" in html and "导出请求 CSV" in html, html
-print(f"通过：真实请求已显示在仪表盘，日期与模型筛选、令牌/费用汇总、请求详情及 CSV 导出正常（{model}，{input_tokens}+{output_tokens} tokens）。")
+page, _ = request("/usage-breakdown/")
+html = page.decode("utf-8")
+assert "模型用量与费用" in html and "费用趋势" in html and "模型明细" in html and "请求明细" in html, html
+print(f"通过：真实模型调用已记录，/usage-breakdown/ 页面入口、日期与模型筛选、令牌/费用汇总、请求详情及 CSV 导出正常（{model}，{input_tokens}+{output_tokens} tokens，USD {expected_cost:.8f}）。")
 PY

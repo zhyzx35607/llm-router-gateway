@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>模型用量与费用</title>
+  <link rel="stylesheet" href="/usage-breakdown/app.css">
+  <script src="/usage-breakdown/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard/"><span class="brand-mark" aria-hidden="true">↗</span> LLM Router Gateway</a>
+    <a class="back-link" href="/dashboard/#usage-costs">返回网关仪表盘 <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div>
+        <p class="eyebrow">用量分析</p>
+        <h1>模型用量与费用</h1>
+        <p class="subtitle">从真实调用记录，找到每一笔费用的来源。</p>
+      </div>
+      <span class="timezone">按 UTC 日期统计</span>
+    </div>
+
+    <form id="filters" class="filters">
+      <label>开始日期<input id="from" name="from" type="date" required></label>
+      <span class="date-separator" aria-hidden="true">—</span>
+      <label>结束日期<input id="to" name="to" type="date" required></label>
+      <label class="model-filter">模型<select id="model" name="model"><option value="">全部模型</option></select></label>
+      <button id="apply" class="primary" type="submit">查询用量</button>
+      <div class="quick-ranges" aria-label="快捷日期范围">
+        <button type="button" data-range="7">近 7 天</button>
+        <button type="button" data-range="30">近 30 天</button>
+        <button type="button" data-range="month">本月</button>
+      </div>
+    </form>
+
+    <p id="load-status" class="load-status" role="status" aria-live="polite">正在读取调用记录…</p>
+
+    <div id="results" hidden>
+      <section class="metrics" aria-label="所选范围汇总">
+        <article class="metric cost-metric">
+          <span class="metric-label">估算费用 <span class="currency">USD</span></span>
+          <strong id="total-cost">—</strong>
+          <span id="cost-note" class="metric-note">—</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">调用次数</span>
+          <strong id="total-requests">—</strong>
+          <span class="metric-note">包含成功与失败的已记录调用</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">已知令牌量</span>
+          <strong id="total-tokens">—</strong>
+          <span id="token-note" class="metric-note">—</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">调用模型数</span>
+          <strong id="total-models">—</strong>
+          <span id="model-note" class="metric-note">—</span>
+        </article>
+      </section>
+
+      <section class="panel trend-panel" aria-labelledby="trend-title">
+        <div class="panel-heading">
+          <div><h2 id="trend-title">费用趋势</h2><p>按日查看各模型的费用贡献，悬停或聚焦柱形查看明细。</p></div>
+          <span class="small-label">估算费用 · USD</span>
+        </div>
+        <div id="trend" class="trend" aria-label="按日期与模型展示的费用趋势"></div>
+        <div id="legend" class="legend" aria-label="趋势图模型图例"></div>
+        <p id="trend-note" class="footnote"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="models-title">
+        <div class="panel-heading">
+          <div><h2 id="models-title">模型明细</h2><p>按估算费用排序；点击模型可筛选对应调用。</p></div>
+          <a id="summary-export" class="export-link" href="/dashboard/api/usage-costs/export.csv">导出每日汇总 ↓</a>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">模型 / 服务商</th><th scope="col" class="number">调用数</th><th scope="col" class="number">输入令牌</th><th scope="col" class="number">输出令牌</th><th scope="col" class="number">缓存输入令牌</th><th scope="col" class="number">估算费用（USD）</th><th scope="col">统计说明</th></tr></thead>
+            <tbody id="models-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="requests-title">
+        <div class="panel-heading">
+          <div><h2 id="requests-title">请求明细 <span id="request-count" class="count"></span></h2><p>按调用时间倒序排列，时间为 UTC。</p></div>
+          <a id="requests-export" class="export-link" href="/dashboard/api/usage-costs/requests/export.csv">导出请求明细 ↓</a>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">调用时间（UTC）</th><th scope="col">模型 / 服务商</th><th scope="col">状态</th><th scope="col" class="number">输入令牌</th><th scope="col" class="number">输出令牌</th><th scope="col" class="number">估算费用（USD）</th><th scope="col">请求 ID</th></tr></thead>
+            <tbody id="requests-body"></tbody>
+          </table>
+        </div>
+        <div id="pagination" class="pagination" hidden>
+          <span id="page-label"></span>
+          <div><button id="previous-page" type="button">上一页</button><button id="next-page" type="button">下一页</button></div>
+        </div>
+      </section>
+
+      <details class="pricing-note" open>
+        <summary>统计与费用口径</summary>
+        <p id="pricing-basis"></p>
+        <p>日期范围含首尾两天，按 UTC 分日。令牌量只累计上游返回的已知值，缓存输入已包含在输入令牌中，不重复计入总令牌量。缺少用量或价格的调用仍计入调用数，并单独标注；图表只汇总可估算费用。估算结果用于观察成本变化，以服务商实际账单为准。</p>
+        <a href="/dashboard/#usage-costs">前往仪表盘维护模型单价 →</a>
+      </details>
+    </div>
+  </main>
+  <footer>LLM Router Gateway <span>用量来自网关调用记录</span></footer>
+</body>
+</html>
