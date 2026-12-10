@@ -2209,6 +2209,7 @@ function requestDetail(request) {
   const detail = element('div', 'request-detail');
   const requestedModel = request.requested_model || request.model || '—';
   const routedModel = request.routed_model || request.selected_model || request.model || '—';
+  const upstreamModel = request.upstream_model || '';
   const didFallback = typeof request.fallback === 'boolean'
     ? request.fallback
     : (request.fallback_event === true || requestedModel !== routedModel);
@@ -2221,6 +2222,7 @@ function requestDetail(request) {
   };
   addFact('请求模型', requestedModel);
   addFact('实际模型', routedModel, didFallback ? 'fallback-used' : '');
+  if (upstreamModel) addFact('实际模型 ID', upstreamModel);
   addFact('故障切换', didFallback ? '已切换' : '未切换', didFallback ? 'fallback-used' : '');
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
@@ -2317,7 +2319,9 @@ function renderRequests(items) {
     const date = createdAt ? new Date(createdAt) : null;
     row.append(element('td', 'request-time', date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—'));
     row.append(element('td', 'request-profile', request.profile || 'default'));
-    row.append(requestCell(request.requested_model || request.model || '—'));
+    const requestedModel = request.requested_model || request.model || '—';
+    const upstreamModel = request.upstream_model ? `实际模型 ID：${request.upstream_model}` : '';
+    row.append(requestCell(requestedModel, upstreamModel));
     row.append(element('td', 'request-provider', request.provider || request.upstream || '—'));
     row.append(element('td', 'request-routed-model', request.routed_model || request.selected_model || request.model || '—'));
     const latency = Number(request.latency_ms);

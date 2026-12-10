@@ -5,6 +5,7 @@
 ## 功能
 
 - 通过 `POST /v1/chat/completions` 调用多个上游模型，支持路由策略及按模型配置的有序故障切换。
+- 为常用模型设置易懂的友好名称，在仪表盘管理启用状态和现有模型映射，并在兼容请求、模型试用和请求记录中查看实际模型 ID。
 - 通过 `POST /v1/audio/transcriptions` 将录音转成文字，并沿用已配置的上游认证与模型路由。
 - 在调试台选择转写模型、上传录音、试听原音、复制转写文本或下载 TXT。
 - 在仪表盘中把同一个提示词并行发送给两到三个已配置模型，并排比较回答、耗时、令牌用量和可估算费用；可复制单个回答或导出 CSV。
@@ -104,6 +105,46 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
+
+## 模型友好别名
+
+模型友好别名用于给现有模型配置起一个便于记忆的名称，例如“快速写作”或“便宜翻译”。它只引用已配置的服务商和模型，不会创建新的上游连接或路由规则。先在 YAML 的 `providers` 中配置真实服务商模型，再打开仪表盘首页“模型别名”区域，在“常用模型别名”中填写易懂名称并选择对应服务商和已有模型。保存后可修改映射、停用或重新启用别名；停用的别名不能用于新请求，原有模型配置别名仍可照常调用。
+
+别名默认保存在网关 YAML 配置同目录下的 `model-aliases.json`。可通过 YAML 中的 `model_aliases` 指定其他相对或绝对文件路径。配置条目引用服务商下已有模型的 `alias`，该模型的 `model` 字段仍是最终发送给上游的真实模型 ID。例如：
+
+```yaml
+providers:
+  - name: openai
+    base_url: https://api.openai.com/v1
+    api_key: "${OPENAI_API_KEY}"
+    models:
+      - alias: writing-model
+        model: gpt-4o-mini
+model_aliases: model-aliases.json
+```
+
+```json
+{
+  "aliases": [
+    {
+      "name": "快速写作",
+      "provider": "openai",
+      "model_alias": "writing-model",
+      "enabled": true
+    }
+  ]
+}
+```
+
+已启用别名可直接作为现有 OpenAI 兼容接口的 `model` 值使用：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"快速写作","messages":[{"role":"user","content":"写一段简短的产品介绍。"}]}'
+```
+
+模型试用选择器会优先展示友好名称，并标出实际模型 ID；请求记录可用于核对请求别名与上游实际模型。别名管理、模型试用和兼容请求沿用同一份网关模型配置和上游凭据。
 
 ## 音频转写
 

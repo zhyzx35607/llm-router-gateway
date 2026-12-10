@@ -12,6 +12,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
+	modelaliases "github.com/zhyzx35607/llm-router-gateway/gateway/model_aliases"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -33,6 +34,7 @@ type Config struct {
 	PromptBatchStore    *prompt_batches.Store
 	PromptTemplateStore *prompt_templates.Store
 	UsageCostsStore     *usage_costs.Store
+	ModelAliasStore     *modelaliases.Store
 }
 
 type Provider struct {
@@ -60,6 +62,7 @@ type fileConfig struct {
 	RoutingProfiles string     `yaml:"routing_profiles"`
 	RoutingPresets  string     `yaml:"routing_presets"`
 	ModelPresets    string     `yaml:"model_presets"`
+	ModelAliases    string     `yaml:"model_aliases"`
 	ModelFallbacks  string     `yaml:"model_fallbacks"`
 	ChatWorkspace   string     `yaml:"chat_workspace"`
 	PromptBatches   string     `yaml:"prompt_batches"`
@@ -151,6 +154,20 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("open model fallbacks: %w", err)
 	}
 	if err := validateFallbackReferences(fallbacks.List(), raw.Providers); err != nil {
+		return Config{}, err
+	}
+	modelAliasesPath := raw.ModelAliases
+	if modelAliasesPath == "" {
+		modelAliasesPath = "model-aliases.json"
+	}
+	if !filepath.IsAbs(modelAliasesPath) {
+		modelAliasesPath = filepath.Join(filepath.Dir(path), modelAliasesPath)
+	}
+	modelAliases, err := modelaliases.Open(modelAliasesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("打开模型别名：%w", err)
+	}
+	if err := validateModelAliasReferences(modelAliases.List(), raw.Providers); err != nil {
 		return Config{}, err
 	}
 	var profiles []routingpolicies.Profile
@@ -275,7 +292,32 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, PromptBatchStore: promptBatches, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
+}
+
+func validateModelAliasReferences(aliases []modelaliases.Alias, providers []Provider) error {
+	for _, alias := range aliases {
+		var targetExists bool
+		for _, provider := range providers {
+			if strings.EqualFold(provider.Name, alias.Provider) {
+				for _, model := range provider.Models {
+					if strings.EqualFold(model.Alias, alias.ModelAlias) {
+						targetExists = true
+						break
+					}
+				}
+			}
+			for _, model := range provider.Models {
+				if strings.EqualFold(model.Alias, alias.Name) {
+					return fmt.Errorf("模型别名 %q 与已配置模型别名冲突", alias.Name)
+				}
+			}
+		}
+		if !targetExists {
+			return fmt.Errorf("模型别名 %q 引用了不存在的服务商或模型", alias.Name)
+		}
+	}
+	return nil
 }
 
 func validateRoutingPresets(presets []routingpresets.Preset, providers []Provider, profiles []routingpolicies.Profile) error {
