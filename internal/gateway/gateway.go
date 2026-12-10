@@ -29,6 +29,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
@@ -250,6 +251,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelCompareModels(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/run":
 		g.handleModelCompareRun(w, r)
+	case r.URL.Path == "/dashboard/api/provider-latency/models":
+		g.handleProviderLatencyModels(w, r)
+	case r.URL.Path == "/dashboard/api/provider-latency/run":
+		g.handleProviderLatencyRun(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
@@ -512,6 +517,108 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	result.EstimatedCostUSD = record.EstimatedCostUSD
 	g.addRecord(record)
 	writeJSON(w, http.StatusOK, result)
+}
+
+type providerLatencyOption struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+}
+
+func (g *Gateway) handleProviderLatencyModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
+		return
+	}
+	models := make([]providerLatencyOption, 0, len(g.modelList))
+	for _, model := range g.modelList {
+		models = append(models, providerLatencyOption{
+			ID: modelCompareID(model), Name: model.Alias,
+			Provider: model.Provider.Name, UpstreamModel: model.Model,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+}
+
+type providerLatencyRunRequest struct {
+	ModelIDs     []string `json:"model_ids"`
+	Prompt       string   `json:"prompt"`
+	SystemPrompt string   `json:"system_prompt,omitempty"`
+}
+
+func (g *Gateway) handleProviderLatencyRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	var input providerLatencyRunRequest
+	if err := decoder.Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
+		return
+	}
+	if strings.TrimSpace(input.Prompt) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入要对照的问题"})
+		return
+	}
+	if len(input.ModelIDs) == 0 || len(input.ModelIDs) > 8 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择 1 到 8 个模型"})
+		return
+	}
+	selected := make([]Model, 0, len(input.ModelIDs))
+	seen := make(map[string]bool, len(input.ModelIDs))
+	for _, modelID := range input.ModelIDs {
+		if seen[modelID] {
+			continue
+		}
+		seen[modelID] = true
+		var selectedModel *Model
+		for index := range g.modelList {
+			if modelCompareID(g.modelList[index]) == modelID {
+				selectedModel = &g.modelList[index]
+				break
+			}
+		}
+		if selectedModel == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择已配置的模型"})
+			return
+		}
+		selected = append(selected, *selectedModel)
+	}
+	if len(selected) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择至少一个模型"})
+		return
+	}
+	latencyModels := make([]provider_latency.Model, 0, len(selected))
+	for _, model := range selected {
+		latencyModels = append(latencyModels, provider_latency.Model{
+			ID: modelCompareID(model), Name: model.Alias, Provider: model.Provider.Name,
+			UpstreamModel: model.Model, BaseURL: model.Provider.BaseURL, APIKey: model.Provider.APIKey,
+		})
+	}
+	results := provider_latency.Compare(r.Context(), g.client, latencyModels, input.Prompt, input.SystemPrompt)
+	for index, result := range results {
+		model := selected[index]
+		route := requestRoute{Model: model, RequestedModel: result.ModelID, KeyID: inboundKeyID(r)}
+		status, statusCode := "completed", result.StatusCode
+		if result.Status != "success" {
+			status = "failed"
+			if statusCode < 100 {
+				statusCode = http.StatusBadGateway
+			}
+		}
+		g.addRecord(g.newRecord(route, status, statusCode, nil, result.Content, time.Duration(result.TotalMS)*time.Millisecond))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {

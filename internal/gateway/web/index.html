@@ -7,8 +7,10 @@
     <title>模型网关</title>
     <link rel="stylesheet" href="/dashboard.css">
     <link rel="stylesheet" href="/model-compare.css">
+    <link rel="stylesheet" href="/provider-latency.css">
     <script src="/dashboard.js" defer></script>
     <script src="/model-compare.js" defer></script>
+    <script src="/provider-latency.js" defer></script>
   </head>
   <body>
     <main class="shell">
@@ -19,6 +21,7 @@
         </a>
         <div class="topbar-tools">
           <a class="health-link" href="#model-compare">模型对照</a>
+          <a class="health-link" href="#provider-latency">速度对比</a>
           <a class="health-link" href="/model-playground/">模型试用</a>
           <a class="health-link" href="#chat-workspace">对话</a>
           <a class="health-link" href="#prompt-templates">提示词模板</a>
@@ -122,6 +125,44 @@
         <pre id="compare-snapshot" class="compare-snapshot" hidden></pre>
         <div id="compare-results" class="compare-results" aria-live="polite">
           <div class="compare-empty">选择模型并提交问题，即可并排查看回答。</div>
+        </div>
+      </section>
+
+      <section class="provider-latency panel" id="provider-latency" aria-labelledby="provider-latency-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">真实网关请求</p>
+            <h2 id="provider-latency-heading">模型响应速度对比</h2>
+            <p class="provider-latency-intro">使用当前网关和网络环境分别请求所选模型，记录首字延迟、总耗时及返回内容。</p>
+          </div>
+          <button id="provider-latency-copy" class="text-button" type="button" disabled>复制对比结果</button>
+        </div>
+
+        <div class="provider-latency-model-heading">
+          <span id="provider-latency-models-label" class="field-label">选择至少两个模型</span>
+          <span id="provider-latency-model-count" class="count-pill">正在加载模型…</span>
+        </div>
+        <div id="provider-latency-models" class="provider-latency-model-list" aria-labelledby="provider-latency-models-label" aria-describedby="provider-latency-model-status"></div>
+        <p id="provider-latency-model-status" class="provider-latency-status" role="status" aria-live="polite">正在读取网关中已配置的模型…</p>
+
+        <form id="provider-latency-form" class="provider-latency-form">
+          <label class="field-label" for="provider-latency-prompt">共同问题</label>
+          <textarea id="provider-latency-prompt" rows="3" placeholder="输入一段适合比较响应速度的问题…" required></textarea>
+          <div class="provider-latency-actions">
+            <span id="provider-latency-run-status" class="provider-latency-status" role="status" aria-live="polite">选择至少两个模型并输入问题。</span>
+            <button id="provider-latency-run" class="send-button" type="submit" disabled><span>开始测速</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <div class="provider-latency-results-heading">
+          <div>
+            <p class="eyebrow">测量结果</p>
+            <h3>首字延迟与总耗时</h3>
+          </div>
+          <span id="provider-latency-results-summary" class="provider-latency-status" aria-live="polite">提交问题后，实际请求结果会显示在这里。</span>
+        </div>
+        <div id="provider-latency-results" class="provider-latency-results" aria-live="polite">
+          <div class="provider-latency-empty">选择模型并开始测速，即可查看真实请求耗时和回答。</div>
         </div>
       </section>
 

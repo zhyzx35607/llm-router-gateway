@@ -26,9 +26,11 @@ jobs:
         run: |
           node --check internal/gateway/web/dashboard.js
           node --check internal/gateway/web/model-compare.js
+          node --check internal/gateway/web/provider-latency.js
           node --check gateway/model_playground/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
+      - run: bash scripts/smoke-provider-latency.sh
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke-speech-generation.sh
