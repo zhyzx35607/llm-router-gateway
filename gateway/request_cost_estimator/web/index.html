@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>提示词费用估算 · LLM 路由网关</title>
+    <link rel="stylesheet" href="/request-cost-estimator/app.css">
+    <script src="/request-cost-estimator/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="返回网关首页">relay<span> / gateway</span></a>
+        <a class="home-link" href="/">返回网关首页 <span aria-hidden="true">↗</span></a>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">调用前预估 · 按当前模型价格</p>
+          <h1>提示词费用估算</h1>
+          <p>粘贴提示词，查看所有已配置模型的令牌数和预计费用，再从结果直接发送真实请求。</p>
+        </div>
+        <div class="estimate-note"><span aria-hidden="true">◷</span><span>估算仅在本地计算，不会联系模型服务商。</span></div>
+      </section>
+
+      <section class="workspace" aria-label="提示词费用估算工作台">
+        <form id="estimate-form" class="prompt-panel">
+          <div class="section-title">
+            <div><p class="eyebrow">第一步</p><h2>输入提示词</h2></div>
+          </div>
+          <label for="system-prompt">系统提示词 <span>可选</span></label>
+          <textarea id="system-prompt" rows="3" maxlength="100000" placeholder="例如：你是一位严谨的中文助手。"></textarea>
+          <label for="prompt">用户提示词</label>
+          <textarea id="prompt" rows="8" maxlength="200000" placeholder="粘贴你准备发送给模型的内容…" required></textarea>
+          <div class="form-row">
+            <label for="max-output-tokens">最大输出令牌数</label>
+            <input id="max-output-tokens" type="number" min="1" max="1000000" step="1" value="1000" required>
+          </div>
+          <div class="form-footer">
+            <p id="estimate-status" class="status" role="status" aria-live="polite">正在读取已配置模型…</p>
+            <button id="estimate-button" class="primary-button" type="submit" disabled>估算费用 <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+
+        <section class="results-panel" aria-labelledby="results-title">
+          <div class="section-title results-heading">
+            <div><p class="eyebrow">第二步</p><h2 id="results-title">模型费用对比</h2></div>
+            <span id="model-count" class="count-pill">读取中</span>
+          </div>
+          <div id="estimate-summary" class="estimate-summary" hidden></div>
+          <p id="estimate-method" class="estimate-method">估算令牌数使用字符启发式算法；不同模型的实际分词结果可能不同。</p>
+          <div id="results-empty" class="empty-state">填写提示词并点击“估算费用”，这里会显示各模型的预计输入和输出费用。</div>
+          <div id="model-results" class="model-results"></div>
+          <p id="estimate-limitations" class="limitations"></p>
+        </section>
+      </section>
+
+      <section class="pricing-panel" aria-labelledby="pricing-title">
+        <div class="section-title pricing-heading">
+          <div><p class="eyebrow">价格配置</p><h2 id="pricing-title">模型单价</h2></div>
+          <span class="pricing-unit">USD / 1,000 令牌</span>
+        </div>
+        <p class="pricing-help">填写供应商公布的输入和输出单价并保存。修改价格后请重新估算；已配置的缓存输入单价会随保存保留。</p>
+        <p id="pricing-status" class="status" role="status" aria-live="polite">正在读取价格…</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">模型</th><th scope="col">输入单价</th><th scope="col">输出单价</th><th scope="col">缓存输入单价</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+            <tbody id="pricing-rows"><tr><td colspan="5" class="table-empty">正在读取模型…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="request-result" class="request-result" aria-live="polite" hidden>
+        <div class="section-title"><div><p class="eyebrow">真实网关请求</p><h2>请求结果</h2></div></div>
+        <p id="request-status" class="status"></p>
+        <pre id="request-response" class="response-box"></pre>
+      </section>
+
+      <footer><span>费用根据当前网关价格配置估算，实际费用以服务商账单为准。</span></footer>
+    </main>
+  </body>
+</html>

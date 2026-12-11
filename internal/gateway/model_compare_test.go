@@ -15,9 +15,10 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	const secondKey = "second-comparison-secret"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Model    string `json:"model"`
-			Stream   bool   `json:"stream"`
-			Messages []struct {
+			Model     string `json:"model"`
+			Stream    bool   `json:"stream"`
+			MaxTokens int    `json:"max_tokens"`
+			Messages  []struct {
 				Role    string `json:"role"`
 				Content string `json:"content"`
 			} `json:"messages"`
@@ -38,7 +39,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 			_, _ = fmt.Fprint(w, "provider echoed "+firstKey)
 			return
 		}
-		if input.Model != "second-upstream" || input.Stream || len(input.Messages) != 2 ||
+		if input.Model != "second-upstream" || input.Stream || input.MaxTokens != 73 || len(input.Messages) != 2 ||
 			input.Messages[0].Role != "system" || input.Messages[0].Content != "Be concise" ||
 			input.Messages[1].Role != "user" || input.Messages[1].Content != "hello" {
 			t.Errorf("comparison provider request = %+v", input)
@@ -77,9 +78,9 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		t.Fatalf("comparison model options = %+v", modelList.Models)
 	}
 
-	request := func(modelID, prompt string) (*http.Response, modelCompareResult) {
+	request := func(modelID, prompt string, maxOutputTokens int) (*http.Response, modelCompareResult) {
 		t.Helper()
-		body := fmt.Sprintf(`{"model_id":%q,"prompt":%q,"system_prompt":"Be concise"}`, modelID, prompt)
+		body := fmt.Sprintf(`{"model_id":%q,"prompt":%q,"system_prompt":"Be concise","max_output_tokens":%d}`, modelID, prompt, maxOutputTokens)
 		response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +93,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		response.Body.Close()
 		return response, result
 	}
-	successResponse, success := request(secondID, "hello")
+	successResponse, success := request(secondID, "hello", 73)
 	if successResponse.StatusCode != http.StatusOK || success.ModelID != secondID || success.Provider != "other provider" ||
 		success.UpstreamModel != "second-upstream" || success.Response != "comparison answer" || success.Error != "" {
 		t.Fatalf("comparison result = %+v (HTTP %d)", success, successResponse.StatusCode)
@@ -103,7 +104,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	if success.EstimatedCostUSD == nil || math.Abs(*success.EstimatedCostUSD-0.0008) > 1e-12 {
 		t.Fatalf("comparison estimated cost = %v, want 0.0008 USD", success.EstimatedCostUSD)
 	}
-	failureResponse, failure := request(firstID, "fail")
+	failureResponse, failure := request(firstID, "fail", 29)
 	if failureResponse.StatusCode != http.StatusBadGateway || failure.ModelID != firstID || failure.Error != "上游返回 HTTP 401" ||
 		strings.Contains(failure.Error, firstKey) || strings.Contains(failure.Error, "provider echoed") {
 		t.Fatalf("comparison failure = %+v (HTTP %d)", failure, failureResponse.StatusCode)

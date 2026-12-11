@@ -19,12 +19,14 @@ type Message struct {
 
 // Model is the pricing and display metadata needed for a cost estimate.
 type Model struct {
-	ID                   string  `json:"id"`
-	Name                 string  `json:"name"`
-	Provider             string  `json:"provider"`
-	Route                string  `json:"route"`
-	InputCostPerMillion  float64 `json:"input_cost_per_million"`
-	OutputCostPerMillion float64 `json:"output_cost_per_million"`
+	ID                     string  `json:"id"`
+	Name                   string  `json:"name"`
+	Provider               string  `json:"provider"`
+	Route                  string  `json:"route"`
+	InputCostPerMillion    float64 `json:"input_cost_per_million"`
+	OutputCostPerMillion   float64 `json:"output_cost_per_million"`
+	InputPricingAvailable  bool    `json:"input_pricing_available"`
+	OutputPricingAvailable bool    `json:"output_pricing_available"`
 }
 
 // ModelEstimate contains null costs when the matching configured rate is unavailable.
@@ -69,11 +71,11 @@ func Estimate(messages []Message, maxOutput int, models []Model) (Preview, error
 	}
 	for _, model := range models {
 		item := ModelEstimate{ID: model.ID, Name: model.Name, Provider: model.Provider, Route: model.Route}
-		if model.InputCostPerMillion > 0 {
+		if model.InputPricingAvailable || model.InputCostPerMillion > 0 {
 			item.InputPricingAvailable = true
 			item.InputCost = cost(float64(inputTokens), model.InputCostPerMillion)
 		}
-		if model.OutputCostPerMillion > 0 {
+		if model.OutputPricingAvailable || model.OutputCostPerMillion > 0 {
 			item.OutputPricingAvailable = true
 			item.OutputCostMin = floatPointer(0)
 			item.OutputCostMax = cost(float64(maxOutput), model.OutputCostPerMillion)

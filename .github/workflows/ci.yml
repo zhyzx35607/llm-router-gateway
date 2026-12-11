@@ -30,6 +30,7 @@ jobs:
           node --check internal/gateway/web/usage-trends.js
           node --check gateway/model_playground/web/app.js
           node --check gateway/usage_breakdown/web/app.js
+          node --check gateway/request_cost_estimator/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-provider-latency.sh

@@ -33,6 +33,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
+	requestcostestimator "github.com/zhyzx35607/llm-router-gateway/gateway/request_cost_estimator"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
@@ -48,6 +49,7 @@ import (
 var dashboardFiles embed.FS
 
 var usageBreakdownPage = usagebreakdown.NewHandler()
+var requestCostEstimatorPage = requestcostestimator.NewHandler()
 
 type Usage struct {
 	PromptTokens     int  `json:"prompt_tokens,omitempty"`
@@ -263,6 +265,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		streamplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/usage-breakdown" || strings.HasPrefix(r.URL.Path, "/usage-breakdown/"):
 		usageBreakdownPage.ServeHTTP(w, r)
+	case r.URL.Path == "/request-cost-estimator" || strings.HasPrefix(r.URL.Path, "/request-cost-estimator/"):
+		requestCostEstimatorPage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
 	case r.URL.Path == "/dashboard/api/usage-trends" || r.URL.Path == "/dashboard/api/usage-trends/export.csv":
@@ -287,6 +291,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelCompareModels(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/run":
 		g.handleModelCompareRun(w, r)
+	case r.URL.Path == "/dashboard/api/request-cost-estimator/estimate":
+		g.handleRequestCostEstimate(w, r)
 	case r.URL.Path == "/dashboard/api/provider-latency/models":
 		g.handleProviderLatencyModels(w, r)
 	case r.URL.Path == "/dashboard/api/provider-latency/run":
@@ -432,9 +438,10 @@ func (g *Gateway) handleModelCompareModels(w http.ResponseWriter, r *http.Reques
 }
 
 type modelCompareRunRequest struct {
-	ModelID      string `json:"model_id"`
-	Prompt       string `json:"prompt"`
-	SystemPrompt string `json:"system_prompt,omitempty"`
+	ModelID         string `json:"model_id"`
+	Prompt          string `json:"prompt"`
+	SystemPrompt    string `json:"system_prompt,omitempty"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
 }
 
 type modelCompareResult struct {
@@ -472,6 +479,10 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入要对照的问题"})
 		return
 	}
+	if input.MaxOutputTokens < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "最大输出令牌数不能小于零"})
+		return
+	}
 	var selected *Model
 	for i := range g.modelList {
 		if modelCompareID(g.modelList[i]) == input.ModelID {
@@ -495,9 +506,13 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		messages = append(messages, map[string]string{"role": "system", "content": input.SystemPrompt})
 	}
 	messages = append(messages, map[string]string{"role": "user", "content": input.Prompt})
-	body, err := json.Marshal(map[string]any{
+	requestBody := map[string]any{
 		"model": selected.Model, "messages": messages, "stream": false,
-	})
+	}
+	if input.MaxOutputTokens > 0 {
+		requestBody["max_tokens"] = input.MaxOutputTokens
+	}
+	body, err := json.Marshal(requestBody)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法生成模型请求"})
 		return
