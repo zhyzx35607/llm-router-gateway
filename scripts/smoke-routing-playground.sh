@@ -116,10 +116,10 @@ providers:
 EOF
 
 if command -v setsid >/dev/null 2>&1; then
-  setsid env GOCACHE="$tmpdir/go-cache" GOMODCACHE="$tmpdir/go-modcache" TMPDIR="$tmpdir/tmp" \
+  setsid env TMPDIR="$tmpdir/tmp" \
     go run ./cmd/llm-router --config "$tmpdir/gateway.yaml" >"$tmpdir/gateway.log" 2>&1 &
 else
-  env GOCACHE="$tmpdir/go-cache" GOMODCACHE="$tmpdir/go-modcache" TMPDIR="$tmpdir/tmp" \
+  env TMPDIR="$tmpdir/tmp" \
     go run ./cmd/llm-router --config "$tmpdir/gateway.yaml" >"$tmpdir/gateway.log" 2>&1 &
 fi
 gateway_pid=$!
