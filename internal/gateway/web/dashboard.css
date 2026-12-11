@@ -134,6 +134,10 @@ textarea::placeholder { color: #66717c; }
 .request-detail-fact-label { margin-bottom: 4px; color: #78848e; font: 9px var(--mono); }
 .request-detail-fact-value { color: #cbd3d9; font: 10px/1.5 var(--mono); overflow-wrap: anywhere; }
 .request-detail-fact.fallback-used .request-detail-fact-value { color: #e6bd78; }
+.request-detail-attempts { display: grid; gap: 5px; margin: 0 0 12px; padding: 0; list-style: none; }
+.request-detail-attempt { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 9px; border: 1px solid rgba(255,255,255,.08); color: #cbd3d9; font: 10px/1.5 var(--mono); }
+.request-detail-attempt-result { color: #8dc7a3; }
+.request-detail-attempt-result.failed { color: #e6bd78; }
 .request-detail-reason { flex-basis: 100%; }
 .info-panel { padding: 19px 21px 17px; background: linear-gradient(135deg, #151a15, #11151a 70%); }
 .info-glyph { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-bottom: 12px; color: var(--accent); border: 1px solid #3a4930; border-radius: 5px; font-size: 13px; }

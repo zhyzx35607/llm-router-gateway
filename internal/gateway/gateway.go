@@ -136,12 +136,23 @@ type RequestRecord struct {
 	EstimatedCostUSD *float64        `json:"estimated_cost_usd"`
 	Fallback         bool            `json:"fallback"`
 	StatusCode       int             `json:"status_code"`
+	Attempts         []ModelAttempt  `json:"attempts"`
 	Usage            *Usage          `json:"usage"`
 	Content          string          `json:"content"`
 	Status           string          `json:"status"`
 	FallbackReason   string          `json:"fallback_reason,omitempty"`
 	KeyID            string          `json:"-"`
 	ReplayRequest    json.RawMessage `json:"-"`
+}
+
+// ModelAttempt records one actual upstream model request in route order.
+type ModelAttempt struct {
+	Model         string `json:"model"`
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+	StatusCode    int    `json:"status_code"`
+	Outcome       string `json:"outcome"`
+	Reason        string `json:"reason,omitempty"`
 }
 
 type Gateway struct {
@@ -1771,7 +1782,11 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	keyID := inboundKeyID(r)
 	lastFailureReason := ""
+	attempts := make([]ModelAttempt, 0, len(routes))
 	for index, model := range routes {
+		if r.Context().Err() != nil {
+			return
+		}
 		upstreamURL, err := completionURL(model.Provider.BaseURL)
 		if err != nil {
 			http.Error(w, "invalid upstream URL", http.StatusBadGateway)
@@ -1803,9 +1818,16 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			ReplayRequest: request_replay.Capture(input, model.Alias, profileName, model.Provider.Name),
 		}
 		response, err := g.client.Do(req)
+		attempt := ModelAttempt{Model: model.Alias, Provider: model.Provider.Name, UpstreamModel: model.Model, Outcome: "failed"}
 		if err != nil {
+			attempt.Reason = "上游网络请求失败"
+			attempts = append(attempts, attempt)
+			route.Attempts = append([]ModelAttempt(nil), attempts...)
+			if r.Context().Err() != nil {
+				return
+			}
 			if index < len(routes)-1 {
-				lastFailureReason = "上游网络请求失败"
+				lastFailureReason = attempt.Reason
 				continue
 			}
 			setRouteHeaders(w, route)
@@ -1813,15 +1835,32 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
 		}
-		if index < len(routes)-1 && (response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
-			lastFailureReason = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		attempt.StatusCode = response.StatusCode
+		attempt.Outcome = "completed"
+		if response.StatusCode >= 300 {
+			attempt.Outcome = "failed"
+			attempt.Reason = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		}
+		attempts = append(attempts, attempt)
+		route.Attempts = append([]ModelAttempt(nil), attempts...)
+		if index < len(routes)-1 && r.Context().Err() == nil && (response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError) {
+			lastFailureReason = attempt.Reason
 			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			_ = response.Body.Close()
+			if r.Context().Err() != nil {
+				return
+			}
 			continue
 		}
 		if stream && response.StatusCode < 300 {
 			if !g.forwardStream(w, response, started, route) {
 				_ = response.Body.Close()
+				attempts[len(attempts)-1].Outcome = "failed"
+				attempts[len(attempts)-1].Reason = "上游响应读取失败"
+				route.Attempts = append([]ModelAttempt(nil), attempts...)
+				if r.Context().Err() != nil {
+					return
+				}
 				if index < len(routes)-1 {
 					lastFailureReason = "上游响应读取失败"
 					continue
@@ -1835,6 +1874,13 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := g.forwardResponse(w, response, route, started); err != nil {
+			attempts[len(attempts)-1].Outcome = "failed"
+			attempts[len(attempts)-1].Reason = "上游响应读取失败"
+			route.Attempts = append([]ModelAttempt(nil), attempts...)
+			if r.Context().Err() != nil {
+				_ = response.Body.Close()
+				return
+			}
 			if index < len(routes)-1 {
 				_ = response.Body.Close()
 				lastFailureReason = "上游响应读取失败"
@@ -1857,6 +1903,7 @@ type requestRoute struct {
 	Project        string
 	Fallback       bool
 	FallbackReason string
+	Attempts       []ModelAttempt
 	KeyID          string
 	ReplayRequest  json.RawMessage
 }
@@ -1971,7 +2018,8 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, started time.Time, route requestRoute) bool {
 	reader := bufio.NewReader(response.Body)
 	line, err := reader.ReadBytes('\n')
-	if len(line) == 0 && err != nil && err != io.EOF {
+	if len(line) == 0 && err != nil {
+		// No stream bytes were sent to the client, so the caller can still retry.
 		return false
 	}
 	copyResponseHeaders(w.Header(), response.Header)
@@ -2003,6 +2051,11 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			break
 		}
 		line, err = reader.ReadBytes('\n')
+	}
+	if status != "completed" && len(route.Attempts) > 0 {
+		last := &route.Attempts[len(route.Attempts)-1]
+		last.Outcome = "failed"
+		last.Reason = "上游响应读取失败"
 	}
 	g.addRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)))
 	return true
@@ -2076,6 +2129,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		Fallback:         route.Fallback,
 		FallbackReason:   route.FallbackReason,
 		StatusCode:       statusCode,
+		Attempts:         append([]ModelAttempt(nil), route.Attempts...),
 		Usage:            usage,
 		Content:          content,
 		Status:           status,

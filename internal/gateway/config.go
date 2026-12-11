@@ -103,13 +103,17 @@ func LoadConfig(path string) (Config, error) {
 	for i := range raw.Providers {
 		provider := &raw.Providers[i]
 		provider.APIKey = os.ExpandEnv(provider.APIKey)
-		if strings.TrimSpace(provider.Name) == "" {
+		name := strings.TrimSpace(provider.Name)
+		if name == "" {
 			return Config{}, fmt.Errorf("provider %d must have a name", i+1)
 		}
-		if seenProviders[strings.ToLower(provider.Name)] {
+		if name != provider.Name {
+			return Config{}, fmt.Errorf("provider name %q must not contain surrounding whitespace", provider.Name)
+		}
+		if seenProviders[strings.ToLower(name)] {
 			return Config{}, fmt.Errorf("provider name %q is configured more than once", provider.Name)
 		}
-		seenProviders[strings.ToLower(provider.Name)] = true
+		seenProviders[strings.ToLower(name)] = true
 		parsedURL, err := url.Parse(provider.BaseURL)
 		if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" || parsedURL.User != nil {
 			return Config{}, fmt.Errorf("provider %q must have an HTTP(S) base_url without embedded credentials", provider.Name)
@@ -117,10 +121,14 @@ func LoadConfig(path string) (Config, error) {
 		if len(provider.Models) == 0 {
 			return Config{}, fmt.Errorf("provider %q must define at least one model", provider.Name)
 		}
-		seenAliases := make(map[string]bool)
+		seenAliases := make([]string, 0, len(provider.Models))
 		for _, model := range provider.Models {
-			if strings.TrimSpace(model.Alias) == "" || strings.TrimSpace(model.Model) == "" {
+			alias := strings.TrimSpace(model.Alias)
+			if alias == "" || strings.TrimSpace(model.Model) == "" {
 				return Config{}, fmt.Errorf("provider %q models require alias and model", provider.Name)
+			}
+			if alias != model.Alias {
+				return Config{}, fmt.Errorf("model alias %q for provider %q must not contain surrounding whitespace", model.Alias, provider.Name)
 			}
 			for _, rate := range []*float64{model.InputCostPer1KTokens, model.OutputCostPer1KTokens, model.CachedInputCostPer1KTokens} {
 				if rate != nil && (math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0) {
@@ -130,10 +138,12 @@ func LoadConfig(path string) (Config, error) {
 			if model.CachedInputCostPer1KTokens != nil && (model.InputCostPer1KTokens == nil || model.OutputCostPer1KTokens == nil) {
 				return Config{}, fmt.Errorf("provider %q model %q cached input cost requires input and output costs", provider.Name, model.Alias)
 			}
-			if seenAliases[model.Alias] {
-				return Config{}, fmt.Errorf("model alias %q is configured more than once for provider %q", model.Alias, provider.Name)
+			for _, seenAlias := range seenAliases {
+				if strings.EqualFold(alias, seenAlias) {
+					return Config{}, fmt.Errorf("model alias %q is configured more than once for provider %q", model.Alias, provider.Name)
+				}
 			}
-			seenAliases[model.Alias] = true
+			seenAliases = append(seenAliases, alias)
 		}
 	}
 

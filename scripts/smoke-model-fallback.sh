@@ -48,6 +48,8 @@ providers:
     models:
       - alias: preferred
         model: demo-preferred
+      - alias: direct
+        model: demo-direct
   - name: backup-provider
     base_url: "http://127.0.0.1:$backup_port/v1"
     models:
@@ -147,28 +149,37 @@ curl --fail --silent --show-error -D "$tmpdir/preferred-headers.txt" -o "$tmpdir
 curl --fail --silent --show-error -D "$tmpdir/fallback-headers.txt" -o "$tmpdir/fallback-response.json" -X POST "$gateway_url/v1/chat/completions" \
   -H 'Content-Type: application/json' \
   -d '{"model":"preferred","messages":[{"role":"user","content":"触发备用"}]}'
+curl --fail --silent --show-error -D "$tmpdir/direct-headers.txt" -o "$tmpdir/direct-response.json" -X POST "$gateway_url/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"direct","messages":[{"role":"user","content":"无备用模型时保持原路由"}]}'
 curl --fail --silent --show-error "$gateway_url/api/requests?range=all" > "$tmpdir/requests.json"
-python3 - "$tmpdir/preferred-response.json" "$tmpdir/fallback-response.json" "$tmpdir/requests.json" "$tmpdir/preferred-headers.txt" "$tmpdir/fallback-headers.txt" <<'PY'
+python3 - "$tmpdir/preferred-response.json" "$tmpdir/fallback-response.json" "$tmpdir/direct-response.json" "$tmpdir/requests.json" "$tmpdir/preferred-headers.txt" "$tmpdir/fallback-headers.txt" "$tmpdir/direct-headers.txt" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-preferred_response, fallback_response, history = (
-    json.loads(Path(path).read_text()) for path in sys.argv[1:4]
+preferred_response, fallback_response, direct_response, history = (
+    json.loads(Path(path).read_text()) for path in sys.argv[1:5]
 )
 preferred_headers, fallback_headers = (
-    Path(path).read_text().lower() for path in sys.argv[4:6]
+    Path(path).read_text().lower() for path in sys.argv[5:7]
 )
+direct_headers = Path(sys.argv[7]).read_text().lower()
 assert "x-llm-router-requested-model: preferred" in preferred_headers, preferred_headers
 assert "x-llm-router-model: preferred" in preferred_headers, preferred_headers
 assert "x-llm-router-fallback: false" in preferred_headers, preferred_headers
 assert "x-llm-router-requested-model: preferred" in fallback_headers, fallback_headers
 assert "x-llm-router-model: backup" in fallback_headers, fallback_headers
 assert "x-llm-router-fallback: true" in fallback_headers, fallback_headers
+assert "x-llm-router-requested-model: direct" in direct_headers, direct_headers
+assert "x-llm-router-model: direct" in direct_headers, direct_headers
+assert "x-llm-router-fallback: false" in direct_headers, direct_headers
 preferred_content = preferred_response["choices"][0]["message"]["content"]
 fallback_content = fallback_response["choices"][0]["message"]["content"]
+direct_content = direct_response["choices"][0]["message"]["content"]
 assert preferred_content == "首选 已处理模型 demo-preferred", preferred_content
 assert fallback_content == "备用 已处理模型 demo-backup", fallback_content
+assert direct_content == "首选 已处理模型 demo-direct", direct_content
 
 rows = [row for row in history["requests"] if row.get("requested_model") == "preferred"]
 assert len(rows) == 2, rows
@@ -176,8 +187,23 @@ preferred = next(row for row in rows if row["content"] == preferred_content)
 fallback = next(row for row in rows if row["content"] == fallback_content)
 assert preferred["provider"] == "preferred-provider" and preferred["model"] == "preferred", preferred
 assert preferred["fallback"] is False and preferred["status_code"] == 200, preferred
+assert preferred["attempts"] == [{
+    "model": "preferred", "provider": "preferred-provider", "upstream_model": "demo-preferred",
+    "status_code": 200, "outcome": "completed",
+}], preferred
 assert fallback["provider"] == "backup-provider" and fallback["model"] == "backup", fallback
 assert fallback["fallback"] is True and fallback["status_code"] == 200, fallback
 assert fallback.get("fallback_reason"), fallback
-print("HTTP 冒烟通过：首选模型正常响应；首选返回 503 后由备用模型响应，历史记录显示实际模型及最终内容")
+assert fallback["attempts"] == [
+    {"model": "preferred", "provider": "preferred-provider", "upstream_model": "demo-preferred", "status_code": 503, "outcome": "failed", "reason": "上游返回 HTTP 503"},
+    {"model": "backup", "provider": "backup-provider", "upstream_model": "demo-backup", "status_code": 200, "outcome": "completed"},
+], fallback
+direct = next(row for row in history["requests"] if row.get("requested_model") == "direct")
+assert direct["provider"] == "preferred-provider" and direct["model"] == "direct", direct
+assert direct["fallback"] is False and direct["status_code"] == 200, direct
+assert direct["attempts"] == [{
+    "model": "direct", "provider": "preferred-provider", "upstream_model": "demo-direct",
+    "status_code": 200, "outcome": "completed",
+}], direct
+print("HTTP 冒烟通过：正常请求与无备用模型均直达主模型；首选返回 503 后按顺序尝试备用并成功响应")
 PY

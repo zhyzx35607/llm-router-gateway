@@ -63,6 +63,28 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"preferred","messages":[{"role":"user","content":"你好"}]}'
 ```
 
+### 路由顺序预览
+
+仪表盘首页的“路由预览”面板用于在发送请求前查看实际顺序。输入请求模型后，可选择路由配置并点击“预览路由”；结果会列出选中的服务商、上游模型，以及按实际尝试顺序排列的备用路由。预览只读取当前 YAML/JSON 配置，不会联系任何上游服务商。
+
+也可以直接调用管理接口（网关默认地址为 `http://127.0.0.1:8080`）：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred"}'
+```
+
+响应中的 `selected` 是首选路由，`fallback` 数组按网关实际尝试顺序返回；每项包含服务商 `provider`、网关别名 `model` 和上游模型 `upstream_model`。需要指定路由策略时，在请求体中加入已配置的 `router_profile` 名称，例如：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred","router_profile":"fallback-check"}'
+```
+
+真实请求成功后，响应头 `X-LLM-Router-Requested-Model`、`X-LLM-Router-Model` 和 `X-LLM-Router-Fallback` 分别表示请求别名、最终响应模型和是否发生切换。请求详情中的“模型尝试顺序”会列出实际调用的模型、服务商和结果；切换后的记录以最终成功模型作为 `model`、`provider` 和 `upstream_model`，并通过 `fallback_reason` 记录切换原因。普通直接模型别名请求若带有 `X-Router-Provider`，网关会固定到指定服务商并跳过备用模型；要验证自动切换，请求中不要设置此请求头。
+
 ### 本地运行示例
 
 无需 API 密钥即可验证首选模型成功和失败后的自动切换。打开三个终端，在前两个终端分别启动本地兼容上游：
@@ -605,15 +627,35 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-运行 Go 格式与测试检查，并执行用量账单端到端验收：
+以下检查与 `.github/workflows/ci.yml` 一致，包含格式、Go 测试、前端语法和本地冒烟验收：
 
 ```sh
-go test ./...
+unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
+if [ -n "$unformatted" ]; then
+  printf '%s\n' "$unformatted"
+  exit 1
+fi
 go vet ./...
-go run ./scripts/smoke-model-presets --local-provider
+go test ./...
+node --check internal/gateway/web/dashboard.js
+node --check internal/gateway/web/model-compare.js
+node --check internal/gateway/web/provider-latency.js
+node --check internal/gateway/web/usage-trends.js
+node --check internal/gateway/web/project-usage.js
+node --check gateway/model_playground/web/app.js
+node --check gateway/usage_breakdown/web/app.js
+node --check gateway/request_cost_estimator/web/app.js
+go build ./...
+bash scripts/smoke-model-compare.sh
+bash scripts/smoke-provider-latency.sh
+bash scripts/smoke-request-preview.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
+bash scripts/smoke-speech-generation.sh
+bash scripts/smoke-model-fallback.sh
+bash scripts/smoke_key_usage.sh
+bash scripts/smoke-routing-presets.sh
 ```
 
 请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单和调用趋势验收脚本会启动真实网关进程及本地 OpenAI 兼容测试上游，分别发送普通、流式或趋势测试请求，并检查用量汇总、耗时与令牌趋势以及 CSV 导出；它们验证网关记录和管理页面 API，不代替真实模型验收。要使用真实模型验证独立用量页面，请先启动本机 Ollama 并准备至少一个模型，再运行。其他演示脚本位于 `scripts/` 目录。

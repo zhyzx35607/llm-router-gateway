@@ -2480,11 +2480,27 @@ function requestDetail(request) {
     routing.append(fact);
   };
   addFact('请求模型', requestedModel);
-  addFact('实际模型', routedModel, didFallback ? 'fallback-used' : '');
+  addFact('最终响应模型', routedModel, didFallback ? 'fallback-used' : '');
   if (upstreamModel) addFact('实际模型 ID', upstreamModel);
   addFact('故障切换', didFallback ? '已切换' : '未切换', didFallback ? 'fallback-used' : '');
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
+  const attempts = Array.isArray(request.attempts) ? request.attempts : [];
+  if (attempts.length) {
+    detail.append(element('div', 'request-detail-label', '模型尝试顺序'));
+    const attemptList = element('ol', 'request-detail-attempts');
+    for (const attempt of attempts) {
+      const item = element('li', 'request-detail-attempt');
+      const model = attempt.model || '未知模型';
+      const provider = attempt.provider ? `（${attempt.provider}）` : '';
+      const code = Number(attempt.status_code);
+      const result = attempt.reason || (Number.isFinite(code) && code > 0 ? `HTTP ${code}` : '未收到响应');
+      item.append(element('span', 'request-detail-attempt-model', `${model}${provider}`));
+      item.append(element('span', `request-detail-attempt-result${attempt.outcome === 'failed' ? ' failed' : ''}`, result));
+      attemptList.append(item);
+    }
+    detail.append(attemptList);
+  }
   const replay = replayState(request);
   detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
