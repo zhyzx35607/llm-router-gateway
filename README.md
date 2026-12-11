@@ -20,7 +20,38 @@
 - 调用聊天接口时可通过 `X-Project` 标记项目；仪表盘“项目用量”按日期、项目和模型汇总请求数及上游实际返回的令牌数，未标记请求归入“未分类”。
 - 按客户端 API 密钥筛选请求次数和模型分布，查看单个密钥的请求明细并下载 CSV；界面只显示不可用于认证的密钥标识，不显示密钥原文。
 - 管理对话、提示词模板、批量提示词、模型调用预设、路由预览和上游健康状态。预设可保存服务商、模型、温度、最大输出长度和系统提示，并可在调试台切换、编辑、复制、删除、导入或导出。
+- 在路由规则页面创建、排序和启用/停用规则，按请求模型名、任务标签和上下文长度将真实请求分配给已配置模型，并在发送前预览命中的目标模型。
 - 提供命令行批量请求和模型对比工具。
+
+## 按请求规则选择模型
+
+在仪表盘点击“请求路由规则”，或打开 `/routing-playground/`，可为不同请求选择已配置的模型。每条规则包含名称、启用状态、匹配条件和目标模型。匹配条件可填写请求模型名、任务标签、上下文长度下限和上限。未填写的条件不参与匹配，填写多项时必须全部满足。模型名按完整名称匹配，任务标签不区分大小写，上下文长度上下限均包含边界值。
+
+规则保存在网关配置文件同目录的 `routing-rules.json`。可在 YAML 顶层通过 `routing_playground` 指定其他路径。
+
+```yaml
+routing_playground: routing-rules.json
+```
+
+规则按页面中的顺序逐条检查，第一条匹配的启用规则生效，停用规则会跳过。将更具体的规则排在通用规则之前。目标模型必须是网关已配置的模型别名。没有规则匹配时，请求继续使用原有模型及默认路由。
+
+例如，可创建一条名为“长上下文编程”的规则，匹配模型 `gpt-4o`、任务标签 `coding`、上下文长度 4096 及以上，并将目标模型设为已配置的 `long-context`。再将更宽泛的规则排在它之后。管理 API 可预览同样的匹配结果。
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/routing-rules/preview \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4o","task":"coding","context_length":8192}'
+```
+
+真实聊天请求可在 JSON 中提供 `task_tag` 和可选的 `context_length`，也可通过 `X-Router-Task` 请求头提供任务标签。省略 `context_length` 时，网关会根据 `messages` 估算输入令牌数。命中规则后，网关将请求路由到规则目标模型。未命中时沿用原有默认模型行为。下面的请求会命中上述规则。
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4o","task_tag":"coding","context_length":8192,"messages":[{"role":"user","content":"检查这段代码。"}]}'
+```
+
+预览请求体中的 `model`、`task` 和 `context_length` 与匹配条件对应，仪表盘会显示命中的规则和目标模型。规则管理接口为 `GET`/`POST /dashboard/api/routing-rules`，使用 `PUT`/`DELETE /dashboard/api/routing-rules/{id}` 修改或删除规则。通过 `POST /dashboard/api/routing-rules/{id}/move` 及请求体 `{"direction":"up"}` 或 `{"direction":"down"}` 调整顺序，通过 `POST /dashboard/api/routing-rules/{id}/enabled` 及请求体 `{"enabled":true}` 或 `{"enabled":false}` 启用或停用规则。
 
 ## 提示词费用估算
 
@@ -655,6 +686,7 @@ node --check internal/gateway/web/project-usage.js
 node --check gateway/model_playground/web/app.js
 node --check gateway/usage_breakdown/web/app.js
 node --check gateway/request_cost_estimator/web/app.js
+node --check gateway/routing_playground/web/app.js
 go build ./...
 bash scripts/smoke-model-compare.sh
 bash scripts/smoke-provider-latency.sh
@@ -666,6 +698,7 @@ bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
 bash scripts/smoke-routing-presets.sh
+bash scripts/smoke-routing-playground.sh
 ```
 
 请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单和调用趋势验收脚本会启动真实网关进程及本地 OpenAI 兼容测试上游，分别发送普通、流式或趋势测试请求，并检查用量汇总、耗时与令牌趋势以及 CSV 导出；它们验证网关记录和管理页面 API，不代替真实模型验收。要使用真实模型验证独立用量页面，请先启动本机 Ollama 并准备至少一个模型，再运行。其他演示脚本位于 `scripts/` 目录。

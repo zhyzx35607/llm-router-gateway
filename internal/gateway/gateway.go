@@ -37,6 +37,7 @@ import (
 	requestcostestimator "github.com/zhyzx35607/llm-router-gateway/gateway/request_cost_estimator"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
+	routingplayground "github.com/zhyzx35607/llm-router-gateway/gateway/routing_playground"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
@@ -161,6 +162,7 @@ type Gateway struct {
 	modelByProvider    map[string]map[string]Model
 	modelList          []Model
 	routingPresets     *routingpresets.Store
+	routingRules       *routingplayground.Store
 	modelAliases       *modelaliases.Store
 	presets            *model_presets.Store
 	modelFallbacks     *modelfallback.Store
@@ -184,6 +186,9 @@ type Gateway struct {
 }
 
 func New(config Config) *Gateway {
+	if config.RoutingRuleStore == nil {
+		config.RoutingRuleStore = routingplayground.NewMemory()
+	}
 	if config.RoutingPresetStore == nil {
 		config.RoutingPresetStore = routingpresets.NewMemory()
 	}
@@ -251,6 +256,7 @@ func New(config Config) *Gateway {
 		modelByProvider:  byProvider,
 		modelList:        models,
 		routingPresets:   config.RoutingPresetStore,
+		routingRules:     config.RoutingRuleStore,
 		modelAliases:     config.ModelAliasStore,
 		presets:          config.PresetStore,
 		modelFallbacks:   config.ModelFallbackStore,
@@ -274,6 +280,8 @@ func New(config Config) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/routing-playground" || strings.HasPrefix(r.URL.Path, "/routing-playground/"):
+		routingplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/model-playground" || strings.HasPrefix(r.URL.Path, "/model-playground/"):
 		modelplayground.NewHandler().ServeHTTP(w, r)
 	case r.URL.Path == "/stream-playground" || strings.HasPrefix(r.URL.Path, "/stream-playground/"):
@@ -310,6 +318,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleKeyUsageExport(w, r)
 	case r.URL.Path == "/dashboard/api/route-preview":
 		g.handleRoutePreview(w, r)
+	case r.URL.Path == routingRulesAPIPath || strings.HasPrefix(r.URL.Path, routingRulesAPIPath+"/"):
+		g.handleRoutingRules(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/models":
 		g.handleModelCompareModels(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/run":
@@ -1794,10 +1804,27 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	requestedModel := strings.TrimSpace(alias)
 	requestedProvider := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
 	project := strings.TrimSpace(r.Header.Get("X-Project"))
+	taskTag := strings.TrimSpace(r.Header.Get("X-Router-Task"))
+	if taskData, exists := input["task_tag"]; exists {
+		if err := json.Unmarshal(taskData, &taskTag); err != nil {
+			http.Error(w, "task_tag 必须是字符串", http.StatusBadRequest)
+			return
+		}
+	}
+	contextLength, err := routingContextLength(input)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	delete(input, "task_tag")
+	delete(input, "context_length")
+	selectedRule, matchedRule := g.routingRules.Select(routingplayground.Input{
+		Model: requestedModel, Task: taskTag, ContextLength: contextLength,
+	})
 	var routes []Model
 	var selectedPreset routingpresets.Preset
 	applyPreset := false
-	if requestedPreset != "" {
+	if !matchedRule && requestedPreset != "" {
 		var exists bool
 		selectedPreset, exists = g.routingPresets.Get(requestedPreset)
 		if !exists {
@@ -1805,10 +1832,18 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyPreset = true
-	} else if requestedModel == "" || strings.EqualFold(requestedModel, "auto") {
+	} else if !matchedRule && (requestedModel == "" || strings.EqualFold(requestedModel, "auto")) {
 		selectedPreset, applyPreset = g.routingPresets.Active()
 	}
-	if applyPreset {
+	if matchedRule {
+		routes, err = g.routesForRequest("", selectedRule.Model)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		profileName = ""
+		requestedProvider = ""
+	} else if applyPreset {
 		var routeErr error
 		routes, routeErr = g.routingPresetRoutes(selectedPreset)
 		if routeErr != nil {

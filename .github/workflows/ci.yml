@@ -32,6 +32,7 @@ jobs:
           node --check gateway/model_playground/web/app.js
           node --check gateway/usage_breakdown/web/app.js
           node --check gateway/request_cost_estimator/web/app.js
+          node --check gateway/routing_playground/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-provider-latency.sh
@@ -43,3 +44,4 @@ jobs:
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
       - run: bash scripts/smoke-routing-presets.sh
+      - run: bash scripts/smoke-routing-playground.sh

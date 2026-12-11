@@ -19,6 +19,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_library"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	routingplayground "github.com/zhyzx35607/llm-router-gateway/gateway/routing_playground"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
@@ -30,6 +31,7 @@ type Config struct {
 	Providers           []Provider
 	RoutingProfiles     []routingpolicies.Profile
 	RoutingPresetStore  *routingpresets.Store
+	RoutingRuleStore    *routingplayground.Store
 	PresetStore         *model_presets.Store
 	ModelFallbackStore  *modelfallback.Store
 	ChatStore           *chat_workspace.Store
@@ -62,19 +64,20 @@ type fileConfig struct {
 	Server struct {
 		Address string `yaml:"address"`
 	} `yaml:"server"`
-	Providers       []Provider `yaml:"providers"`
-	RoutingProfiles string     `yaml:"routing_profiles"`
-	RoutingPresets  string     `yaml:"routing_presets"`
-	ModelPresets    string     `yaml:"model_presets"`
-	ModelAliases    string     `yaml:"model_aliases"`
-	ModelFallbacks  string     `yaml:"model_fallbacks"`
-	ChatWorkspace   string     `yaml:"chat_workspace"`
-	ChatSessions    string     `yaml:"chat_sessions"`
-	PromptBatches   string     `yaml:"prompt_batches"`
-	PromptLibrary   string     `yaml:"prompt_library"`
-	PromptTemplates string     `yaml:"prompt_templates"`
-	UsageCosts      string     `yaml:"usage_costs"`
-	KeyUsage        string     `yaml:"key_usage"`
+	Providers         []Provider `yaml:"providers"`
+	RoutingProfiles   string     `yaml:"routing_profiles"`
+	RoutingPresets    string     `yaml:"routing_presets"`
+	RoutingPlayground string     `yaml:"routing_playground"`
+	ModelPresets      string     `yaml:"model_presets"`
+	ModelAliases      string     `yaml:"model_aliases"`
+	ModelFallbacks    string     `yaml:"model_fallbacks"`
+	ChatWorkspace     string     `yaml:"chat_workspace"`
+	ChatSessions      string     `yaml:"chat_sessions"`
+	PromptBatches     string     `yaml:"prompt_batches"`
+	PromptLibrary     string     `yaml:"prompt_library"`
+	PromptTemplates   string     `yaml:"prompt_templates"`
+	UsageCosts        string     `yaml:"usage_costs"`
+	KeyUsage          string     `yaml:"key_usage"`
 }
 
 type Model struct {
@@ -185,6 +188,17 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if err := validateModelAliasReferences(modelAliases.List(), raw.Providers); err != nil {
 		return Config{}, err
+	}
+	routingRulesPath := raw.RoutingPlayground
+	if routingRulesPath == "" {
+		routingRulesPath = "routing-rules.json"
+	}
+	if !filepath.IsAbs(routingRulesPath) {
+		routingRulesPath = filepath.Join(filepath.Dir(path), routingRulesPath)
+	}
+	routingRules, err := routingplayground.Open(routingRulesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("打开路由规则：%w", err)
 	}
 	var profiles []routingpolicies.Profile
 	if raw.RoutingProfiles != "" {
@@ -330,7 +344,7 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
 }
 
 func validateModelAliasReferences(aliases []modelaliases.Alias, providers []Provider) error {

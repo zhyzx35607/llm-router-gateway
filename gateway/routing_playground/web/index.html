@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>请求路由规则 · LLM 路由网关</title>
+    <link rel="stylesheet" href="/routing-playground/app.css">
+    <script src="/routing-playground/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="返回网关仪表盘">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
+        </a>
+        <a class="dashboard-link" href="/">返回网关仪表盘 <span aria-hidden="true">↗</span></a>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">请求匹配 · 模型选择</p>
+          <h1>请求路由规则</h1>
+          <p class="intro-copy">按请求模型名、任务标签和上下文令牌数匹配规则。规则按列表顺序依次生效，首条匹配规则决定目标模型；没有匹配时沿用网关默认路由。</p>
+        </div>
+        <div class="endpoint-card">
+          <span class="endpoint-label">规则作用于</span>
+          <code>POST <b>/v1/chat/completions</b></code>
+          <span class="endpoint-note">目标模型从已配置模型中选择</span>
+        </div>
+      </section>
+
+      <div class="layout">
+        <section class="panel rules-panel" aria-labelledby="rules-heading">
+          <header class="panel-heading">
+            <div>
+              <p class="eyebrow">按顺序匹配</p>
+              <h2 id="rules-heading">路由规则</h2>
+            </div>
+            <button id="new-rule" class="primary-button" type="button">新建规则 <span aria-hidden="true">＋</span></button>
+          </header>
+          <p id="rules-status" class="status" role="status" aria-live="polite">正在读取路由规则…</p>
+          <ol id="rule-list" class="rule-list" aria-label="按优先级排列的路由规则"></ol>
+        </section>
+
+        <aside class="side-column">
+          <section class="panel editor-panel" aria-labelledby="editor-heading">
+            <header class="panel-heading compact-heading">
+              <div>
+                <p class="eyebrow">规则配置</p>
+                <h2 id="editor-heading">新建规则</h2>
+              </div>
+            </header>
+            <form id="rule-form" class="form-grid">
+              <input id="rule-id" type="hidden">
+              <label for="rule-name">规则名称</label>
+                <input id="rule-name" type="text" maxlength="64" placeholder="长上下文走大模型" required>
+
+              <fieldset class="criteria-fields">
+                <legend>请求条件 <span>条件同时满足时命中</span></legend>
+                <label for="match-model">请求模型名</label>
+                <input id="match-model" type="text" maxlength="200" placeholder="留空表示任意模型">
+                <label for="match-task">任务标签</label>
+                <input id="match-task" type="text" maxlength="100" placeholder="coding、translation">
+                <div class="number-fields">
+                  <div>
+                    <label for="context-min">上下文令牌数下限</label>
+                    <input id="context-min" type="number" min="0" step="1" placeholder="不限">
+                  </div>
+                  <div>
+                    <label for="context-max">上下文令牌数上限</label>
+                    <input id="context-max" type="number" min="0" step="1" placeholder="不限">
+                  </div>
+                </div>
+              </fieldset>
+
+              <label for="target-model">目标模型</label>
+              <select id="target-model" required disabled>
+                <option value="">正在读取已配置模型…</option>
+              </select>
+              <p id="models-help" class="field-note">目标模型必须已在网关中配置。</p>
+
+              <div class="form-actions">
+                <button id="cancel-edit" class="quiet-button" type="button" hidden>取消编辑</button>
+                <button id="save-rule" class="primary-button" type="submit" disabled>保存规则</button>
+              </div>
+              <p id="form-status" class="status form-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section class="panel preview-panel" aria-labelledby="preview-heading">
+            <header class="panel-heading compact-heading">
+              <div>
+                <p class="eyebrow">不发送上游请求</p>
+                <h2 id="preview-heading">预览路由结果</h2>
+              </div>
+            </header>
+            <form id="preview-form" class="form-grid preview-form">
+              <label for="preview-model">请求模型名</label>
+              <input id="preview-model" type="text" maxlength="200" placeholder="gpt-4o-mini" required>
+              <label for="preview-task">任务标签</label>
+              <input id="preview-task" type="text" maxlength="100" placeholder="可留空">
+              <label for="preview-context">上下文令牌数</label>
+              <input id="preview-context" type="number" min="0" step="1" placeholder="可留空">
+              <button id="preview-button" class="quiet-button preview-button" type="submit">预览匹配模型</button>
+              <div id="preview-result" class="preview-result" role="status" aria-live="polite" hidden></div>
+            </form>
+          </section>
+        </aside>
+      </div>
+
+      <footer class="page-note">条件留空时不参与匹配。模型名精确匹配，任务标签忽略大小写，上下文令牌数边界包含端点。</footer>
+    </main>
+  </body>
+</html>
