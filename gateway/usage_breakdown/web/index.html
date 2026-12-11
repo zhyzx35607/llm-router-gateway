@@ -28,6 +28,7 @@
       <label>开始日期<input id="from" name="from" type="date" required></label>
       <span class="date-separator" aria-hidden="true">—</span>
       <label>结束日期<input id="to" name="to" type="date" required></label>
+      <label class="client-filter">API 客户端<select id="client" name="client_id"><option value="">全部客户端</option></select></label>
       <label class="model-filter">模型<select id="model" name="model"><option value="">全部模型</option></select></label>
       <button id="apply" class="primary" type="submit">查询用量</button>
       <div class="quick-ranges" aria-label="快捷日期范围">
@@ -57,9 +58,9 @@
           <span id="token-note" class="metric-note">—</span>
         </article>
         <article class="metric">
-          <span class="metric-label">调用模型数</span>
-          <strong id="total-models">—</strong>
-          <span id="model-note" class="metric-note">—</span>
+          <span class="metric-label">平均延迟</span>
+          <strong id="total-latency">—</strong>
+          <span id="latency-note" class="metric-note">—</span>
         </article>
       </section>
 
@@ -75,12 +76,21 @@
 
       <section class="panel" aria-labelledby="models-title">
         <div class="panel-heading">
-          <div><h2 id="models-title">模型明细</h2><p>按估算费用排序；点击模型可筛选对应调用。</p></div>
-          <a id="summary-export" class="export-link" href="/dashboard/api/usage-costs/export.csv">导出每日汇总 ↓</a>
+          <div><h2 id="models-title">客户端与模型明细</h2><p>点击客户端或模型可筛选请求；选择表头可排序。</p></div>
+          <a id="summary-export" class="export-link" href="/dashboard/api/usage-breakdown/export.csv">导出筛选汇总 ↓</a>
         </div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th scope="col">模型 / 服务商</th><th scope="col" class="number">调用数</th><th scope="col" class="number">输入令牌</th><th scope="col" class="number">输出令牌</th><th scope="col" class="number">缓存输入令牌</th><th scope="col" class="number">估算费用（USD）</th><th scope="col">统计说明</th></tr></thead>
+            <thead><tr>
+              <th scope="col" data-sort="client_label" data-label="API 客户端" aria-sort="none"><button class="sort-button" type="button">API 客户端</button></th>
+              <th scope="col" data-sort="model" data-label="模型 / 服务商" aria-sort="none"><button class="sort-button" type="button">模型 / 服务商</button></th>
+              <th scope="col" class="number" data-sort="requests" data-label="调用数" aria-sort="none"><button class="sort-button" type="button">调用数</button></th>
+              <th scope="col" class="number" data-sort="input_tokens" data-label="输入令牌" aria-sort="none"><button class="sort-button" type="button">输入令牌</button></th>
+              <th scope="col" class="number" data-sort="output_tokens" data-label="输出令牌" aria-sort="none"><button class="sort-button" type="button">输出令牌</button></th>
+              <th scope="col" class="number" data-sort="average_latency_ms" data-label="平均延迟" aria-sort="none"><button class="sort-button" type="button">平均延迟</button></th>
+              <th scope="col" class="number" data-sort="estimated_cost_usd" data-label="估算费用（USD）" aria-sort="descending"><button class="sort-button" type="button">估算费用（USD） ↓</button></th>
+              <th scope="col">统计说明</th><th scope="col">请求</th>
+            </tr></thead>
             <tbody id="models-body"></tbody>
           </table>
         </div>
@@ -89,11 +99,11 @@
       <section class="panel" aria-labelledby="requests-title">
         <div class="panel-heading">
           <div><h2 id="requests-title">请求明细 <span id="request-count" class="count"></span></h2><p>按调用时间倒序排列，时间为 UTC。</p></div>
-          <a id="requests-export" class="export-link" href="/dashboard/api/usage-costs/requests/export.csv">导出请求明细 ↓</a>
+          <a id="requests-export" class="export-link" href="/dashboard/api/usage-breakdown/requests/export.csv">导出筛选请求 ↓</a>
         </div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th scope="col">调用时间（UTC）</th><th scope="col">模型 / 服务商</th><th scope="col">状态</th><th scope="col" class="number">输入令牌</th><th scope="col" class="number">输出令牌</th><th scope="col" class="number">估算费用（USD）</th><th scope="col">请求 ID</th></tr></thead>
+            <thead><tr><th scope="col">调用时间（UTC）</th><th scope="col">API 客户端</th><th scope="col">模型 / 服务商</th><th scope="col">状态</th><th scope="col" class="number">输入令牌</th><th scope="col" class="number">输出令牌</th><th scope="col" class="number">延迟</th><th scope="col" class="number">估算费用（USD）</th><th scope="col">请求 ID</th></tr></thead>
             <tbody id="requests-body"></tbody>
           </table>
         </div>

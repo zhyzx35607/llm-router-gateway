@@ -499,6 +499,33 @@ func (s *Store) Snapshot() []Record {
 	return result
 }
 
+// RequestByID returns one persisted request with its current estimated cost.
+func (s *Store) RequestByID(id string) (RequestDetail, bool) {
+	s.mu.RLock()
+	var record Record
+	found := false
+	for i := len(s.records) - 1; i >= 0; i-- {
+		if s.records[i].ID == id {
+			record = cloneRecord(s.records[i])
+			found = true
+			break
+		}
+	}
+	prices := make(map[string]Price, len(s.prices))
+	for key, price := range s.prices {
+		prices[key] = clonePrice(price)
+	}
+	s.mu.RUnlock()
+	if !found {
+		return RequestDetail{}, false
+	}
+	cost, unknownUsage, unpriced := estimateCost(record, prices)
+	return RequestDetail{
+		Record: record, EstimatedCostUSD: cost,
+		UnknownUsage: unknownUsage, Unpriced: unpriced,
+	}, true
+}
+
 func estimateCost(record Record, prices map[string]Price) (cost *float64, unknownUsage, unpriced bool) {
 	usage := record.Usage
 	if usage == nil || usage.InputTokens == nil || usage.OutputTokens == nil || *usage.InputTokens < 0 || *usage.OutputTokens < 0 {

@@ -19,7 +19,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-model_alias="${USAGE_BREAKDOWN_MODEL_ALIAS:-smoke-model}"
+model_alias_a="${USAGE_BREAKDOWN_MODEL_ALIAS_A:-${USAGE_BREAKDOWN_MODEL_ALIAS:-smoke-model-a}}"
+model_alias_b="${USAGE_BREAKDOWN_MODEL_ALIAS_B:-smoke-model-b}"
+client_key_a="${USAGE_BREAKDOWN_CLIENT_KEY_A:-usage-breakdown-client-a}"
+client_key_b="${USAGE_BREAKDOWN_CLIENT_KEY_B:-usage-breakdown-client-b}"
 input_rate="${USAGE_BREAKDOWN_INPUT_USD_PER_1K:-0.00015}"
 output_rate="${USAGE_BREAKDOWN_OUTPUT_USD_PER_1K:-0.0006}"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
@@ -27,7 +30,8 @@ port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); 
 OPENAI_BASE_URL="$upstream_base_url" \
 OPENAI_API_KEY="$upstream_api_key" \
 USAGE_BREAKDOWN_UPSTREAM_MODEL="${USAGE_BREAKDOWN_UPSTREAM_MODEL:-}" \
-USAGE_BREAKDOWN_MODEL_ALIAS="$model_alias" \
+USAGE_BREAKDOWN_MODEL_ALIAS_A="$model_alias_a" \
+USAGE_BREAKDOWN_MODEL_ALIAS_B="$model_alias_b" \
 USAGE_BREAKDOWN_INPUT_USD_PER_1K="$input_rate" \
 USAGE_BREAKDOWN_OUTPUT_USD_PER_1K="$output_rate" \
 python3 - "$scratch/config.json" "$port" <<'PY'
@@ -72,11 +76,11 @@ config = {
         "base_url": base_url,
         "api_key": "${OPENAI_API_KEY}",
         "models": [{
-            "alias": os.environ["USAGE_BREAKDOWN_MODEL_ALIAS"],
+            "alias": alias,
             "model": model,
             "input_cost_per_1k_tokens": float(os.environ["USAGE_BREAKDOWN_INPUT_USD_PER_1K"]),
             "output_cost_per_1k_tokens": float(os.environ["USAGE_BREAKDOWN_OUTPUT_USD_PER_1K"]),
-        }],
+        } for alias in (os.environ["USAGE_BREAKDOWN_MODEL_ALIAS_A"], os.environ["USAGE_BREAKDOWN_MODEL_ALIAS_B"])],
     }],
 }
 with open(config_path, "w", encoding="utf-8") as stream:
@@ -110,12 +114,16 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 USAGE_BREAKDOWN_SMOKE_URL="$base_url" \
-USAGE_BREAKDOWN_MODEL_ALIAS="$model_alias" \
+USAGE_BREAKDOWN_MODEL_ALIAS_A="$model_alias_a" \
+USAGE_BREAKDOWN_MODEL_ALIAS_B="$model_alias_b" \
+USAGE_BREAKDOWN_CLIENT_KEY_A="$client_key_a" \
+USAGE_BREAKDOWN_CLIENT_KEY_B="$client_key_b" \
 USAGE_BREAKDOWN_INPUT_USD_PER_1K="$input_rate" \
 USAGE_BREAKDOWN_OUTPUT_USD_PER_1K="$output_rate" \
 python3 <<'PY'
 import csv
 import datetime
+import hashlib
 import io
 import json
 import math
@@ -125,12 +133,17 @@ import urllib.parse
 import urllib.request
 
 base_url = os.environ["USAGE_BREAKDOWN_SMOKE_URL"].rstrip("/")
-model = os.environ["USAGE_BREAKDOWN_MODEL_ALIAS"]
+model_a = os.environ["USAGE_BREAKDOWN_MODEL_ALIAS_A"]
+model_b = os.environ["USAGE_BREAKDOWN_MODEL_ALIAS_B"]
+client_key_a = os.environ["USAGE_BREAKDOWN_CLIENT_KEY_A"]
+client_key_b = os.environ["USAGE_BREAKDOWN_CLIENT_KEY_B"]
 input_rate = float(os.environ["USAGE_BREAKDOWN_INPUT_USD_PER_1K"])
 output_rate = float(os.environ["USAGE_BREAKDOWN_OUTPUT_USD_PER_1K"])
 
-def request(path, body=None):
+def request(path, body=None, client_key=None):
     headers = {"Accept": "application/json"}
+    if client_key:
+        headers["Authorization"] = "Bearer " + client_key
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -143,73 +156,106 @@ def request(path, body=None):
         detail = error.read().decode("utf-8", "replace")
         raise RuntimeError(f"{path} 返回 HTTP {error.code}：{detail}") from error
 
-chat_body, _ = request("/v1/chat/completions", {
-    "model": model,
-    "messages": [{"role": "user", "content": "请用一句话介绍你自己，并说明你可以帮用户完成什么任务。"}],
-})
-chat = json.loads(chat_body)
-choices = chat.get("choices") or []
-answer = choices[0].get("message", {}).get("content") if choices else None
-assert isinstance(answer, str) and answer.strip(), chat
-usage = chat.get("usage") or {}
-input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
-output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
-assert isinstance(input_tokens, int) and input_tokens > 0, chat
-assert isinstance(output_tokens, int) and output_tokens > 0, chat
-
 today = datetime.datetime.now(datetime.timezone.utc).date()
-date = today.isoformat()
-query = urllib.parse.urlencode({"from": date, "to": date, "model": model})
-summary_body, _ = request("/dashboard/api/usage-costs?" + query)
-summary = json.loads(summary_body)
-assert summary["currency"] == "USD", summary
-rows = summary["days"]
-assert len(rows) == 1, summary
-row = rows[0]
-assert row["date"] == date and row["model"] == model, row
-assert row["requests"] == 1, row
-assert row["input_tokens"] == input_tokens and row["output_tokens"] == output_tokens, row
-expected_cost = input_tokens * input_rate / 1000 + output_tokens * output_rate / 1000
-assert math.isclose(row["estimated_cost_usd"], expected_cost, rel_tol=1e-8, abs_tol=1e-12), row
+from_date = (today - datetime.timedelta(days=1)).isoformat()
+to_date = (today + datetime.timedelta(days=1)).isoformat()
+common_filters = {"from": from_date, "to": to_date}
 
-requests_body, _ = request("/dashboard/api/usage-costs/requests?" + query)
-requests = json.loads(requests_body)["requests"]
-assert len(requests) == 1, requests
-record = requests[0]
-assert record["model"] == model and record["provider"] == "smoke-provider", record
-assert "key_id" not in record, record
-assert record["usage"]["input_tokens"] == input_tokens, record
-assert record["usage"]["output_tokens"] == output_tokens, record
-assert math.isclose(record["estimated_cost_usd"], expected_cost, rel_tol=1e-8, abs_tol=1e-12), record
+def query(filters):
+    return urllib.parse.urlencode(filters)
 
-empty_model = urllib.parse.urlencode({"from": date, "to": date, "model": "no-such-model"})
-assert json.loads(request("/dashboard/api/usage-costs?" + empty_model)[0])["days"] == []
-tomorrow = (today + datetime.timedelta(days=1)).isoformat()
-empty_date = urllib.parse.urlencode({"from": tomorrow, "to": tomorrow, "model": model})
-assert json.loads(request("/dashboard/api/usage-costs/requests?" + empty_date)[0])["requests"] == []
+def get_breakdown(filters):
+    body, _ = request("/dashboard/api/usage-breakdown?" + query(filters))
+    return json.loads(body)
 
-csv_body, headers = request("/dashboard/api/usage-costs/requests/export.csv?" + query)
+def send_chat(model, client_key, prompt):
+    body, headers = request("/v1/chat/completions", {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 32,
+    }, client_key)
+    chat = json.loads(body)
+    choices = chat.get("choices") or []
+    answer = choices[0].get("message", {}).get("content") if choices else None
+    assert isinstance(answer, str) and answer.strip(), chat
+    usage = chat.get("usage") or {}
+    input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
+    output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
+    assert isinstance(input_tokens, int) and input_tokens > 0, chat
+    assert isinstance(output_tokens, int) and output_tokens > 0, chat
+    request_id = headers.get("X-LLM-Router-Request-ID")
+    assert request_id, headers
+    return {
+        "id": request_id,
+        "model": model,
+        "client_id": "key_" + hashlib.sha256(client_key.encode()).hexdigest(),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "estimated_cost_usd": input_tokens * input_rate / 1000 + output_tokens * output_rate / 1000,
+    }
+
+record_a = send_chat(model_a, client_key_a, "请用一句简短的话介绍你自己。")
+record_b = send_chat(model_b, client_key_b, "请用一句简短的话说明你能帮助用户完成什么。")
+records = [record_a, record_b]
+
+all_data = get_breakdown(common_filters)
+all_requests = all_data["requests"]
+by_id = {record["id"]: record for record in all_requests}
+assert set(by_id) == {record_a["id"], record_b["id"]}, all_data
+assert all_data["summary"]["requests"] == 2, all_data
+assert sorted(all_data["models"]) == sorted([model_a, model_b]), all_data
+assert {client["client_id"] for client in all_data["clients"]} == {record_a["client_id"], record_b["client_id"]}, all_data
+
+expected_input = sum(record["input_tokens"] for record in records)
+expected_output = sum(record["output_tokens"] for record in records)
+expected_cost = sum(record["estimated_cost_usd"] for record in records)
+summary = all_data["summary"]
+assert summary["input_tokens"] == expected_input and summary["output_tokens"] == expected_output, summary
+assert math.isclose(summary["estimated_cost_usd"], expected_cost, rel_tol=1e-8, abs_tol=1e-12), summary
+assert isinstance(summary["average_latency_ms"], (int, float)) and summary["average_latency_ms"] >= 0, summary
+assert len(all_data["rows"]) == 2, all_data
+
+for expected in records:
+    actual = by_id[expected["id"]]
+    assert actual["client_id"] == expected["client_id"], actual
+    assert actual["model"] == expected["model"] and actual["provider"] == "smoke-provider", actual
+    assert actual["input_tokens"] == expected["input_tokens"], actual
+    assert actual["output_tokens"] == expected["output_tokens"], actual
+    assert actual["latency_ms"] >= 0 and actual["status"] == "completed", actual
+    assert math.isclose(actual["estimated_cost_usd"], expected["estimated_cost_usd"], rel_tol=1e-8, abs_tol=1e-12), actual
+    assert client_key_a not in json.dumps(actual) and client_key_b not in json.dumps(actual), actual
+
+filtered_a = get_breakdown({**common_filters, "model": model_a, "client_id": record_a["client_id"]})
+assert [item["id"] for item in filtered_a["requests"]] == [record_a["id"]], filtered_a
+assert filtered_a["summary"]["requests"] == 1, filtered_a
+assert len(filtered_a["rows"]) == 1 and filtered_a["rows"][0]["model"] == model_a, filtered_a
+assert filtered_a["rows"][0]["client_id"] == record_a["client_id"], filtered_a
+filtered_b = get_breakdown({**common_filters, "model": model_b, "client_id": record_b["client_id"]})
+assert [item["id"] for item in filtered_b["requests"]] == [record_b["id"]], filtered_b
+assert filtered_b["summary"]["requests"] == 1 and len(filtered_b["rows"]) == 1, filtered_b
+assert filtered_b["rows"][0]["model"] == model_b and filtered_b["rows"][0]["client_id"] == record_b["client_id"], filtered_b
+wrong_client = get_breakdown({**common_filters, "model": model_a, "client_id": record_b["client_id"]})
+assert wrong_client["summary"]["requests"] == 0 and wrong_client["requests"] == [], wrong_client
+empty_date = get_breakdown({"from": "1900-01-01", "to": "1900-01-01"})
+assert empty_date["summary"]["requests"] == 0 and empty_date["requests"] == [], empty_date
+
+filtered_query = query({**common_filters, "model": model_a, "client_id": record_a["client_id"]})
+csv_body, headers = request("/dashboard/api/usage-breakdown/requests/export.csv?" + filtered_query)
 assert "text/csv" in headers.get("Content-Type", ""), headers
 csv_rows = list(csv.reader(io.StringIO(csv_body.decode("utf-8-sig"))))
 assert len(csv_rows) == 2, csv_rows
-csv_header, csv_record = csv_rows
-assert csv_header == [
-    "请求 ID", "请求时间", "服务商", "模型", "状态", "HTTP 状态码", "输入令牌",
-    "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知", "价格未配置",
-], csv_header
-assert csv_record[0] == record["id"], csv_record
-assert csv_record[1].startswith(date + "T"), csv_record
-assert csv_record[2] == "smoke-provider" and csv_record[3] == model, csv_record
-assert csv_record[4] == record["status"] and csv_record[5] == str(record["status_code"]), csv_record
-assert csv_record[6] == str(input_tokens) and csv_record[7] == str(output_tokens), csv_record
-cached_input_tokens = record["usage"].get("cached_input_tokens")
-assert csv_record[8] == ("" if cached_input_tokens is None else str(cached_input_tokens)), csv_record
-assert csv_record[11] == "否", csv_record
-assert math.isclose(float(csv_record[9]), expected_cost, rel_tol=1e-8, abs_tol=1e-12), csv_record
-assert csv_record[10] == "否", csv_record
+csv_record = "\n".join(csv_rows[1])
+assert record_a["id"] in csv_record and record_a["client_id"] in csv_record and model_a in csv_record, csv_rows
+
+summary_csv_body, summary_headers = request("/dashboard/api/usage-breakdown/export.csv?" + filtered_query)
+assert "text/csv" in summary_headers.get("Content-Type", ""), summary_headers
+summary_csv_rows = list(csv.reader(io.StringIO(summary_csv_body.decode("utf-8-sig"))))
+assert len(summary_csv_rows) >= 2, summary_csv_rows
+summary_csv_text = "\n".join(",".join(row) for row in summary_csv_rows)
+assert model_a in summary_csv_text and record_a["client_id"] in summary_csv_text, summary_csv_rows
 
 page, _ = request("/usage-breakdown/")
 html = page.decode("utf-8")
-assert "模型用量与费用" in html and "费用趋势" in html and "模型明细" in html and "请求明细" in html, html
-print(f"通过：真实模型调用已记录，/usage-breakdown/ 页面入口、日期与模型筛选、令牌/费用汇总、请求详情及 CSV 导出正常（{model}，{input_tokens}+{output_tokens} tokens，USD {expected_cost:.8f}）。")
+assert "模型用量与费用" in html and "请求明细" in html, html
+print(f"通过：两个客户端完成真实模型调用，按客户端、模型和日期筛选可与请求 ID/令牌/延迟/费用明细对账，汇总及两种 CSV 导出正常（{model_a}/{model_b}，{expected_input}+{expected_output} tokens，USD {expected_cost:.8f}）。")
 PY

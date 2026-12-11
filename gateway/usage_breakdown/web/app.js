@@ -6,13 +6,16 @@
   const fromInput = byID('from');
   const toInput = byID('to');
   const modelInput = byID('model');
+  const clientInput = byID('client');
   const status = byID('load-status');
   const resultArea = byID('results');
   const pageSize = 25;
   const palette = ['#247a69', '#4c97aa', '#758bc0', '#ad80bd', '#cb9064', '#a4a34c', '#d27783', '#5c829e', '#78a88d', '#ba8065'];
   let visibleRequests = [];
+  let breakdownRows = [];
   let requestPage = 0;
   let loading = false;
+  let sort = { key: 'estimated_cost_usd', direction: 'desc' };
 
   const validNumber = (value) => value === null || value === undefined || value === '' ? null : (Number.isFinite(Number(value)) ? Number(value) : null);
   const count = (value) => validNumber(value) ?? 0;
@@ -24,11 +27,11 @@
     value.setUTCDate(value.getUTCDate() - days);
     return value.toISOString().slice(0, 10);
   };
-  const escapeText = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
   function queryString() {
     const params = new URLSearchParams({ from: fromInput.value, to: toInput.value });
     if (modelInput.value) params.set('model', modelInput.value);
+    if (clientInput.value) params.set('client_id', clientInput.value);
     return params.toString();
   }
 
@@ -42,14 +45,21 @@
     return response.json();
   }
 
-  function fillModels(summary, selected) {
-    const names = new Set();
-    for (const row of summary.days || []) if (row.model) names.add(row.model);
-    for (const price of summary.prices || []) if (price.model) names.add(price.model);
-    if (selected) names.add(selected);
-    const sorted = [...names].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    modelInput.replaceChildren(new Option('全部模型', ''), ...sorted.map((name) => new Option(name, name)));
-    modelInput.value = selected;
+  function fillFilters(data) {
+    const selectedModel = modelInput.value;
+    const modelNames = Array.isArray(data.models) ? [...data.models] : [];
+    if (selectedModel && !modelNames.includes(selectedModel)) modelNames.push(selectedModel);
+    modelNames.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    modelInput.replaceChildren(new Option('全部模型', ''), ...modelNames.map((name) => new Option(name, name)));
+    modelInput.value = selectedModel;
+
+    const selectedClient = clientInput.value;
+    const clients = Array.isArray(data.clients) ? [...data.clients] : [];
+    if (selectedClient && !clients.some((client) => client.client_id === selectedClient)) {
+      clients.push({ client_id: selectedClient, client_label: selectedClient });
+    }
+    clientInput.replaceChildren(new Option('全部客户端', ''), ...clients.map((client) => new Option(client.client_label, client.client_id)));
+    clientInput.value = selectedClient;
   }
 
   function aggregate(rows, keys) {
@@ -58,14 +68,10 @@
       const key = keys.map((name) => row[name] || '').join('\u0000');
       let group = groups.get(key);
       if (!group) {
-        group = { date: row.date, model: row.model || '未知模型', provider: row.provider || '', requests: 0, input: null, output: null, cached: null, cost: 0, hasCost: false, unknown: 0, unpriced: 0 };
+        group = { date: row.date, model: row.model || '未知模型', provider: row.provider || '', requests: 0, cost: 0, hasCost: false, unknown: 0, unpriced: 0 };
         groups.set(key, group);
       }
       group.requests += count(row.requests);
-      for (const [source, target] of [['input_tokens', 'input'], ['output_tokens', 'output'], ['cached_input_tokens', 'cached']]) {
-        const value = validNumber(row[source]);
-        if (value !== null) group[target] = (group[target] ?? 0) + value;
-      }
       const cost = validNumber(row.estimated_cost_usd);
       if (cost !== null) { group.cost += cost; group.hasCost = true; }
       group.unknown += count(row.unknown_usage_requests);
@@ -76,37 +82,53 @@
 
   function statusNotes(row) {
     const notes = [];
-    if (row.unknown) notes.push(`${formatCount(row.unknown)} 笔用量未知`);
-    if (row.unpriced) notes.push(`${formatCount(row.unpriced)} 笔价格未设置`);
+    if (count(row.unknown_usage_requests) > 0) notes.push(`${formatCount(row.unknown_usage_requests)} 笔用量未知`);
+    if (count(row.unpriced_requests) > 0) notes.push(`${formatCount(row.unpriced_requests)} 笔价格未设置`);
     return notes;
   }
 
-  function costLabel(row) {
-    if (!row.hasCost) return row.unknown ? '用量未知' : (row.unpriced ? '价格未设置' : '—');
-    return formatUSD(row.cost);
+  function metricCost(summary) {
+    const cost = validNumber(summary.estimated_cost_usd);
+    if (cost !== null) return formatUSD(cost);
+    if (count(summary.unknown_usage_requests) > 0) return '用量未知';
+    if (count(summary.unpriced_requests) > 0) return '价格未设置';
+    return formatUSD(0);
   }
 
-  function renderKPIs(rows) {
-    const totals = aggregate(rows, [] )[0] || { requests: 0, input: null, output: null, cached: null, cost: 0, hasCost: false, unknown: 0, unpriced: 0 };
-    const costCoverageIncomplete = totals.unknown > 0 || totals.unpriced > 0;
-    byID('total-cost').textContent = !rows.length ? 'USD 0.000000' : (totals.hasCost ? formatUSD(totals.cost) : (totals.unknown ? '用量未知' : '价格未设置'));
-    byID('cost-note').textContent = rows.length ? (costCoverageIncomplete ? `部分费用可估算 · ${statusNotes(totals).join(' · ')}` : '范围内费用均可估算') : '所选日期没有记录';
-    byID('total-requests').textContent = formatCount(totals.requests);
-    byID('token-note').textContent = `${formatCount(totals.input)} 输入 · ${formatCount(totals.output)} 输出${totals.unknown ? ` · ${formatCount(totals.unknown)} 笔令牌量不完整` : ''}`;
-    byID('total-tokens').textContent = (count(totals.input) + count(totals.output)).toLocaleString('zh-CN');
-    byID('total-models').textContent = formatCount(new Set(rows.map((row) => row.model)).size);
-    byID('model-note').textContent = rows.length ? `${formatCount(new Set(rows.map((row) => row.provider).filter(Boolean)).size)} 个服务商` : '所选日期没有记录';
+  function renderKPIs(data) {
+    const summary = data.summary || {};
+    const hasRecords = count(summary.requests) > 0;
+    const incomplete = count(summary.unknown_usage_requests) > 0 || count(summary.unpriced_requests) > 0;
+    byID('total-cost').textContent = metricCost(summary);
+    byID('cost-note').textContent = !hasRecords ? '所选条件没有记录' : (incomplete ? `部分费用可估算 · ${statusNotes(summary).join(' · ')}` : '范围内费用均可估算');
+    byID('total-requests').textContent = formatCount(summary.requests);
+    byID('token-note').textContent = `${formatCount(summary.input_tokens)} 输入 · ${formatCount(summary.output_tokens)} 输出${count(summary.unknown_usage_requests) ? ` · ${formatCount(summary.unknown_usage_requests)} 笔用量不完整` : ''}`;
+    byID('total-tokens').textContent = (count(summary.input_tokens) + count(summary.output_tokens)).toLocaleString('zh-CN');
+    const latency = validNumber(summary.average_latency_ms);
+    byID('total-latency').textContent = latency === null ? '—' : `${Math.round(latency).toLocaleString('zh-CN')} ms`;
+    const modelCount = new Set(data.rows.map((row) => row.model).filter(Boolean)).size;
+    const clientCount = new Set(data.rows.map((row) => row.client_id).filter(Boolean)).size;
+    byID('latency-note').textContent = `${formatCount(modelCount)} 个模型 · ${formatCount(clientCount)} 个客户端`;
   }
 
-  function renderTrend(rows) {
+  function renderTrend(requests) {
     const trend = byID('trend');
     const legend = byID('legend');
     trend.replaceChildren();
     legend.replaceChildren();
-    let dates = [];
+    const rows = requests.map((item) => ({
+      date: item.created_at ? new Date(item.created_at).toISOString().slice(0, 10) : '',
+      model: item.model || '未知模型',
+      provider: item.provider || '',
+      requests: 1,
+      estimated_cost_usd: item.estimated_cost_usd,
+      unknown_usage_requests: item.unknown_usage ? 1 : 0,
+      unpriced_requests: item.unpriced ? 1 : 0,
+    })).filter((row) => row.date);
     const cursor = new Date(`${fromInput.value}T00:00:00Z`);
     const end = new Date(`${toInput.value}T00:00:00Z`);
     const sparseDates = (end - cursor) / 86400000 > 366;
+    let dates = [];
     if (sparseDates) {
       dates = [...new Set([fromInput.value, ...rows.map((row) => row.date), toInput.value])].sort();
     } else {
@@ -115,127 +137,197 @@
         cursor.setUTCDate(cursor.getUTCDate() + 1);
       }
     }
-    const models = [...new Set(rows.map((row) => row.model || '未知模型'))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+
+    const models = [...new Set(rows.map((row) => row.model))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
     const byDateModel = new Map();
     const totalsByModel = new Map(aggregate(rows, ['model']).map((row) => [row.model, row]));
     for (const row of rows) {
-      const key = `${row.date}\u0000${row.model || '未知模型'}`;
-      let aggregateRow = byDateModel.get(key);
-      if (!aggregateRow) { aggregateRow = { cost: 0, hasCost: false, unknown: 0, unpriced: 0 }; byDateModel.set(key, aggregateRow); }
+      const key = `${row.date}\u0000${row.model}`;
+      let item = byDateModel.get(key);
+      if (!item) { item = { cost: 0, hasCost: false, unknown: 0, unpriced: 0 }; byDateModel.set(key, item); }
       const cost = validNumber(row.estimated_cost_usd);
-      if (cost !== null) { aggregateRow.cost += cost; aggregateRow.hasCost = true; }
-      aggregateRow.unknown += count(row.unknown_usage_requests);
-      aggregateRow.unpriced += count(row.unpriced_requests);
+      if (cost !== null) { item.cost += cost; item.hasCost = true; }
+      item.unknown += row.unknown_usage_requests;
+      item.unpriced += row.unpriced_requests;
     }
     models.forEach((model, index) => {
-      const color = palette[index % palette.length];
+      const item = totalsByModel.get(model);
       const entry = document.createElement('button');
       entry.type = 'button';
       entry.title = `仅查看 ${model}`;
-      entry.innerHTML = `<span class="swatch" style="background:${color}"></span>${escapeText(model)} <span class="legend-amount">${escapeText(costLabel(totalsByModel.get(model)))}</span>`;
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = palette[index % palette.length];
+      const label = document.createElement('span');
+      label.textContent = model;
+      const amount = document.createElement('span');
+      amount.className = 'legend-amount';
+      amount.textContent = item.hasCost ? formatUSD(item.cost) : (item.unknown ? '用量未知' : '价格未设置');
+      entry.append(swatch, label, amount);
       entry.addEventListener('click', () => { if (!loading) { modelInput.value = model; load(); } });
       legend.append(entry);
     });
-    byID('trend-note').textContent = (sparseDates ? '日期跨度超过一年，图表覆盖完整范围，仅显示有调用的日期及范围首尾，相邻柱形不代表连续日期。' : '') + (rows.reduce((sum, row) => sum + count(row.unknown_usage_requests) + count(row.unpriced_requests), 0)
-      ? '存在未知用量或未设置单价的调用，图中仅汇总可估算费用。缺少可估算费用的日期与模型不会显示为零。'
+    byID('trend-note').textContent = (sparseDates ? '日期跨度超过一年，图表仅显示有调用的日期及范围首尾。' : '') + (rows.some((row) => row.unknown_usage_requests || row.unpriced_requests)
+      ? '图表仅汇总可估算费用，未知用量或未设置单价的调用不计入费用。'
       : '图表按日汇总可估算费用；没有调用的日期以零显示。');
 
     if (!rows.length) {
-      trend.innerHTML = '<div class="empty-state">所选日期和模型没有调用记录。<br>试试其他日期范围，或完成一次真实网关调用。</div>';
+      trend.innerHTML = '<div class="empty-state">所选条件没有调用记录。<br>试试其他日期范围，或完成一次真实网关调用。</div>';
       return;
     }
-    if (!models.length) { trend.innerHTML = '<div class="empty-state">所选范围暂无模型记录。</div>'; return; }
 
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    const W = Math.max(560, trend.clientWidth - 40, dates.length * 18 + 86);
-    const H = 250;
+    const width = Math.max(560, trend.clientWidth - 40, dates.length * 18 + 86);
+    const height = 250;
     const left = 55; const right = 12; const top = 16; const bottom = 43;
-    const plotH = H - top - bottom;
-    const max = Math.max(0, ...dates.map((date) => models.reduce((sum, model) => sum + (byDateModel.get(`${date}\u0000${model}`)?.cost || 0), 0)));
-    const axisMax = max > 0 ? max * 1.12 : 1;
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.style.minWidth = `${W}px`;
+    const plotHeight = height - top - bottom;
+    const maximum = Math.max(0, ...dates.map((date) => models.reduce((sum, model) => sum + (byDateModel.get(`${date}\u0000${model}`)?.cost || 0), 0)));
+    const axisMaximum = maximum > 0 ? maximum * 1.12 : 1;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.style.minWidth = `${width}px`;
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', `所选日期内 ${models.length} 个模型的逐日估算费用趋势`);
 
     for (let i = 0; i <= 4; i += 1) {
-      const y = top + plotH * i / 4;
+      const y = top + plotHeight * i / 4;
       const line = document.createElementNS(ns, 'line');
-      line.setAttribute('x1', String(left)); line.setAttribute('x2', String(W - right)); line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y)); line.setAttribute('class', 'grid-line'); svg.append(line);
+      line.setAttribute('x1', String(left)); line.setAttribute('x2', String(width - right)); line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y)); line.setAttribute('class', 'grid-line'); svg.append(line);
       const value = document.createElementNS(ns, 'text');
       value.setAttribute('x', String(left - 8)); value.setAttribute('y', String(y + 3)); value.setAttribute('text-anchor', 'end');
-      value.textContent = max > 0 ? (axisMax * (1 - i / 4)).toPrecision(2).replace(/\.0(?=e|$)/, '') : '0'; svg.append(value);
+      value.textContent = maximum > 0 ? (axisMaximum * (1 - i / 4)).toPrecision(2).replace(/\.0(?=e|$)/, '') : '0'; svg.append(value);
     }
-    const step = (W - left - right) / dates.length;
-    const barW = Math.max(3, Math.min(18, step * .58));
+    const step = (width - left - right) / dates.length;
+    const barWidth = Math.max(3, Math.min(18, step * .58));
     const labelEvery = Math.max(1, Math.ceil(dates.length / 12));
     dates.forEach((date, dateIndex) => {
-      const x = left + step * dateIndex + (step - barW) / 2;
+      const x = left + step * dateIndex + (step - barWidth) / 2;
       let stacked = 0;
       let missing = false;
-      const missingParts = [];
       models.forEach((model, modelIndex) => {
         const item = byDateModel.get(`${date}\u0000${model}`);
         if (!item) return;
         if (item.hasCost && item.cost > 0) {
-          const height = Math.max(1, item.cost / axisMax * plotH);
+          const barHeight = Math.max(1, item.cost / axisMaximum * plotHeight);
           const bar = document.createElementNS(ns, 'rect');
-          bar.setAttribute('x', String(x)); bar.setAttribute('y', String(top + plotH - (stacked + height))); bar.setAttribute('width', String(barW)); bar.setAttribute('height', String(height)); bar.setAttribute('rx', '2'); bar.setAttribute('fill', palette[modelIndex % palette.length]); bar.setAttribute('class', 'cost-bar');
-          bar.setAttribute('tabindex', '0'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${date}，${model}，${formatUSD(item.cost)}${item.unknown ? `，${item.unknown} 笔用量未知` : ''}${item.unpriced ? `，${item.unpriced} 笔价格未设置` : ''}`);
+          bar.setAttribute('x', String(x)); bar.setAttribute('y', String(top + plotHeight - (stacked + barHeight))); bar.setAttribute('width', String(barWidth)); bar.setAttribute('height', String(barHeight)); bar.setAttribute('rx', '2'); bar.setAttribute('fill', palette[modelIndex % palette.length]); bar.setAttribute('class', 'cost-bar');
           const title = document.createElementNS(ns, 'title');
-          title.textContent = `${date} · ${model} · ${formatUSD(item.cost)}${item.unknown ? ` · ${item.unknown} 笔用量未知` : ''}${item.unpriced ? ` · ${item.unpriced} 笔价格未设置` : ''}`;
-          bar.append(title);
-          svg.append(bar); stacked += height;
+          title.textContent = `${date} · ${model} · ${formatUSD(item.cost)}`;
+          bar.append(title); svg.append(bar); stacked += barHeight;
         }
-        if (!item.hasCost && (item.unknown || item.unpriced)) { missing = true; missingParts.push(`${model}：${item.unknown ? `${item.unknown} 笔用量未知` : ''}${item.unpriced ? `${item.unknown ? '，' : ''}${item.unpriced} 笔价格未设置` : ''}`); }
+        if (!item.hasCost && (item.unknown || item.unpriced)) missing = true;
       });
       if (missing) {
         const marker = document.createElementNS(ns, 'circle');
-        marker.setAttribute('cx', String(x + barW / 2)); marker.setAttribute('cy', String(top + plotH - stacked - (stacked > 0 ? 6 : 0))); marker.setAttribute('r', '3'); marker.setAttribute('fill', '#d99a35');
+        marker.setAttribute('cx', String(x + barWidth / 2)); marker.setAttribute('cy', String(top + plotHeight - stacked - (stacked > 0 ? 6 : 0))); marker.setAttribute('r', '3'); marker.setAttribute('fill', '#d99a35');
         const title = document.createElementNS(ns, 'title');
-        title.textContent = `${date} · 未估算费用：${missingParts.join('；')}`;
+        title.textContent = `${date} · 存在未估算费用的调用`;
         marker.append(title); svg.append(marker);
       }
       if (dateIndex % labelEvery === 0 || dateIndex === dates.length - 1) {
-        const label = document.createElementNS(ns, 'text'); label.setAttribute('x', String(x + barW / 2)); label.setAttribute('y', String(H - 18)); label.setAttribute('text-anchor', 'middle');
+        const label = document.createElementNS(ns, 'text'); label.setAttribute('x', String(x + barWidth / 2)); label.setAttribute('y', String(height - 18)); label.setAttribute('text-anchor', 'middle');
         label.textContent = date.slice(5); svg.append(label);
       }
     });
     trend.append(svg);
   }
 
-  function setModelFilterButton(name) {
+  function filterTo(clientID, model) {
+    if (loading) return;
+    clientInput.value = clientID || '';
+    modelInput.value = model || '';
+    load();
+  }
+
+  function makeFilterButton(label, title, onClick) {
     const button = document.createElement('button');
-    button.type = 'button'; button.className = 'model-name'; button.textContent = name;
-    button.title = `筛选模型：${name}`;
-    button.addEventListener('click', () => { if (!loading) { modelInput.value = name; load(); } });
+    button.type = 'button';
+    button.className = 'model-name';
+    button.textContent = label;
+    button.title = title;
+    button.addEventListener('click', onClick);
     return button;
   }
 
-  function renderModels(rows) {
+  function compareRows(left, right, key) {
+    const a = left[key];
+    const b = right[key];
+    if (a === null || a === undefined) return b === null || b === undefined ? 0 : 1;
+    if (b === null || b === undefined) return -1;
+    if (typeof a === 'string') return a.localeCompare(b, 'zh-CN');
+    return a - b;
+  }
+
+  function renderBreakdownRows() {
     const body = byID('models-body');
     body.replaceChildren();
-    const summary = aggregate(rows, ['model', 'provider']).sort((a, b) => (b.hasCost ? b.cost : -1) - (a.hasCost ? a.cost : -1) || a.model.localeCompare(b.model, 'zh-CN') || a.provider.localeCompare(b.provider, 'zh-CN'));
-    if (!summary.length) {
-      body.innerHTML = '<tr><td colspan="7"><div class="empty-state">所选日期和模型没有调用记录。</div></td></tr>';
+    const rows = [...breakdownRows].sort((a, b) => {
+      const order = compareRows(a, b, sort.key);
+      if (order !== 0) return order * (sort.direction === 'asc' ? 1 : -1);
+      return a.model.localeCompare(b.model, 'zh-CN') || a.client_label.localeCompare(b.client_label, 'zh-CN');
+    });
+    for (const header of document.querySelectorAll('[data-sort]')) {
+      const active = header.dataset.sort === sort.key;
+      header.setAttribute('aria-sort', active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none');
+      header.querySelector('button').textContent = `${header.dataset.label}${active ? (sort.direction === 'asc' ? ' ↑' : ' ↓') : ''}`;
+    }
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="9"><div class="empty-state">所选条件没有调用记录。</div></td></tr>';
       return;
     }
-    for (const item of summary) {
+    for (const item of rows) {
       const row = document.createElement('tr');
+      const clientCell = document.createElement('td');
+      clientCell.append(makeFilterButton(item.client_label, `筛选客户端：${item.client_label}`, () => filterTo(item.client_id, modelInput.value)));
+      const clientID = document.createElement('span');
+      clientID.className = 'provider';
+      clientID.textContent = item.client_id;
+      clientCell.append(clientID);
+      row.append(clientCell);
+
       const modelCell = document.createElement('td');
-      modelCell.append(setModelFilterButton(item.model));
-      if (item.provider) { const provider = document.createElement('span'); provider.className = 'provider'; provider.textContent = item.provider; modelCell.append(provider); }
-      row.append(modelCell);
-      for (const value of [formatCount(item.requests), item.input === null ? '—' : formatCount(item.input), item.output === null ? '—' : formatCount(item.output), item.cached === null ? '—' : formatCount(item.cached)]) {
-        const cell = document.createElement('td'); cell.className = 'number'; cell.textContent = value; row.append(cell);
+      modelCell.append(makeFilterButton(item.model || '未知模型', `筛选模型：${item.model}`, () => filterTo(clientInput.value, item.model)));
+      if (item.provider) {
+        const provider = document.createElement('span');
+        provider.className = 'provider';
+        provider.textContent = item.provider;
+        modelCell.append(provider);
       }
-      const costCell = document.createElement('td'); costCell.className = 'number cost'; costCell.textContent = costLabel(item); row.append(costCell);
+      row.append(modelCell);
+      for (const value of [formatCount(item.requests), item.input_tokens === null ? '—' : formatCount(item.input_tokens), item.output_tokens === null ? '—' : formatCount(item.output_tokens)]) {
+        const cell = document.createElement('td');
+        cell.className = 'number';
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const latencyCell = document.createElement('td');
+      latencyCell.className = 'number';
+      latencyCell.textContent = validNumber(item.average_latency_ms) === null ? '—' : `${Math.round(item.average_latency_ms).toLocaleString('zh-CN')} ms`;
+      row.append(latencyCell);
+      const costCell = document.createElement('td');
+      costCell.className = 'number cost';
+      costCell.textContent = validNumber(item.estimated_cost_usd) === null
+        ? (item.unknown_usage_requests ? '用量未知' : (item.unpriced_requests ? '价格未设置' : '—'))
+        : formatUSD(item.estimated_cost_usd);
+      row.append(costCell);
       const noteCell = document.createElement('td');
       const notes = statusNotes(item);
-      if (notes.length) { const badge = document.createElement('span'); badge.className = 'badge warning'; badge.textContent = notes.join(' · '); noteCell.append(badge); }
-      else { const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = '完整'; noteCell.append(badge); }
+      const badge = document.createElement('span');
+      badge.className = `badge${notes.length ? ' warning' : ''}`;
+      badge.textContent = notes.length ? notes.join(' · ') : '完整';
+      noteCell.append(badge);
       row.append(noteCell);
+      const actionCell = document.createElement('td');
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'text-button';
+      action.textContent = '查看请求';
+      action.addEventListener('click', () => {
+        filterTo(item.client_id, item.model);
+        byID('requests-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      actionCell.append(action);
+      row.append(actionCell);
       body.append(row);
     }
   }
@@ -252,7 +344,7 @@
     byID('previous-page').disabled = requestPage === 0;
     byID('next-page').disabled = requestPage >= pages - 1;
     if (!visibleRequests.length) {
-      body.innerHTML = '<tr><td colspan="7"><div class="empty-state">所选日期和模型没有请求记录。</div></td></tr>';
+      body.innerHTML = '<tr><td colspan="9"><div class="empty-state">所选条件没有请求记录。</div></td></tr>';
       return;
     }
     const slice = visibleRequests.slice(requestPage * pageSize, (requestPage + 1) * pageSize);
@@ -262,64 +354,86 @@
       const dateCell = document.createElement('td');
       dateCell.textContent = date && Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { timeZone: 'UTC', hour12: false }) : '时间未知';
       row.append(dateCell);
+      const clientCell = document.createElement('td');
+      clientCell.textContent = item.client_label || '未知客户端';
+      row.append(clientCell);
       const modelCell = document.createElement('td');
-      modelCell.append(setModelFilterButton(item.model || '未知模型'));
-      if (item.provider) { const provider = document.createElement('span'); provider.className = 'provider'; provider.textContent = item.provider; modelCell.append(provider); }
+      modelCell.append(makeFilterButton(item.model || '未知模型', `筛选模型：${item.model}`, () => filterTo(clientInput.value, item.model)));
+      if (item.provider) {
+        const provider = document.createElement('span');
+        provider.className = 'provider';
+        provider.textContent = item.provider;
+        modelCell.append(provider);
+      }
       row.append(modelCell);
       const statusCell = document.createElement('td');
       const failed = item.status === 'failed' || Number(item.status_code) >= 400;
-      const badge = document.createElement('span'); badge.className = `badge${failed ? ' failed' : ''}`;
+      const badge = document.createElement('span');
+      badge.className = `badge${failed ? ' failed' : ''}`;
       badge.textContent = item.status === 'completed' ? `已完成${item.status_code ? ` · ${item.status_code}` : ''}` : item.status === 'failed' ? `失败${item.status_code ? ` · ${item.status_code}` : ''}` : item.status_code ? `${item.status_code}` : '已记录';
-      statusCell.append(badge); row.append(statusCell);
-      const usage = item.usage || {};
-      const input = validNumber(usage.input_tokens); const output = validNumber(usage.output_tokens);
-      for (const value of [input === null ? '未知' : formatCount(input), output === null ? '未知' : formatCount(output)]) { const cell = document.createElement('td'); cell.className = 'number'; cell.textContent = value; row.append(cell); }
-      const costCell = document.createElement('td'); costCell.className = 'number cost'; costCell.textContent = item.estimated_cost_usd !== null && item.estimated_cost_usd !== undefined ? formatUSD(item.estimated_cost_usd) : (item.unknown_usage ? '用量未知' : (item.unpriced ? '价格未设置' : '—')); row.append(costCell);
-      const idCell = document.createElement('td'); idCell.className = 'request-id'; idCell.title = item.id || ''; idCell.textContent = item.id || '—'; row.append(idCell);
+      statusCell.append(badge);
+      row.append(statusCell);
+      for (const value of [item.input_tokens, item.output_tokens]) {
+        const cell = document.createElement('td');
+        cell.className = 'number';
+        cell.textContent = value === null || value === undefined ? '未知' : formatCount(value);
+        row.append(cell);
+      }
+      const latencyCell = document.createElement('td');
+      latencyCell.className = 'number';
+      latencyCell.textContent = validNumber(item.latency_ms) === null ? '—' : `${formatCount(item.latency_ms)} ms`;
+      row.append(latencyCell);
+      const costCell = document.createElement('td');
+      costCell.className = 'number cost';
+      costCell.textContent = validNumber(item.estimated_cost_usd) !== null ? formatUSD(item.estimated_cost_usd) : (item.unknown_usage ? '用量未知' : (item.unpriced ? '价格未设置' : '—'));
+      row.append(costCell);
+      const idCell = document.createElement('td');
+      const link = document.createElement('a');
+      link.className = 'request-id';
+      link.href = `/dashboard/?request_id=${encodeURIComponent(item.id)}#requests`;
+      link.title = `在仪表盘中查看请求 ${item.id}`;
+      link.textContent = item.id || '—';
+      idCell.append(link);
+      row.append(idCell);
       body.append(row);
     }
   }
 
   function updateExportLinks() {
     const query = queryString();
-    byID('summary-export').href = `/dashboard/api/usage-costs/export.csv?${query}`;
-    byID('requests-export').href = `/dashboard/api/usage-costs/requests/export.csv?${query}`;
+    byID('summary-export').href = `/dashboard/api/usage-breakdown/export.csv?${query}`;
+    byID('requests-export').href = `/dashboard/api/usage-breakdown/requests/export.csv?${query}`;
   }
 
   async function load() {
     if (!fromInput.value || !toInput.value || fromInput.value > toInput.value) {
-      status.textContent = '请选择有效的日期范围，开始日期不能晚于结束日期。'; status.classList.add('error'); return;
+      status.textContent = '请选择有效的日期范围，开始日期不能晚于结束日期。';
+      status.classList.add('error');
+      return;
     }
     if (loading) return;
     loading = true;
     for (const control of filters.elements) control.disabled = true;
-    status.textContent = '正在读取网关调用记录…'; status.classList.remove('error');
+    status.textContent = '正在读取网关调用记录…';
+    status.classList.remove('error');
     try {
-      const query = queryString();
-      const summaryQuery = new URLSearchParams(query);
-      summaryQuery.delete('model');
-      const selected = modelInput.value;
-      const [summary, requestBody] = await Promise.all([
-        getJSON(`/dashboard/api/usage-costs?${summaryQuery}`),
-        getJSON(`/dashboard/api/usage-costs/requests?${query}`),
-      ]);
-      fillModels(summary, selected);
-      const allRows = Array.isArray(summary.days) ? summary.days : [];
-      const rows = selected ? allRows.filter((row) => row.model === selected) : allRows;
-      const requests = Array.isArray(requestBody.requests) ? requestBody.requests : [];
+      const data = await getJSON(`/dashboard/api/usage-breakdown?${queryString()}`);
+      fillFilters(data);
+      breakdownRows = Array.isArray(data.rows) ? data.rows : [];
+      visibleRequests = Array.isArray(data.requests) ? data.requests : [];
       resultArea.hidden = false;
-      renderKPIs(rows);
-      renderTrend(rows);
-      renderModels(rows);
-      visibleRequests = requests;
+      renderKPIs(data);
+      renderTrend(visibleRequests);
+      renderBreakdownRows();
       requestPage = 0;
       renderRequestPage();
-      byID('pricing-basis').textContent = summary.pricing_basis || '费用为估算值，按每千令牌单价计算。未知用量与未配置单价的调用不会估算费用。';
+      byID('pricing-basis').textContent = data.pricing_basis || '费用按当前保存的模型单价估算。未知用量或未设置单价的调用不会估算费用。';
       updateExportLinks();
-      status.textContent = `已加载 ${formatCount(requests.length)} 条请求，统计时间为 UTC。`;
+      status.textContent = `已加载 ${formatCount(visibleRequests.length)} 条请求，统计时间为 UTC。`;
     } catch (error) {
-      status.textContent = error.message || '无法读取用量记录，请稍后重试。'; status.classList.add('error');
-      if (!resultArea.hidden) { byID('trend-note').textContent = '刷新失败，当前显示的是上一次成功加载的数据。'; }
+      status.textContent = error.message || '无法读取用量记录，请稍后重试。';
+      status.classList.add('error');
+      if (!resultArea.hidden) byID('trend-note').textContent = '刷新失败，当前显示的是上一次成功加载的数据。';
     } finally {
       loading = false;
       for (const control of filters.elements) control.disabled = false;
@@ -336,11 +450,25 @@
       load();
     });
   }
+  for (const header of document.querySelectorAll('[data-sort]')) {
+    header.querySelector('button').addEventListener('click', () => {
+      if (sort.key === header.dataset.sort) sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
+      else {
+        sort.key = header.dataset.sort;
+        sort.direction = header.dataset.sort === 'estimated_cost_usd' ? 'desc' : 'asc';
+      }
+      renderBreakdownRows();
+    });
+  }
   byID('previous-page').addEventListener('click', () => { requestPage -= 1; renderRequestPage(); });
   byID('next-page').addEventListener('click', () => { requestPage += 1; renderRequestPage(); });
 
-  toInput.max = todayUTC();
-  fromInput.value = `${todayUTC().slice(0, 7)}-01`;
-  toInput.value = todayUTC();
+  const params = new URLSearchParams(window.location.search);
+  const today = todayUTC();
+  toInput.max = today;
+  fromInput.value = params.get('from') || `${today.slice(0, 7)}-01`;
+  toInput.value = params.get('to') || today;
+  modelInput.value = params.get('model') || '';
+  clientInput.value = params.get('client_id') || '';
   load();
 })();

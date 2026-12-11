@@ -27,6 +27,7 @@ func main() {
 		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件]")
 		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。调试台支持上传录音并试听原音、复制转写文本或下载 TXT。")
 		fmt.Fprintln(flag.CommandLine.Output(), "聊天请求的 model 可填写已配置的模型别名或已启用的模型友好别名，网关会映射到上游实际模型。")
+		fmt.Fprintln(flag.CommandLine.Output(), "打开仪表盘顶部的“用量与费用”，可按 API 客户端、日期和模型筛选请求次数、令牌、平均延迟与估算费用，并查看请求详情或导出 CSV。")
 		fmt.Fprintln(flag.CommandLine.Output(), "转写接口 POST /v1/audio/transcriptions 接收 multipart 字段 file、model 和可选的 language，model 使用配置中的模型别名并映射到上游模型。")
 		fmt.Fprintln(flag.CommandLine.Output(), "网关沿用服务商地址和认证，成功时返回含 text 字段的 JSON；单个录音上限为 25 MiB，当前仅支持上述已验证的转写字段。")
 		printFlagDefaults(flag.CommandLine)

@@ -4,6 +4,7 @@ const modelCount = document.querySelector('#model-count');
 const requestsBody = document.querySelector('#requests-body');
 const requestCount = document.querySelector('#request-count');
 const requestRange = document.querySelector('#request-range');
+const linkedRequestID = new URLSearchParams(window.location.search).get('request_id');
 const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
 const response = document.querySelector('#response');
@@ -202,6 +203,8 @@ let modelPresets = [];
 let selectedChatPresetName = localStorage.getItem('dashboard.selectedModelPreset') || '';
 let expandedRequest = null;
 let requestsCache = [];
+let linkedRequestLookupStarted = false;
+let linkedRequestFocused = false;
 const requestReplayStates = new Map();
 let providerHealth = null;
 let savedConversations = [];
@@ -2590,6 +2593,7 @@ function renderRequests(items) {
 
   for (const request of items) {
     const row = element('tr');
+    if (linkedRequestID && String(request.id) === linkedRequestID) row.id = `request-${linkedRequestID}`;
     const createdAt = request.created_at || request.time;
     const date = createdAt ? new Date(createdAt) : null;
     row.append(element('td', 'request-time', date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—'));
@@ -2633,8 +2637,32 @@ async function loadRequests() {
     const result = await fetch(`/api/requests?${query}`, { headers: { Accept: 'application/json' } });
     if (!result.ok) throw new Error(`Request history returned ${result.status}`);
     const payload = await result.json();
-    requestsCache = Array.isArray(payload.requests) ? payload.requests : [];
+    const requests = Array.isArray(payload.requests) ? payload.requests : [];
+    if (linkedRequestID && !requests.some((request) => String(request.id) === linkedRequestID) && !linkedRequestLookupStarted) {
+      linkedRequestLookupStarted = true;
+      try {
+        const detail = await fetch(`/api/requests/${encodeURIComponent(linkedRequestID)}`, { headers: { Accept: 'application/json' } });
+        if (detail.ok) {
+          const detailPayload = await detail.json();
+          const linkedRequest = detailPayload.request;
+          if (linkedRequest && String(linkedRequest.id) === linkedRequestID) requests.push(linkedRequest);
+        }
+      } catch {
+        // Keep the current request history visible when the linked record is unavailable.
+      }
+    }
+    if (linkedRequestID && requests.some((request) => String(request.id) === linkedRequestID)) {
+      expandedRequest = linkedRequestID;
+    }
+    requestsCache = requests;
     renderRequests(requestsCache);
+    if (linkedRequestID && !linkedRequestFocused) {
+      const linkedRow = document.getElementById(`request-${linkedRequestID}`);
+      if (linkedRow) {
+        linkedRow.scrollIntoView({ block: 'center' });
+        linkedRequestFocused = true;
+      }
+    }
     document.querySelector('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
     return requestsCache;
   } catch (error) {

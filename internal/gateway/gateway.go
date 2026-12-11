@@ -284,6 +284,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		requestCostEstimatorPage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
+	case r.URL.Path == "/dashboard/api/usage-breakdown" && r.Method == http.MethodGet:
+		g.handleUsageBreakdown(w, r)
+	case r.URL.Path == "/dashboard/api/usage-breakdown/export.csv" && r.Method == http.MethodGet:
+		g.handleUsageBreakdownExport(w, r)
+	case r.URL.Path == "/dashboard/api/usage-breakdown/requests/export.csv" && r.Method == http.MethodGet:
+		g.handleUsageBreakdownRequestsExport(w, r)
 	case r.URL.Path == "/dashboard/api/usage-trends" || r.URL.Path == "/dashboard/api/usage-trends/export.csv":
 		g.usageDashboard.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/project-usage":
@@ -1365,8 +1371,40 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.RUnlock()
 	if found == nil {
-		http.NotFound(w, r)
-		return
+		stored, ok := g.usageCosts.RequestByID(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		record := RequestRecord{
+			ID: stored.ID, CreatedAt: stored.CreatedAt, Project: stored.Project,
+			Model: stored.Model, Provider: stored.Provider,
+			EstimatedCostUSD: stored.EstimatedCostUSD,
+			StatusCode:       stored.StatusCode, Status: stored.Status,
+		}
+		if stored.LatencyMS != nil {
+			record.LatencyMS = *stored.LatencyMS
+		}
+		if stored.Usage != nil {
+			record.Usage = &Usage{}
+			if stored.Usage.InputTokens != nil {
+				record.Usage.PromptTokens = int(*stored.Usage.InputTokens)
+				record.Usage.inputKnown = true
+			}
+			if stored.Usage.OutputTokens != nil {
+				record.Usage.CompletionTokens = int(*stored.Usage.OutputTokens)
+				record.Usage.outputKnown = true
+			}
+			if stored.Usage.TotalTokens != nil {
+				record.Usage.TotalTokens = int(*stored.Usage.TotalTokens)
+				record.Usage.totalKnown = true
+			}
+			if stored.Usage.CachedInputTokens != nil {
+				cached := int(*stored.Usage.CachedInputTokens)
+				record.Usage.CachedTokens = &cached
+			}
+		}
+		found = &record
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"request":        found,
@@ -1375,6 +1413,57 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 const usagePricingBasis = "所有费用均以 USD 估算，按当前保存的每千令牌单价回算所选日期；缓存输入单价未填写时按普通输入单价计算。上游未返回缓存令牌数时，已知输入令牌按普通输入单价估算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。"
+
+func (g *Gateway) usageBreakdown(r *http.Request) (usage_costs.Breakdown, error) {
+	return g.usageCosts.UsageBreakdown(
+		r.URL.Query().Get("from"),
+		r.URL.Query().Get("to"),
+		r.URL.Query().Get("model"),
+		r.URL.Query().Get("client_id"),
+	)
+}
+
+func (g *Gateway) handleUsageBreakdown(w http.ResponseWriter, r *http.Request) {
+	result, err := g.usageBreakdown(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "筛选条件无效，请检查日期范围和客户端标识。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"summary":       result.Summary,
+		"models":        result.Models,
+		"clients":       result.Clients,
+		"rows":          result.Rows,
+		"requests":      result.Requests,
+		"pricing_basis": usagePricingBasis,
+	})
+}
+
+func (g *Gateway) handleUsageBreakdownExport(w http.ResponseWriter, r *http.Request) {
+	result, err := g.usageBreakdown(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "筛选条件无效，请检查日期范围和客户端标识。"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-breakdown.csv"; filename*=UTF-8''`+url.PathEscape("客户端用量汇总.csv"))
+	if err := usage_costs.WriteBreakdownCSV(w, result.Rows); err != nil {
+		log.Printf("write usage breakdown CSV: %v", err)
+	}
+}
+
+func (g *Gateway) handleUsageBreakdownRequestsExport(w http.ResponseWriter, r *http.Request) {
+	result, err := g.usageBreakdown(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "筛选条件无效，请检查日期范围和客户端标识。"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-breakdown-requests.csv"; filename*=UTF-8''`+url.PathEscape("客户端用量请求明细.csv"))
+	if err := usage_costs.WriteBreakdownRequestCSV(w, result.Requests); err != nil {
+		log.Printf("write usage breakdown request CSV: %v", err)
+	}
+}
 
 func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
