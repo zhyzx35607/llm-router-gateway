@@ -49,10 +49,12 @@ func TestChatRequestsUseMatchingRuleAndKeepRequestedModelWhenUnmatched(t *testin
 	defer server.Close()
 
 	for _, call := range []struct {
-		task  string
-		model string
+		task         string
+		model        string
+		previewModel string
 	}{
-		{task: "coding", model: "code"},
+		{task: "coding", model: "code", previewModel: "code"},
+		// Unmatched previews leave model selection to the normal gateway routing.
 		{task: "chat", model: "default"},
 	} {
 		previewResponse, err := http.Post(server.URL+"/dashboard/api/routing-rules/preview", "application/json", strings.NewReader(`{"model":"default","task":"`+call.task+`","context_length":20}`))
@@ -65,8 +67,8 @@ func TestChatRequestsUseMatchingRuleAndKeepRequestedModelWhenUnmatched(t *testin
 		}
 		decodeErr := json.NewDecoder(previewResponse.Body).Decode(&preview)
 		previewResponse.Body.Close()
-		if decodeErr != nil || previewResponse.StatusCode != http.StatusOK || preview.SelectedModel != call.model || preview.Matched != (call.task == "coding") {
-			t.Fatalf("preview status %d result %+v error %v", previewResponse.StatusCode, preview, decodeErr)
+		if decodeErr != nil || previewResponse.StatusCode != http.StatusOK || preview.SelectedModel != call.previewModel || preview.Matched != (call.task == "coding") {
+			t.Fatalf("task %q: preview status %d result %+v error %v; want matched %t selected model %q", call.task, previewResponse.StatusCode, preview, decodeErr, call.task == "coding", call.previewModel)
 		}
 
 		body := `{"model":"default","task_tag":"` + call.task + `","messages":[{"role":"user","content":"hello"}]}`
@@ -79,7 +81,7 @@ func TestChatRequestsUseMatchingRuleAndKeepRequestedModelWhenUnmatched(t *testin
 			t.Fatalf("chat request returned %s", response.Status)
 		}
 		if selectedModel := response.Header.Get("X-LLM-Router-Model"); selectedModel != call.model {
-			t.Fatalf("chat selected model %q, want preview model %q", selectedModel, call.model)
+			t.Fatalf("chat selected model %q, want %q", selectedModel, call.model)
 		}
 	}
 
