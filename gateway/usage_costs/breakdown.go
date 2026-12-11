@@ -225,16 +225,23 @@ func (s *Store) UsageBreakdown(from, to, model, clientID string) (Breakdown, err
 		})
 	}
 	sort.Slice(result.Rows, func(i, j int) bool {
-		if result.Rows[i].EstimatedCostUSD != nil && result.Rows[j].EstimatedCostUSD != nil && *result.Rows[i].EstimatedCostUSD != *result.Rows[j].EstimatedCostUSD {
-			return *result.Rows[i].EstimatedCostUSD > *result.Rows[j].EstimatedCostUSD
+		left, right := result.Rows[i], result.Rows[j]
+		if (left.EstimatedCostUSD != nil) != (right.EstimatedCostUSD != nil) {
+			return left.EstimatedCostUSD != nil
 		}
-		if result.Rows[i].ClientLabel != result.Rows[j].ClientLabel {
-			return result.Rows[i].ClientLabel < result.Rows[j].ClientLabel
+		if left.EstimatedCostUSD != nil && *left.EstimatedCostUSD != *right.EstimatedCostUSD {
+			return *left.EstimatedCostUSD > *right.EstimatedCostUSD
 		}
-		if result.Rows[i].Model != result.Rows[j].Model {
-			return result.Rows[i].Model < result.Rows[j].Model
+		if left.ClientLabel != right.ClientLabel {
+			return left.ClientLabel < right.ClientLabel
 		}
-		return result.Rows[i].Provider < result.Rows[j].Provider
+		if left.ClientID != right.ClientID {
+			return left.ClientID < right.ClientID
+		}
+		if left.Model != right.Model {
+			return left.Model < right.Model
+		}
+		return left.Provider < right.Provider
 	})
 	sort.SliceStable(matchedRequests, func(i, j int) bool {
 		return matchedRequests[i].created.After(matchedRequests[j].created)

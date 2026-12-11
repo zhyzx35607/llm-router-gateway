@@ -36,6 +36,14 @@ func TestUsageBreakdownPreservesUnknownCostsAndClientIdentity(t *testing.T) {
 		metrics.EstimatedCostUSD == nil || math.Abs(*metrics.EstimatedCostUSD-0.0014) > 1e-12 {
 		t.Fatalf("partial totals or missing-value counts are incorrect: %+v", metrics)
 	}
+	seenUnpriced := false
+	for _, row := range report.Rows {
+		if row.EstimatedCostUSD == nil {
+			seenUnpriced = true
+		} else if seenUnpriced {
+			t.Fatalf("known-cost rows must precede rows with unknown cost: %+v", report.Rows)
+		}
+	}
 	for _, identity := range []struct {
 		clientID, requestID string
 		unknown, unpriced   bool

@@ -102,8 +102,11 @@
     byID('total-cost').textContent = metricCost(summary);
     byID('cost-note').textContent = !hasRecords ? '所选条件没有记录' : (incomplete ? `部分费用可估算 · ${statusNotes(summary).join(' · ')}` : '范围内费用均可估算');
     byID('total-requests').textContent = formatCount(summary.requests);
-    byID('token-note').textContent = `${formatCount(summary.input_tokens)} 输入 · ${formatCount(summary.output_tokens)} 输出${count(summary.unknown_usage_requests) ? ` · ${formatCount(summary.unknown_usage_requests)} 笔用量不完整` : ''}`;
-    byID('total-tokens').textContent = (count(summary.input_tokens) + count(summary.output_tokens)).toLocaleString('zh-CN');
+    const inputTokens = validNumber(summary.input_tokens);
+    const outputTokens = validNumber(summary.output_tokens);
+    const knownTokenTotal = (inputTokens ?? 0) + (outputTokens ?? 0);
+    byID('token-note').textContent = `${inputTokens === null ? '—' : formatCount(inputTokens)} 输入 · ${outputTokens === null ? '—' : formatCount(outputTokens)} 输出${count(summary.unknown_usage_requests) ? ` · ${formatCount(summary.unknown_usage_requests)} 笔用量不完整` : ''}`;
+    byID('total-tokens').textContent = inputTokens === null && outputTokens === null ? '—' : knownTokenTotal.toLocaleString('zh-CN');
     const latency = validNumber(summary.average_latency_ms);
     byID('total-latency').textContent = latency === null ? '—' : `${Math.round(latency).toLocaleString('zh-CN')} ms`;
     const modelCount = new Set(data.rows.map((row) => row.model).filter(Boolean)).size;
@@ -262,9 +265,14 @@
     const body = byID('models-body');
     body.replaceChildren();
     const rows = [...breakdownRows].sort((a, b) => {
-      const order = compareRows(a, b, sort.key);
-      if (order !== 0) return order * (sort.direction === 'asc' ? 1 : -1);
-      return a.model.localeCompare(b.model, 'zh-CN') || a.client_label.localeCompare(b.client_label, 'zh-CN');
+      const leftMissing = a[sort.key] === null || a[sort.key] === undefined;
+      const rightMissing = b[sort.key] === null || b[sort.key] === undefined;
+      if (leftMissing !== rightMissing) return leftMissing ? 1 : -1;
+      const direction = sort.direction === 'asc' ? 1 : -1;
+      const order = compareRows(a, b, sort.key) * direction;
+      if (order !== 0) return order;
+      return compareRows(a, b, 'client_label') || compareRows(a, b, 'client_id') ||
+        compareRows(a, b, 'model') || compareRows(a, b, 'provider');
     });
     for (const header of document.querySelectorAll('[data-sort]')) {
       const active = header.dataset.sort === sort.key;
@@ -468,7 +476,11 @@
   toInput.max = today;
   fromInput.value = params.get('from') || `${today.slice(0, 7)}-01`;
   toInput.value = params.get('to') || today;
-  modelInput.value = params.get('model') || '';
-  clientInput.value = params.get('client_id') || '';
+  const initialModel = params.get('model') || '';
+  const initialClient = params.get('client_id') || '';
+  if (initialModel) modelInput.add(new Option(initialModel, initialModel));
+  if (initialClient) clientInput.add(new Option(initialClient, initialClient));
+  modelInput.value = initialModel;
+  clientInput.value = initialClient;
   load();
 })();

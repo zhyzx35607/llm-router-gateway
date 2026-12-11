@@ -242,6 +242,8 @@ assert empty_date["summary"]["requests"] == 0 and empty_date["requests"] == [], 
 filtered_query = query({**common_filters, "model": model_a, "client_id": record_a["client_id"]})
 csv_body, headers = request("/dashboard/api/usage-breakdown/requests/export.csv?" + filtered_query)
 assert "text/csv" in headers.get("Content-Type", ""), headers
+request_csv_text = csv_body.decode("utf-8-sig")
+assert all(key not in request_csv_text for key in (client_key_a, client_key_b)), "request export must not contain raw API client keys"
 csv_rows = list(csv.reader(io.StringIO(csv_body.decode("utf-8-sig"))))
 assert len(csv_rows) == 2, csv_rows
 csv_record = "\n".join(csv_rows[1])
@@ -249,6 +251,8 @@ assert record_a["id"] in csv_record and record_a["client_id"] in csv_record and 
 
 summary_csv_body, summary_headers = request("/dashboard/api/usage-breakdown/export.csv?" + filtered_query)
 assert "text/csv" in summary_headers.get("Content-Type", ""), summary_headers
+summary_csv_text = summary_csv_body.decode("utf-8-sig")
+assert all(key not in summary_csv_text for key in (client_key_a, client_key_b)), "summary export must not contain raw API client keys"
 summary_csv_rows = list(csv.reader(io.StringIO(summary_csv_body.decode("utf-8-sig"))))
 assert len(summary_csv_rows) >= 2, summary_csv_rows
 summary_csv_text = "\n".join(",".join(row) for row in summary_csv_rows)
