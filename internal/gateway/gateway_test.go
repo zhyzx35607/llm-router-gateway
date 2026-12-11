@@ -635,6 +635,9 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	if len(history.Requests) != 1 || history.Requests[0].Content != "rainbow" {
 		t.Fatalf("stream request history = %+v", history.Requests)
 	}
+	if requestID := response.Header.Get("X-LLM-Router-Request-ID"); requestID == "" || requestID != history.Requests[0].ID {
+		t.Fatalf("stream response request ID = %q, history ID = %q", requestID, history.Requests[0].ID)
+	}
 	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 6 {
 		t.Fatalf("stream usage = %+v", history.Requests[0].Usage)
 	}

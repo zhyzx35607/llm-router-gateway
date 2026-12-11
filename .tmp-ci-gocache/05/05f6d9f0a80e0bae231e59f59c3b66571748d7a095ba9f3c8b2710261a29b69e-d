@@ -1,8 +1,0 @@
-# test log
-getenv TMPDIR
-stat /data/factory-tmp/auto-20261211-router-request-replay/TestRecordsAreKeyScopedPersistentAndExported235492535/001
-open /data/factory-tmp/auto-20261211-router-request-replay/TestRecordsAreKeyScopedPersistentAndExported235492535/001/key-usage.jsonl
-open /data/factory-tmp/auto-20261211-router-request-replay/TestRecordsAreKeyScopedPersistentAndExported235492535/001/key-usage.jsonl
-stat /data/factory-tmp/auto-20261211-router-request-replay/TestRecordsAreKeyScopedPersistentAndExported235492535/001
-open /data/factory-tmp/auto-20261211-router-request-replay/TestRecordsAreKeyScopedPersistentAndExported235492535/001/key-usage.jsonl
-open /data/factory-tmp/auto-20261211-router-request-replay

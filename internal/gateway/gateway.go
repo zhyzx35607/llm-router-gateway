@@ -1787,7 +1787,8 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			req.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
 		}
 		route := requestRoute{
-			Model: model, Profile: profileName, RequestedModel: alias,
+			RequestID: fmt.Sprintf("%d", time.Now().UnixNano()),
+			Model:     model, Profile: profileName, RequestedModel: alias,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
 			ReplayRequest: request_replay.Capture(input, model.Alias, profileName, model.Provider.Name),
 		}
@@ -1839,6 +1840,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type requestRoute struct {
+	RequestID      string
 	Model          Model
 	Profile        string
 	RequestedModel string
@@ -2021,6 +2023,10 @@ func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
 }
 
 func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, usage *Usage, content string, latency time.Duration) RequestRecord {
+	requestID := route.RequestID
+	if requestID == "" {
+		requestID = fmt.Sprintf("%d", time.Now().UnixNano())
+	}
 	if len([]rune(content)) > 12000 {
 		content = string([]rune(content)[:12000])
 	}
@@ -2045,7 +2051,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 		}
 	}
 	return RequestRecord{
-		ID:               fmt.Sprintf("%d", time.Now().UnixNano()),
+		ID:               requestID,
 		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
 		RequestedModel:   route.RequestedModel,
 		Profile:          route.Profile,
@@ -2067,6 +2073,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 }
 
 func setRouteHeaders(w http.ResponseWriter, route requestRoute) {
+	w.Header().Set("X-LLM-Router-Request-ID", route.RequestID)
 	w.Header().Set("X-LLM-Router-Requested-Model", route.RequestedModel)
 	w.Header().Set("X-LLM-Router-Model", route.Model.Alias)
 	w.Header().Set("X-LLM-Router-Provider", route.Model.Provider.Name)

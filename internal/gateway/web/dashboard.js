@@ -2122,7 +2122,7 @@ function replayState(request) {
 }
 
 function initializeReplayDraft(state, payload) {
-  const extra = Object.fromEntries(Object.entries(payload).filter(([key]) => !['model', 'messages', ...replaySimpleFields].includes(key)));
+  const extra = Object.fromEntries(Object.entries(payload).filter(([key]) => !['model', 'messages', 'router_provider', ...replaySimpleFields].includes(key)));
   state.originalPayload = payload;
   state.draft = {
     model: payload.model || '',
@@ -2133,6 +2133,25 @@ function initializeReplayDraft(state, payload) {
       key === 'stream' ? Boolean(payload.stream) : (payload[key] === undefined ? '' : JSON.stringify(payload[key])),
     ])),
   };
+}
+
+function replayPrompt(messagesJSON) {
+  try {
+    const messages = JSON.parse(messagesJSON);
+    if (!Array.isArray(messages)) return null;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (message?.role !== 'user') continue;
+      if (typeof message.content === 'string') return { messages, index, text: message.content };
+      if (Array.isArray(message.content)) {
+        const part = message.content.findIndex((item) => item?.type === 'text' && typeof item.text === 'string');
+        if (part !== -1) return { messages, index, part, text: message.content[part].text };
+      }
+    }
+  } catch {
+    // 完整消息 JSON 编辑中可能暂时无效，仍由提交时显示具体错误。
+  }
+  return null;
 }
 
 function replayField(labelText, input, className = '') {
@@ -2164,13 +2183,28 @@ function createReplayEditor(id, state) {
   }
   form.append(replayField('模型', modelInput, 'replay-model-field'), modelOptions);
 
+  const prompt = replayPrompt(state.draft.messages);
+  const promptInput = element('textarea');
+  promptInput.id = `replay-prompt-${id}`;
+  promptInput.rows = 4;
+  promptInput.value = prompt?.text || '';
+  promptInput.disabled = !prompt || state.busy;
+  promptInput.placeholder = '没有可直接编辑的用户文本，请展开完整消息修改。';
+  promptInput.dataset.replayField = 'prompt';
+  form.append(replayField('提示词（最近一段用户文本）', promptInput, 'replay-prompt-field'));
+
+  const advanced = element('details', 'request-replay-advanced');
+  advanced.open = Boolean(state.advancedOpen) || !prompt;
+  advanced.addEventListener('toggle', () => { state.advancedOpen = advanced.open; });
+  advanced.append(element('summary', '', '完整消息与生成参数'));
+  const advancedFields = element('div', 'request-replay-advanced-fields');
   const messagesInput = element('textarea');
   messagesInput.id = `replay-messages-${id}`;
   messagesInput.rows = 8;
   messagesInput.value = state.draft.messages;
   messagesInput.dataset.replayField = 'messages';
   messagesInput.spellcheck = false;
-  form.append(replayField('消息（JSON）', messagesInput, 'replay-messages-field'));
+  advancedFields.append(replayField('消息（JSON）', messagesInput, 'replay-messages-field'));
 
   const params = element('div', 'request-replay-params');
   for (const [name, label] of replayNumberFields) {
@@ -2197,7 +2231,7 @@ function createReplayEditor(id, state) {
   streamInput.dataset.replayField = 'stream';
   streamLabel.append(streamInput, element('span', '', '流式响应'));
   params.append(streamLabel);
-  form.append(params);
+  advancedFields.append(params);
 
   const extraInput = element('textarea');
   extraInput.id = `replay-extra-${id}`;
@@ -2205,7 +2239,9 @@ function createReplayEditor(id, state) {
   extraInput.value = state.draft.extra;
   extraInput.dataset.replayField = 'extra';
   extraInput.spellcheck = false;
-  form.append(replayField('其他请求参数（JSON）', extraInput, 'replay-extra-field'));
+  advancedFields.append(replayField('其他请求参数（JSON）', extraInput, 'replay-extra-field'));
+  advanced.append(advancedFields);
+  form.append(advanced);
 
   const actions = element('div', 'request-replay-actions');
   const status = element('p', `request-replay-status${state.error ? ' error' : ''}`, state.status);
@@ -2233,7 +2269,22 @@ function createReplayEditor(id, state) {
 function updateReplayDraft(state, input) {
   const field = input.dataset.replayField;
   if (!field || !state.draft) return;
-  if (field === 'model' || field === 'messages' || field === 'extra') state.draft[field] = input.value;
+  if (field === 'prompt') {
+    const prompt = replayPrompt(state.draft.messages);
+    if (!prompt) return;
+    if (prompt.part === undefined) prompt.messages[prompt.index].content = input.value;
+    else prompt.messages[prompt.index].content[prompt.part].text = input.value;
+    state.draft.messages = JSON.stringify(prompt.messages, null, 2);
+    input.form.querySelector('[data-replay-field="messages"]').value = state.draft.messages;
+  } else if (field === 'model' || field === 'messages' || field === 'extra') {
+    state.draft[field] = input.value;
+    if (field === 'messages') {
+      const prompt = replayPrompt(input.value);
+      const promptInput = input.form.querySelector('[data-replay-field="prompt"]');
+      promptInput.value = prompt?.text || '';
+      promptInput.disabled = !prompt;
+    }
+  }
   else state.draft.values[field] = field === 'stream' ? input.checked : input.value;
 }
 
@@ -2339,11 +2390,10 @@ async function sendReplayRequest(event, id, state) {
     return;
   }
   const originalModel = typeof state.originalPayload.model === 'string' ? state.originalPayload.model : '';
-  const provider = body.model === originalModel && typeof body.router_provider === 'string'
-    ? body.router_provider.trim()
+  const provider = body.model === originalModel && typeof state.originalPayload.router_provider === 'string'
+    ? state.originalPayload.router_provider.trim()
     : '';
   delete body.router_provider;
-  const previousIDs = new Set(requestsCache.map((request) => request.id));
   const started = performance.now();
   state.busy = true;
   state.status = '正在通过网关发送请求…';
@@ -2359,13 +2409,23 @@ async function sendReplayRequest(event, id, state) {
       },
       body: JSON.stringify(body),
     });
+    const requestID = result.headers.get('X-LLM-Router-Request-ID');
     const replayed = await replayResponse(result, body.stream);
     state.result = { ...replayed, latencyMs: performance.now() - started, submittedModel: body.model };
+    state.newRecord = null;
+    if (requestID) {
+      try {
+        const detail = await fetch(`/api/requests/${encodeURIComponent(requestID)}`, { headers: { Accept: 'application/json' } });
+        if (detail.ok) state.newRecord = (await detail.json()).request || null;
+      } catch {
+        // 响应已完成，记录暂时不可用时仍展示本次返回的内容与用量。
+      }
+    }
     state.status = '请求完成，新记录已写入请求历史。';
     state.error = false;
     state.busy = false;
     const items = await loadRequests();
-    state.newRecord = items.find((request) => !previousIDs.has(request.id)) || null;
+    state.newRecord ||= items.find((request) => request.id === requestID) || null;
     renderRequests(items);
   } catch (error) {
     state.status = error.message || '无法完成此请求。';
@@ -2383,9 +2443,14 @@ function renderReplayComparison(original, state) {
     const section = element('section', 'request-replay-result');
     section.append(element('h4', '', title));
     const facts = element('div', 'request-replay-facts');
+    const usage = record?.usage || (title === '新请求' ? state.result.usage : null);
     const latency = Number(record?.latency_ms);
+    const model = record?.model || (title === '新请求' ? state.result.submittedModel : original.model);
+    facts.append(element('span', '', `模型 ${model || '—'}`));
     facts.append(element('span', '', `耗时 ${Number.isFinite(latency) ? formatElapsed(latency) : formatElapsed(fallbackLatency)}`));
-    facts.append(element('span', '', `令牌 ${formatTokens(record?.usage || (title === '新请求' ? state.result.usage : null))}`));
+    facts.append(element('span', '', `令牌 ${formatTokens(usage)}`));
+    if (Number.isFinite(usage?.prompt_tokens)) facts.append(element('span', '', `输入 ${usage.prompt_tokens.toLocaleString('zh-CN')}`));
+    if (Number.isFinite(usage?.completion_tokens)) facts.append(element('span', '', `输出 ${usage.completion_tokens.toLocaleString('zh-CN')}`));
     facts.append(element('span', '', `费用 ${formatCost(record?.estimated_cost_usd)}`));
     section.append(facts);
     section.append(element('p', 'request-detail-content', content || '模型未返回文本内容。'));

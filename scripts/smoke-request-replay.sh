@@ -19,6 +19,15 @@ cleanup() {
   rm -rf "$scratch"
 }
 trap cleanup EXIT INT TERM
+validation_dir="$workspace_root/.tmp-request-replay-validation"
+mkdir -p "$scratch/tmp" "$scratch/xdg-cache" "$scratch/xdg-config" "$scratch/xdg-data" "$validation_dir"
+mkdir -p "$scratch/go-mod-cache" "$scratch/go-cache"
+export TMPDIR="$scratch/tmp"
+export XDG_CACHE_HOME="$scratch/xdg-cache"
+export XDG_CONFIG_HOME="$scratch/xdg-config"
+export XDG_DATA_HOME="$scratch/xdg-data"
+export GOMODCACHE="$scratch/go-mod-cache"
+export GOCACHE="$scratch/go-cache"
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 
@@ -61,11 +70,11 @@ config = {
         "base_url": base_url,
         "api_key": "${OPENAI_API_KEY}",
         "models": [{
-            "alias": "replay-smoke-model",
+            "alias": alias,
             "model": model,
             "input_cost_per_1k_tokens": 0.15,
             "output_cost_per_1k_tokens": 0.6,
-        }],
+        } for alias in ("replay-smoke-model", "replay-smoke-alternate")],
     }],
 }
 with open(config_path, "w", encoding="utf-8") as stream:
@@ -74,11 +83,10 @@ PY
 
 mkdir -p "$scratch/npm-cache"
 npm_config_cache="$scratch/npm-cache" npm install --prefix "$scratch/browser" --no-save --no-audit --no-fund playwright >/dev/null
-browser_path="${PLAYWRIGHT_BROWSERS_PATH:-$scratch/browsers}"
-if [[ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
-  PLAYWRIGHT_BROWSERS_PATH="$browser_path" npm_config_cache="$scratch/npm-cache" \
-    "$scratch/browser/node_modules/.bin/playwright" install chromium >/dev/null
-fi
+browser_path="$scratch/browsers"
+mkdir -p "$browser_path"
+PLAYWRIGHT_BROWSERS_PATH="$browser_path" npm_config_cache="$scratch/npm-cache" \
+  "$scratch/browser/node_modules/.bin/playwright" install --only-shell chromium >/dev/null
 
 go build -o "$scratch/llm-router" ./cmd/llm-router
 OPENAI_API_KEY="$OPENAI_API_KEY" "$scratch/llm-router" --config "$scratch/config.yaml" >"$scratch/gateway.log" 2>&1 &
@@ -102,10 +110,13 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 REPLAY_SMOKE_URL="$base_url" \
+REPLAY_SMOKE_ARTIFACT_DIR="$validation_dir" \
 PLAYWRIGHT_BROWSERS_PATH="$browser_path" \
 REPLAY_SMOKE_PLAYWRIGHT="$scratch/browser/node_modules/playwright" \
 node <<'JS'
 const { chromium } = require(process.env.REPLAY_SMOKE_PLAYWRIGHT);
+const fs = require('node:fs');
+const path = require('node:path');
 
 const baseURL = process.env.REPLAY_SMOKE_URL;
 const timeout = 180000;
@@ -155,6 +166,9 @@ async function call(path, options) {
     if (!original.usage?.total_tokens || !Number.isFinite(Number(original.latency_ms))) {
       throw new Error('原请求历史记录缺少令牌用量或耗时。');
     }
+    if (original.provider !== 'replay-smoke-provider' || !original.upstream_model) {
+      throw new Error('原请求未记录正式服务商和上游模型路由。');
+    }
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     const historySection = page.locator('.activity.panel[aria-label="最近请求"]');
@@ -162,15 +176,24 @@ async function call(path, options) {
     await historySection.locator(`button[aria-label="显示请求详情"]`).first().click();
     const detail = historySection.locator('.request-detail').first();
     await detail.getByRole('button', { name: '重新发送' }).click();
+    await detail.locator('.request-replay-advanced summary').click();
     const temperature = page.locator(`#replay-temperature-${original.id}`);
     await temperature.waitFor({ state: 'visible' });
     if (await temperature.inputValue() !== '0.2') throw new Error('页面未恢复原请求参数。');
     const messages = page.locator(`#replay-messages-${original.id}`);
     const restoredMessages = JSON.parse(await messages.inputValue());
     if (restoredMessages.at(-1)?.content !== originalPrompt) throw new Error('页面未恢复原请求提示词。');
-    restoredMessages.at(-1).content = editedPrompt;
-    await messages.fill(JSON.stringify(restoredMessages, null, 2));
+    const prompt = page.locator(`#replay-prompt-${original.id}`);
+    if (await prompt.inputValue() !== originalPrompt) throw new Error('页面未恢复可直接编辑的提示词。');
+    await prompt.fill(editedPrompt);
+    await page.locator(`#replay-model-${original.id}`).fill('replay-smoke-alternate');
+    const replayResponse = page.waitForResponse((response) => response.url() === `${baseURL}/v1/chat/completions` && response.request().method() === 'POST');
     await detail.getByRole('button', { name: '发送请求' }).click();
+    const replayHTTP = await replayResponse;
+    const replayID = replayHTTP.headers()['x-llm-router-request-id'];
+    if (!replayHTTP.ok() || !replayID || replayHTTP.headers()['x-llm-router-model'] !== 'replay-smoke-alternate') {
+      throw new Error('管理页重放未经过正式聊天路由或未返回精确请求编号。');
+    }
     await detail.getByText('请求完成，新记录已写入请求历史。').waitFor();
     await detail.getByText('原请求', { exact: true }).waitFor();
     await detail.getByText('新请求', { exact: true }).waitFor();
@@ -187,10 +210,16 @@ async function call(path, options) {
       const facts = await card.locator('.request-replay-facts').innerText();
       if (!facts.includes('耗时') || !facts.includes('令牌')) throw new Error('新旧请求对比缺少耗时或令牌统计。');
     }
+    fs.mkdirSync(process.env.REPLAY_SMOKE_ARTIFACT_DIR, { recursive: true });
+    const screenshot = path.join(process.env.REPLAY_SMOKE_ARTIFACT_DIR, 'request-replay-comparison.png');
+    await comparison.screenshot({ path: screenshot });
 
     const updatedHistory = await call('/api/requests?range=all');
-    const replayed = updatedHistory.requests?.find((item) => item.id !== original.id && item.content?.includes('NEW_REPLAY_MARKER'));
+    const replayed = updatedHistory.requests?.find((item) => item.id === replayID);
     if (!replayed?.id || replayed.status !== 'completed') throw new Error('重放没有写入成功的新历史记录。');
+    if (!replayed.content?.includes('NEW_REPLAY_MARKER') || replayed.model !== 'replay-smoke-alternate' || replayed.provider !== original.provider || replayed.upstream_model !== original.upstream_model) {
+      throw new Error('重放没有使用修改后的模型和提示词，或正式路由信息不一致。');
+    }
     const replayedDetail = await call(`/api/requests/${encodeURIComponent(replayed.id)}`);
     const replayedMessages = replayedDetail.replay_request?.messages || [];
     if (replayedMessages.at(-1)?.content !== editedPrompt) throw new Error('新记录未保存修改后的提示词。');
@@ -204,11 +233,10 @@ async function call(path, options) {
     await newRowButton.click();
     const newDetail = historySection.locator('.request-detail').first();
     await newDetail.getByRole('button', { name: '重新发送' }).click();
-    const reopenedMessages = JSON.parse(await page.locator(`#replay-messages-${replayed.id}`).inputValue());
-    if (reopenedMessages.at(-1)?.content !== editedPrompt) {
+    if (await page.locator(`#replay-prompt-${replayed.id}`).inputValue() !== editedPrompt) {
       throw new Error('新历史记录无法再次打开并恢复修改后的提示词。');
     }
-    console.log('真实上游请求重放浏览器冒烟通过。原提示词、新提示词、两次回答及耗时和令牌统计均已验证。');
+    console.log(`真实上游请求重放浏览器冒烟通过：管理页修改模型和提示词、正式路由、精确历史关联、两次回答及耗时和令牌统计。对比截图：${screenshot}`);
   } finally {
     await browser.close();
   }

@@ -89,6 +89,9 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		t.Fatalf("history list should not include replay input: %s", listBody)
 	}
 	original := originalHistory[0]
+	if originalResponse.RequestID == "" || originalResponse.RequestID != original.ID {
+		t.Fatalf("original response request ID = %q, history ID = %q", originalResponse.RequestID, original.ID)
+	}
 	if original.Content != "answer at 0.2" || original.Usage == nil || original.Usage.TotalTokens != 9 {
 		t.Fatalf("original history record = %+v", original)
 	}
@@ -113,6 +116,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 
 	modified := detail.ReplayRequest
 	modified.Temperature = 0.8
+	modified.Messages[1].Content = "Explain the trade-offs in one sentence."
 	modified.RouterProvider = "" // The dashboard sends this routing hint as X-Router-Provider.
 	modifiedBody, err := json.Marshal(modified)
 	if err != nil {
@@ -131,10 +135,12 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	}
 	for index, call := range calls {
 		wantTemperature := 0.2
+		wantPrompt := "Compare these two approaches."
 		if index == 1 {
 			wantTemperature = 0.8
+			wantPrompt = "Explain the trade-offs in one sentence."
 		}
-		if call.Model != "alternate-upstream" || call.User != "replay-smoke" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != "Compare these two approaches." || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
+		if call.Model != "alternate-upstream" || call.User != "replay-smoke" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != wantPrompt || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
 			t.Fatalf("routed provider request %d = %+v", index+1, call)
 		}
 	}
@@ -155,6 +161,9 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if replayed == nil || replayed.Content != "answer at 0.8" || replayed.Usage == nil || replayed.Usage.TotalTokens != 9 {
 		t.Fatalf("replay was not saved as a new history record: %+v", history)
 	}
+	if replayResponse.RequestID == "" || replayResponse.RequestID != replayed.ID || replayResponse.RequestID == original.ID {
+		t.Fatalf("replay response request ID = %q, history ID = %q", replayResponse.RequestID, replayed.ID)
+	}
 
 	newDetail, err := http.Get(gateway.URL + "/api/requests/" + replayed.ID)
 	if err != nil {
@@ -170,7 +179,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if err := json.NewDecoder(newDetail.Body).Decode(&newDetailBody); err != nil {
 		t.Fatal(err)
 	}
-	if newDetailBody.ReplayRequest.Model != "local" || len(newDetailBody.ReplayRequest.Messages) != 2 || newDetailBody.ReplayRequest.Temperature != 0.8 {
+	if newDetailBody.ReplayRequest.Model != "local" || len(newDetailBody.ReplayRequest.Messages) != 2 || newDetailBody.ReplayRequest.Messages[1].Content != modified.Messages[1].Content || newDetailBody.ReplayRequest.Temperature != 0.8 {
 		t.Fatalf("replayed request detail did not preserve its inputs: %+v", newDetailBody.ReplayRequest)
 	}
 }
@@ -178,6 +187,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 func postReplayTestRequest(t *testing.T, endpoint, body string, provider ...string) struct {
 	StatusCode int
 	Body       string
+	RequestID  string
 } {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
@@ -200,7 +210,8 @@ func postReplayTestRequest(t *testing.T, endpoint, body string, provider ...stri
 	return struct {
 		StatusCode int
 		Body       string
-	}{StatusCode: response.StatusCode, Body: string(responseBody)}
+		RequestID  string
+	}{StatusCode: response.StatusCode, Body: string(responseBody), RequestID: response.Header.Get("X-LLM-Router-Request-ID")}
 }
 
 func readReplayTestHistory(t *testing.T, serverURL string) []RequestRecord {
