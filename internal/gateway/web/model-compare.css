@@ -6,9 +6,15 @@
 .model-compare-heading { align-items: center; }
 .compare-export-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .model-compare-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
+.compare-history { margin-top: 15px; padding: 11px 12px 8px; border: 1px solid #252b33; border-radius: 6px; background: #0c1014; }
+.compare-history-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.compare-history-actions .field-label { margin: 0 3px 0 0; }
+.compare-history-actions select { flex: 1 1 250px; min-width: 160px; height: 32px; padding: 0 8px; color: #dce4e9; border: 1px solid #303740; border-radius: 5px; background: #11161b; font-size: 10px; }
+.compare-history-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.compare-history .compare-status { margin: 7px 0 0; }
 .model-compare-select-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 21px; }
 .model-compare-select-heading .field-label { margin: 0; }
-.compare-model-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }
+.compare-model-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }
 .compare-model-option { position: relative; display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 67px; padding: 12px; border: 1px solid #2c333b; border-radius: 6px; background: #0d1115; cursor: pointer; transition: border-color .14s, background .14s; }
 .compare-model-option:hover { border-color: #46543a; }
 .compare-model-option.selected { border-color: #708d51; background: linear-gradient(130deg, #182116, #0d1115 78%); }
@@ -37,7 +43,7 @@
 .compare-results-heading h3 { margin: 0; color: #dce4e9; font-size: 14px; font-weight: 600; }
 .compare-snapshot { margin: 12px 0 0; padding: 11px 12px; color: #aeb8c0; border: 1px solid #2a3138; border-radius: 6px; background: #0c1014; font: 10px/1.65 'DM Sans', ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-snapshot[hidden] { display: none; }
-.compare-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.compare-results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .compare-empty { grid-column: 1 / -1; padding: 25px 14px; color: #77828d; border: 1px dashed #2a3138; border-radius: 6px; text-align: center; font-size: 11px; }
 .compare-result-card { display: flex; flex-direction: column; min-width: 0; min-height: 225px; overflow: hidden; border: 1px solid #2a3138; border-radius: 7px; background: #0c1014; }
 .compare-result-card.is-pending { border-color: #3c4932; }
@@ -51,13 +57,14 @@
 .compare-result-status.failed { color: #e5a397; border-color: #49322e; background: #211513; }
 .compare-result-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 9px; padding: 8px 12px 0; color: #87929c; font: 9px/1.5 var(--mono); }
 .compare-result-usage { min-width: 0; overflow-wrap: anywhere; }
+.compare-result-cost { overflow-wrap: anywhere; }
 .compare-result-error { margin: 9px 12px 0; padding: 8px; color: #efaa9b; border: 1px solid #49322e; border-radius: 4px; background: #211513; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-result-error[hidden] { display: none; }
 .compare-result-response { flex: 1 1 auto; max-height: 300px; overflow: auto; margin: 0; padding: 12px; color: #d0d7dc; font: 11px/1.65 'DM Sans', ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-result-response.is-placeholder { color: #68727c; }
 .compare-result-actions { display: flex; justify-content: flex-end; padding: 0 10px 10px; }
 .compare-copy-button:disabled { opacity: .5; cursor: not-allowed; }
-@media (max-width: 850px) {
+@media (max-width: 1100px) {
   .compare-model-list, .compare-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {

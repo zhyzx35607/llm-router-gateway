@@ -9,17 +9,22 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T) {
 	const firstKey = "first-comparison-secret"
 	const secondKey = "second-comparison-secret"
+	const thirdKey = "third-comparison-secret"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Model     string `json:"model"`
-			Stream    bool   `json:"stream"`
-			MaxTokens int    `json:"max_tokens"`
-			Messages  []struct {
+			Model         string `json:"model"`
+			Stream        bool   `json:"stream"`
+			MaxTokens     int    `json:"max_tokens"`
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
+			Messages []struct {
 				Role    string `json:"role"`
 				Content string `json:"content"`
 			} `json:"messages"`
@@ -31,6 +36,8 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		wantKey := firstKey
 		if input.Model == "second-upstream" {
 			wantKey = secondKey
+		} else if input.Model == "third-upstream" {
+			wantKey = thirdKey
 		}
 		if r.Header.Get("Authorization") != "Bearer "+wantKey {
 			t.Errorf("model %q authorization = %q", input.Model, r.Header.Get("Authorization"))
@@ -40,12 +47,32 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 			_, _ = fmt.Fprint(w, "provider echoed "+firstKey)
 			return
 		}
-		if input.Model != "second-upstream" || input.Stream || input.MaxTokens != 73 || len(input.Messages) != 2 ||
+		if input.Model == "third-upstream" {
+			if !input.Stream || !input.StreamOptions.IncludeUsage || input.MaxTokens != 73 || len(input.Messages) != 2 ||
+				input.Messages[0].Role != "system" || input.Messages[0].Content != "Be concise" ||
+				input.Messages[1].Role != "user" || input.Messages[1].Content != "hello" {
+				t.Errorf("unpriced comparison provider request = %+v", input)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"unpriced answer\"}}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		if input.Model != "second-upstream" || !input.Stream || !input.StreamOptions.IncludeUsage || input.MaxTokens != 73 || len(input.Messages) != 2 ||
 			input.Messages[0].Role != "system" || input.Messages[0].Content != "Be concise" ||
 			input.Messages[1].Role != "user" || input.Messages[1].Content != "hello" {
 			t.Errorf("comparison provider request = %+v", input)
 		}
-		writeTestCompletion(w, "comparison answer")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"comparison \"}}]}\n\n")
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		time.Sleep(20 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
 
@@ -54,6 +81,10 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	config.Providers = append(config.Providers, Provider{
 		Name: "other provider", BaseURL: upstream.URL + "/v1", APIKey: secondKey,
 		Models: []ModelConfig{{Alias: "shared", Model: "second-upstream", InputCostPer1KTokens: costRate(0.1), OutputCostPer1KTokens: costRate(0.2)}},
+	})
+	config.Providers = append(config.Providers, Provider{
+		Name: "unpriced provider", BaseURL: upstream.URL + "/v1", APIKey: thirdKey,
+		Models: []ModelConfig{{Alias: "unpriced", Model: "third-upstream"}},
 	})
 	gateway := New(config)
 	server := httptest.NewServer(gateway)
@@ -70,13 +101,29 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		t.Fatal(err)
 	}
 	modelsResponse.Body.Close()
-	if modelsResponse.StatusCode != http.StatusOK || len(modelList.Models) != 2 {
+	if modelsResponse.StatusCode != http.StatusOK || len(modelList.Models) != 3 {
 		t.Fatalf("comparison models = %d (%d)", len(modelList.Models), modelsResponse.StatusCode)
 	}
-	firstID, secondID := modelCompareID(gateway.modelList[0]), modelCompareID(gateway.modelList[1])
+	firstID, secondID, thirdID := modelCompareID(gateway.modelList[0]), modelCompareID(gateway.modelList[1]), modelCompareID(gateway.modelList[2])
 	if firstID == secondID || modelList.Models[0].ID != firstID || modelList.Models[1].ID != secondID ||
-		modelList.Models[1].Name != "shared" || modelList.Models[1].Provider != "other provider" || modelList.Models[1].UpstreamModel != "second-upstream" {
+		thirdID == firstID || thirdID == secondID || modelList.Models[1].Name != "shared" ||
+		modelList.Models[1].Provider != "other provider" || modelList.Models[1].UpstreamModel != "second-upstream" ||
+		modelList.Models[2].Provider != "unpriced provider" || modelList.Models[2].UpstreamModel != "third-upstream" {
 		t.Fatalf("comparison model options = %+v", modelList.Models)
+	}
+	updatedPrice := `{"model":"shared","provider":"other provider","input_usd_per_1k":0.3,"output_usd_per_1k":0.4}`
+	priceRequest, err := http.NewRequest(http.MethodPut, server.URL+"/dashboard/api/usage-costs/prices", strings.NewReader(updatedPrice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	priceRequest.Header.Set("Content-Type", "application/json")
+	priceResponse, err := http.DefaultClient.Do(priceRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priceResponse.Body.Close()
+	if priceResponse.StatusCode != http.StatusOK {
+		t.Fatalf("save comparison price status = %d", priceResponse.StatusCode)
 	}
 
 	request := func(modelID, prompt string, maxOutputTokens int, project string) (*http.Response, modelCompareResult) {
@@ -107,11 +154,19 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		success.UpstreamModel != "second-upstream" || success.Response != "comparison answer" || success.Error != "" {
 		t.Fatalf("comparison result = %+v (HTTP %d)", success, successResponse.StatusCode)
 	}
+	if success.FirstResponseMS == nil || *success.FirstResponseMS > success.LatencyMS || success.LatencyMS < 15 {
+		t.Fatalf("comparison timing = first %v, total %d ms", success.FirstResponseMS, success.LatencyMS)
+	}
 	if success.Usage == nil || success.Usage.PromptTokens != 4 || success.Usage.CompletionTokens != 2 || success.Usage.TotalTokens != 6 {
 		t.Fatalf("comparison usage = %+v", success.Usage)
 	}
-	if success.EstimatedCostUSD == nil || math.Abs(*success.EstimatedCostUSD-0.0008) > 1e-12 {
-		t.Fatalf("comparison estimated cost = %v, want 0.0008 USD", success.EstimatedCostUSD)
+	if success.EstimatedCostUSD == nil || math.Abs(*success.EstimatedCostUSD-0.002) > 1e-12 {
+		t.Fatalf("comparison estimated cost = %v, want the saved price estimate 0.002 USD", success.EstimatedCostUSD)
+	}
+	unpricedResponse, unpriced := request(thirdID, "hello", 73, "")
+	if unpricedResponse.StatusCode != http.StatusOK || unpriced.ModelID != thirdID || unpriced.Response != "unpriced answer" ||
+		unpriced.Usage == nil || unpriced.Usage.TotalTokens != 6 || unpriced.EstimatedCostUSD != nil {
+		t.Fatalf("unpriced comparison result = %+v (HTTP %d)", unpriced, unpricedResponse.StatusCode)
 	}
 	usageResponse, err := http.Get(server.URL + "/dashboard/api/project-usage?project=" + url.QueryEscape("模型对比"))
 	if err != nil {
@@ -148,8 +203,9 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	if err := json.NewDecoder(recordsResponse.Body).Decode(&history); err != nil {
 		t.Fatal(err)
 	}
-	if len(history.Requests) != 2 || history.Requests[0].Status != "failed" || history.Requests[0].Provider != "test-upstream" ||
-		history.Requests[1].Status != "completed" || history.Requests[1].UpstreamModel != "second-upstream" || history.Requests[1].Content != "comparison answer" {
+	if len(history.Requests) != 3 || history.Requests[0].Status != "failed" || history.Requests[0].Provider != "test-upstream" ||
+		history.Requests[1].Status != "completed" || history.Requests[1].UpstreamModel != "third-upstream" ||
+		history.Requests[2].Status != "completed" || history.Requests[2].UpstreamModel != "second-upstream" || history.Requests[2].Content != "comparison answer" {
 		t.Fatalf("comparison request history = %+v", history.Requests)
 	}
 }

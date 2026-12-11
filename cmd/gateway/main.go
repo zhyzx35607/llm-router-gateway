@@ -45,18 +45,18 @@ func runEstimate(args []string) error {
 		return err
 	}
 	if len(flags.Args()) != 0 {
-		return errors.New("estimate does not accept positional arguments")
+		return errors.New("estimate 命令不接受位置参数")
 	}
 	if *messagesPath == "" {
-		return errors.New("estimate requires --messages conversation.json")
+		return errors.New("estimate 命令需要 --messages 对话.json")
 	}
 	data, err := os.ReadFile(*messagesPath)
 	if err != nil {
-		return fmt.Errorf("read messages: %w", err)
+		return fmt.Errorf("读取消息文件失败：%w", err)
 	}
 	var messages []requestpreview.Message
 	if err := json.Unmarshal(data, &messages); err != nil {
-		return fmt.Errorf("parse messages as an OpenAI-style message array: %w", err)
+		return fmt.Errorf("消息文件必须是 OpenAI 兼容格式的消息数组：%w", err)
 	}
 	config, err := modelcompare.LoadConfig(*configPath)
 	if err != nil {
@@ -92,7 +92,7 @@ func runServer(args []string) error {
 		return err
 	}
 	if len(flags.Args()) != 0 {
-		return fmt.Errorf("unknown command %q", flags.Args()[0])
+		return fmt.Errorf("未知命令 %q", flags.Args()[0])
 	}
 	config, err := modelcompare.LoadConfig(*configPath)
 	if err != nil {

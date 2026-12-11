@@ -183,12 +183,25 @@
           <div>
             <p class="eyebrow">多模型对照</p>
             <h2 id="model-compare-heading">同一个问题，并排看回答</h2>
-            <p class="model-compare-intro">选择 2 到 3 个已配置模型，输入一次问题后同时发送。</p>
+            <p class="model-compare-intro">选择 2 到 4 个已配置模型，输入一次问题后同时发送；回答、用量和记录保存在当前浏览器，可重新打开或导出。</p>
           </div>
           <div class="compare-export-actions">
             <button id="compare-export-csv" class="text-button" type="button" disabled>导出 CSV</button>
             <button id="compare-export-markdown" class="text-button" type="button" disabled>保存为 Markdown</button>
           </div>
+        </div>
+
+        <div class="compare-history" aria-label="本地对比记录">
+          <div class="compare-history-actions">
+            <label class="field-label" for="compare-history-select">本地记录</label>
+            <select id="compare-history-select" disabled aria-label="选择已保存的对比记录">
+              <option value="">暂无本地记录</option>
+            </select>
+            <button id="compare-history-open" class="text-button" type="button" disabled>重新打开</button>
+            <button id="compare-history-save" class="text-button" type="button" disabled>保存本次记录</button>
+            <button id="compare-history-delete" class="text-button" type="button" disabled>删除记录</button>
+          </div>
+          <p id="compare-history-status" class="compare-status" role="status" aria-live="polite">完成对比后可保存记录；数据保存在此浏览器中。</p>
         </div>
 
         <div class="model-compare-select-heading">

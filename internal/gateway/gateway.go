@@ -467,6 +467,7 @@ type modelCompareResult struct {
 	Provider         string   `json:"provider"`
 	Alias            string   `json:"alias"`
 	UpstreamModel    string   `json:"upstream_model"`
+	FirstResponseMS  *int64   `json:"first_response_ms,omitempty"`
 	LatencyMS        int64    `json:"latency_ms"`
 	Response         string   `json:"response"`
 	Usage            *Usage   `json:"usage,omitempty"`
@@ -527,7 +528,8 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	}
 	messages = append(messages, map[string]string{"role": "user", "content": input.Prompt})
 	requestBody := map[string]any{
-		"model": selected.Model, "messages": messages, "stream": false,
+		"model": selected.Model, "messages": messages, "stream": true,
+		"stream_options": map[string]bool{"include_usage": true},
 	}
 	if input.MaxOutputTokens > 0 {
 		requestBody["max_tokens"] = input.MaxOutputTokens
@@ -557,7 +559,7 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Accept", "text/event-stream")
 	if selected.Provider.APIKey != "" {
 		request.Header.Set("Authorization", "Bearer "+selected.Provider.APIKey)
 	}
@@ -577,26 +579,44 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadGateway, result)
 		return
 	}
-	var completion struct {
-		Usage   *Usage `json:"usage"`
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
+	content := &strings.Builder{}
+	var usage *Usage
+	var firstResponseMS *int64
+	var sawValidChunk bool
+	reader := bufio.NewReader(io.LimitReader(response.Body, 8<<20))
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 && bytes.HasPrefix(bytes.TrimSpace(line), []byte("data:")) {
+			data := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")))
+			hasContent, validChunk := parseChunk(data, content, &usage)
+			sawValidChunk = sawValidChunk || validChunk
+			if hasContent && firstResponseMS == nil {
+				elapsed := time.Since(started).Milliseconds()
+				firstResponseMS = &elapsed
+			}
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				result.LatencyMS = time.Since(started).Milliseconds()
+				result.Error = "读取上游响应失败"
+				g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, usage, content.String(), time.Since(started)))
+				writeJSON(w, http.StatusBadGateway, result)
+				return
+			}
+			break
+		}
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&completion); err != nil {
+	if !sawValidChunk {
 		result.LatencyMS = time.Since(started).Milliseconds()
 		result.Error = "上游返回了无效响应"
 		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 		writeJSON(w, http.StatusBadGateway, result)
 		return
 	}
-	if len(completion.Choices) > 0 {
-		result.Response = completion.Choices[0].Message.Content
-	}
+	result.Response = content.String()
+	result.FirstResponseMS = firstResponseMS
 	result.LatencyMS = time.Since(started).Milliseconds()
-	record := g.newRecord(compareRoute, "completed", response.StatusCode, completion.Usage, result.Response, time.Since(started))
+	record := g.newRecord(compareRoute, "completed", response.StatusCode, usage, result.Response, time.Since(started))
 	result.Usage = record.Usage
 	result.EstimatedCostUSD = record.EstimatedCostUSD
 	g.addRecord(record)
@@ -2061,9 +2081,9 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 	return true
 }
 
-func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
+func parseChunk(data []byte, content *strings.Builder, usage **Usage) (hasContent, valid bool) {
 	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
-		return
+		return false, false
 	}
 	var chunk struct {
 		Usage   *Usage `json:"usage"`
@@ -2075,15 +2095,19 @@ func parseChunk(data []byte, content *strings.Builder, usage **Usage) {
 		} `json:"choices"`
 	}
 	if json.Unmarshal(data, &chunk) != nil {
-		return
+		return false, false
 	}
 	if chunk.Usage != nil {
 		*usage = chunk.Usage
 	}
 	for _, choice := range chunk.Choices {
+		if choice.Delta.Content != "" {
+			hasContent = true
+		}
 		content.WriteString(choice.Delta.Content)
 		content.WriteString(choice.Text)
 	}
+	return hasContent, true
 }
 
 func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, usage *Usage, content string, latency time.Duration) RequestRecord {
@@ -2097,7 +2121,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 	model := route.Model
 	var estimatedCost *float64
 	if usage != nil && usage.inputKnown && usage.outputKnown {
-		if inputRate, outputRate, cachedInputRate, configured := modelCosts(model); configured {
+		if inputRate, outputRate, cachedInputRate, configured := g.modelCosts(model); configured {
 			cached := 0
 			if usage.CachedTokens != nil {
 				cached = *usage.CachedTokens
@@ -2147,11 +2171,24 @@ func setRouteHeaders(w http.ResponseWriter, route requestRoute) {
 	w.Header().Set("X-LLM-Router-Fallback", strconv.FormatBool(route.Fallback))
 }
 
-func modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {
-	for _, modelConfig := range model.Provider.Models {
-		if modelConfig.Alias == model.Alias && modelConfig.InputCostPer1KTokens != nil && modelConfig.OutputCostPer1KTokens != nil {
-			return *modelConfig.InputCostPer1KTokens, *modelConfig.OutputCostPer1KTokens, modelConfig.CachedInputCostPer1KTokens, true
+func (g *Gateway) modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {
+	var fallback *usage_costs.Price
+	for _, price := range g.usageCosts.Prices() {
+		if price.Model != model.Alias {
+			continue
 		}
+		if price.Provider == model.Provider.Name {
+			if price.InputUSDPer1K == nil || price.OutputUSDPer1K == nil {
+				return 0, 0, nil, false
+			}
+			return *price.InputUSDPer1K, *price.OutputUSDPer1K, price.CachedInputUSDPer1K, true
+		}
+		if price.Provider == "" {
+			fallback = &price
+		}
+	}
+	if fallback != nil && fallback.InputUSDPer1K != nil && fallback.OutputUSDPer1K != nil {
+		return *fallback.InputUSDPer1K, *fallback.OutputUSDPer1K, fallback.CachedInputUSDPer1K, true
 	}
 	return 0, 0, nil, false
 }

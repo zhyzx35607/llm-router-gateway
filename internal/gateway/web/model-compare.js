@@ -11,10 +11,17 @@ const compareResultsSummary = document.querySelector('#compare-results-summary')
 const compareSnapshot = document.querySelector('#compare-snapshot');
 const compareExportButton = document.querySelector('#compare-export-markdown');
 const compareExportCSVButton = document.querySelector('#compare-export-csv');
+const compareHistorySelect = document.querySelector('#compare-history-select');
+const compareHistoryOpenButton = document.querySelector('#compare-history-open');
+const compareHistorySaveButton = document.querySelector('#compare-history-save');
+const compareHistoryDeleteButton = document.querySelector('#compare-history-delete');
+const compareHistoryStatus = document.querySelector('#compare-history-status');
 
 let compareModels = [];
 let lastComparison = null;
+let comparisonHistory = [];
 let comparisonRunning = false;
+const compareHistoryStorageKey = 'llm-router-gateway.model-compare.history.v1';
 
 function selectedCompareModels() {
   const selectedIDs = new Set([...compareModelList.querySelectorAll('input:checked')].map((input) => input.value));
@@ -27,9 +34,9 @@ function updateCompareControls() {
   compareModelList.querySelectorAll('.compare-model-option').forEach((option) => {
     const checkbox = option.querySelector('input');
     option.classList.toggle('selected', checkbox.checked);
-    checkbox.disabled = comparisonRunning || (!checkbox.checked && selected >= 3);
+    checkbox.disabled = comparisonRunning || (!checkbox.checked && selected >= 4);
   });
-  compareModelCount.textContent = `${selected} / 3 个已选`;
+  compareModelCount.textContent = `${selected} / 4 个已选`;
   compareRunButton.disabled = comparisonRunning || selected < 2 || !hasPrompt;
   comparePrompt.disabled = comparisonRunning;
   compareSystemPrompt.disabled = comparisonRunning;
@@ -37,8 +44,76 @@ function updateCompareControls() {
   if (!comparisonRunning && compareModels.length) {
     compareRunStatus.textContent = selected < 2
       ? '至少选择两个模型并输入问题。'
-      : (selected >= 3 ? '已选满三个模型，可提交问题。' : `已选择 ${selected} 个模型。`);
+      : (selected >= 4 ? '已选满四个模型，可提交问题。' : `已选择 ${selected} 个模型。`);
   }
+  updateCompareHistoryControls();
+}
+
+function updateCompareHistoryControls() {
+  const hasSelectedRecord = comparisonHistory.some((record) => record.id === compareHistorySelect.value);
+  compareHistorySelect.disabled = comparisonHistory.length === 0;
+  compareHistoryOpenButton.disabled = !hasSelectedRecord || comparisonRunning;
+  compareHistoryDeleteButton.disabled = !hasSelectedRecord || comparisonRunning;
+  compareHistorySaveButton.disabled = !lastComparison || comparisonRunning;
+}
+
+function renderCompareHistory(selectedID = '') {
+  compareHistorySelect.replaceChildren();
+  if (!comparisonHistory.length) {
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = '暂无本地记录';
+    compareHistorySelect.append(empty);
+  } else {
+    comparisonHistory.forEach((record) => {
+      const option = document.createElement('option');
+      option.value = record.id;
+      const promptSummary = String(record.prompt || '').replace(/\s+/g, ' ').slice(0, 42);
+      option.textContent = `${record.createdAt || '未记录时间'} · ${promptSummary || '无问题文本'}`;
+      compareHistorySelect.append(option);
+    });
+    compareHistorySelect.value = comparisonHistory.some((record) => record.id === selectedID)
+      ? selectedID
+      : comparisonHistory[0].id;
+  }
+  updateCompareHistoryControls();
+}
+
+function persistCompareHistory() {
+  try {
+    localStorage.setItem(compareHistoryStorageKey, JSON.stringify(comparisonHistory.slice(0, 20)));
+    return true;
+  } catch {
+    compareHistoryStatus.textContent = '无法保存到浏览器本地存储；请检查浏览器存储空间或隐私设置。';
+    compareHistoryStatus.classList.add('error');
+    return false;
+  }
+}
+
+function saveComparisonHistory(comparison) {
+  if (!comparison.id) comparison.id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  comparisonHistory = [comparison, ...comparisonHistory.filter((record) => record.id !== comparison.id)].slice(0, 20);
+  const saved = persistCompareHistory();
+  renderCompareHistory(comparison.id);
+  if (saved) {
+    compareHistoryStatus.textContent = '本地记录已保存到当前浏览器；其他浏览器或设备无法访问。';
+    compareHistoryStatus.classList.remove('error');
+  }
+  return saved;
+}
+
+function readComparisonHistory() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(compareHistoryStorageKey) || '[]');
+    comparisonHistory = Array.isArray(stored)
+      ? stored.filter((record) => record && typeof record.id === 'string' && Array.isArray(record.results))
+      : [];
+  } catch {
+    comparisonHistory = [];
+    compareHistoryStatus.textContent = '无法读取本地记录；浏览器本地存储不可用或记录格式无效。';
+    compareHistoryStatus.classList.add('error');
+  }
+  renderCompareHistory();
 }
 
 function createCompareModelOption(model) {
@@ -134,16 +209,19 @@ function makeResultCard(model) {
 
   const meta = document.createElement('div');
   meta.className = 'compare-result-meta';
+  const firstResponse = document.createElement('span');
+  firstResponse.className = 'compare-result-first-response';
+  firstResponse.textContent = '首段响应 —';
   const latency = document.createElement('span');
   latency.className = 'compare-result-latency';
-  latency.textContent = '耗时 —';
+  latency.textContent = '总耗时 —';
   const usage = document.createElement('span');
   usage.className = 'compare-result-usage';
   usage.textContent = '用量不可用';
   const cost = document.createElement('span');
   cost.className = 'compare-result-cost';
   cost.textContent = '费用未估算';
-  meta.append(latency, usage, cost);
+  meta.append(firstResponse, latency, usage, cost);
 
   const error = document.createElement('p');
   error.className = 'compare-result-error';
@@ -181,8 +259,10 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   const errorText = result.error || '';
   const failed = Boolean(errorText);
   const response = typeof result.response === 'string' ? result.response : '';
-  const latencyMS = Number.isFinite(Number(result.latency_ms)) ? Number(result.latency_ms) : Math.round(elapsedMS);
+  const totalMS = reportedNumber(result.latency_ms) ?? (reportedNumber(elapsedMS) === null ? null : Math.round(Number(elapsedMS)));
+  const firstResponseMS = reportedNumber(result.first_response_ms);
   const status = card.querySelector('.compare-result-status');
+  const firstResponse = card.querySelector('.compare-result-first-response');
   const latency = card.querySelector('.compare-result-latency');
   const usage = card.querySelector('.compare-result-usage');
   const cost = card.querySelector('.compare-result-cost');
@@ -195,7 +275,8 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   if (result.upstream_model || model.upstream_model) actualDetails.push(result.upstream_model || model.upstream_model);
   card.querySelector('.compare-result-name').textContent = actualName;
   modelDetails.textContent = actualDetails.join(' · ');
-  latency.textContent = `耗时 ${latencyMS.toLocaleString()} 毫秒`;
+  firstResponse.textContent = firstResponseMS === null ? '首段响应 —' : `首段响应 ${firstResponseMS.toLocaleString()} 毫秒`;
+  latency.textContent = totalMS === null ? '总耗时 —' : `总耗时 ${totalMS.toLocaleString()} 毫秒`;
   const reportedUsage = result.usage && typeof result.usage === 'object' ? result.usage : null;
   const tokenCount = (key) => {
     const value = reportedNumber(reportedUsage?.[key]);
@@ -207,9 +288,10 @@ function setCompareCardResult(card, model, result, elapsedMS) {
     usage.textContent = '用量不可用';
   }
   const estimatedCost = result.estimated_cost_usd;
+  const costBasis = result.cost_basis || result.estimated_cost_basis || result.pricing_basis || '按已配置的输入、输出令牌单价估算';
   cost.textContent = formatReportedCost(estimatedCost) === null
     ? '费用未估算'
-    : `费用 ${formatReportedCost(estimatedCost)}`;
+    : `估算费用 ${formatReportedCost(estimatedCost)}（${costBasis}）`;
   card.classList.toggle('is-error', failed);
   card.classList.remove('is-pending');
   status.className = `compare-result-status ${failed ? 'failed' : 'complete'}`;
@@ -227,9 +309,11 @@ function setCompareCardResult(card, model, result, elapsedMS) {
     alias: result.alias || model.alias || model.id,
     upstream_model: result.upstream_model || model.upstream_model,
     response,
-    latency_ms: latencyMS,
+    first_response_ms: firstResponseMS,
+    latency_ms: totalMS,
     usage: reportedUsage,
     estimated_cost_usd: estimatedCost ?? null,
+    cost_basis: reportedNumber(estimatedCost) === null ? '' : costBasis,
     error: errorText,
   };
 }
@@ -247,7 +331,13 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
     const raw = await response.text();
     let payload = {};
     try { payload = raw ? JSON.parse(raw) : {}; } catch { /* Use the response text as the error detail. */ }
-    if (!response.ok) throw new Error(payload.error || raw || `网关返回 ${response.status}`);
+    if (!response.ok) {
+      const detail = payload && typeof payload === 'object' ? payload : {};
+      return setCompareCardResult(card, model, {
+        ...detail,
+        error: detail.error || raw || `网关返回 ${response.status}`,
+      }, performance.now() - startedAt);
+    }
     return setCompareCardResult(card, model, payload, performance.now() - startedAt);
   } catch (error) {
     const message = error instanceof TypeError ? '无法连接网关，请检查服务后重试。' : (error.message || '请求失败');
@@ -285,7 +375,8 @@ function markdownContent(comparison) {
       ? `输入 ${usage.prompt_tokens ?? '—'} · 输出 ${usage.completion_tokens ?? '—'} · 合计 ${usage.total_tokens ?? '—'} 令牌`
       : '不可用';
     const costSummary = formatReportedCost(result.estimated_cost_usd) || '未估算';
-    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}`);
+    const costBasis = result.cost_basis || '按已配置的输入、输出令牌单价估算';
+    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 首段响应：${result.first_response_ms ?? '—'} 毫秒`, `- 总耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}${result.estimated_cost_usd == null ? '' : `（${costBasis}）`}`);
     if (result.error) {
       lines.push(`- 状态：调用失败`, '', '错误信息：', '', markdownFence(result.error), result.error, markdownFence(result.error), '');
       continue;
@@ -316,8 +407,8 @@ function csvCell(value) {
 
 function csvContent(comparison) {
   const columns = [
-    '导出时间', '问题', '系统提示', '模型名称', '服务商', '模型别名', '上游模型', '耗时（毫秒）',
-    '输入令牌', '输出令牌', '总令牌', '估算费用（USD）', '回答', '错误信息',
+    '导出时间', '问题', '系统提示', '模型名称', '服务商', '模型别名', '上游模型', '首段响应（毫秒）', '总耗时（毫秒）',
+    '输入令牌', '输出令牌', '总令牌', '估算费用（USD）', '估价依据', '回答', '错误信息',
   ];
   const rows = comparison.results.map((result) => [
     comparison.createdAt,
@@ -327,11 +418,13 @@ function csvContent(comparison) {
     result.provider,
     result.alias || result.model_id,
     result.upstream_model,
+    result.first_response_ms,
     result.latency_ms,
     result.usage?.prompt_tokens,
     result.usage?.completion_tokens,
     result.usage?.total_tokens,
     result.estimated_cost_usd,
+    result.cost_basis,
     result.response,
     result.error,
   ]);
@@ -351,12 +444,47 @@ function saveCompareCSV() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function displayComparison(comparison) {
+  lastComparison = comparison;
+  comparePrompt.value = comparison.prompt || '';
+  compareSystemPrompt.value = comparison.systemPrompt || '';
+  const selectedIDs = new Set((comparison.results || []).map((result) => result.model_id).filter(Boolean));
+  compareModelList.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+    checkbox.checked = selectedIDs.has(checkbox.value);
+  });
+  compareResults.replaceChildren();
+  const failures = (comparison.results || []).filter((result) => result.error).length;
+  (comparison.results || []).forEach((result) => {
+    const model = compareModels.find((candidate) => candidate.id === result.model_id) || {
+      id: result.model_id || result.alias || 'unknown',
+      name: result.name || result.model_id,
+      provider: result.provider,
+      alias: result.alias,
+      upstream_model: result.upstream_model,
+    };
+    const card = makeResultCard(model);
+    setCompareCardResult(card, model, result, null);
+  });
+  const snapshotLines = [`本次问题：\n${comparison.prompt || ''}`];
+  if (comparison.systemPrompt) snapshotLines.push(`系统提示：\n${comparison.systemPrompt}`);
+  snapshotLines.push(`所选模型：\n${(comparison.results || []).map((result) => `${result.provider || '服务商未知'} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
+  compareSnapshot.textContent = snapshotLines.join('\n\n');
+  compareSnapshot.hidden = false;
+  compareExportButton.disabled = !(comparison.results || []).length;
+  compareExportCSVButton.disabled = !(comparison.results || []).length;
+  compareResultsSummary.textContent = failures
+    ? `${comparison.results.length - failures} 个回答已完成，${failures} 个调用失败。`
+    : `${(comparison.results || []).length} 个回答均已完成。`;
+  updateCompareControls();
+  compareRunStatus.textContent = '已打开本地对比记录。';
+}
+
 compareForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const selected = selectedCompareModels();
   const prompt = comparePrompt.value.trim();
   const systemPrompt = compareSystemPrompt.value.trim();
-  if (selected.length < 2 || selected.length > 3 || !prompt || comparisonRunning) return;
+  if (selected.length < 2 || selected.length > 4 || !prompt || comparisonRunning) return;
 
   comparisonRunning = true;
   lastComparison = null;
@@ -374,22 +502,35 @@ compareForm.addEventListener('submit', async (event) => {
   const results = await Promise.all(cards.map(([model, card]) => requestCompareModel(model, prompt, systemPrompt, card)));
   const failures = results.filter((result) => result.error).length;
   lastComparison = { prompt, systemPrompt, createdAt: new Date().toLocaleString('zh-CN'), results };
-  const snapshotLines = [`本次问题：\n${prompt}`];
-  if (systemPrompt) snapshotLines.push(`系统提示：\n${systemPrompt}`);
-  snapshotLines.push(`所选模型：${results.map((result) => `${result.provider} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
-  compareSnapshot.textContent = snapshotLines.join('\n\n');
-  compareSnapshot.hidden = false;
-  compareExportButton.disabled = results.length === 0;
-  compareExportCSVButton.disabled = results.length === 0;
-  compareResultsSummary.textContent = failures
-    ? `${results.length - failures} 个回答已完成，${failures} 个调用失败。`
-    : `${results.length} 个回答均已完成。`;
+  displayComparison(lastComparison);
   compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
+  saveComparisonHistory(lastComparison);
   comparisonRunning = false;
   updateCompareControls();
 });
 
 comparePrompt.addEventListener('input', updateCompareControls);
+compareHistorySelect.addEventListener('change', updateCompareHistoryControls);
+compareHistoryOpenButton.addEventListener('click', () => {
+  const comparison = comparisonHistory.find((record) => record.id === compareHistorySelect.value);
+  if (comparison) displayComparison(comparison);
+});
+compareHistorySaveButton.addEventListener('click', () => {
+  if (!lastComparison) return;
+  saveComparisonHistory(lastComparison);
+});
+compareHistoryDeleteButton.addEventListener('click', () => {
+  const selectedID = compareHistorySelect.value;
+  if (!selectedID) return;
+  comparisonHistory = comparisonHistory.filter((record) => record.id !== selectedID);
+  const saved = persistCompareHistory();
+  renderCompareHistory();
+  if (saved) {
+    compareHistoryStatus.textContent = '已删除所选本地记录。';
+    compareHistoryStatus.classList.remove('error');
+  }
+});
 compareExportButton.addEventListener('click', saveCompareMarkdown);
 compareExportCSVButton.addEventListener('click', saveCompareCSV);
+readComparisonHistory();
 loadCompareModels();
