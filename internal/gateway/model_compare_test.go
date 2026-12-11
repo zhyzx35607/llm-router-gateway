@@ -209,3 +209,30 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		t.Fatalf("comparison request history = %+v", history.Requests)
 	}
 }
+
+func TestModelCompareRejectsOversizedSSEAfterValidChunk(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, strings.Repeat("x", 8<<20))
+	}))
+	defer upstream.Close()
+
+	gateway := New(testConfig(upstream.URL, ""))
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	body := fmt.Sprintf(`{"model_id":%q,"prompt":"hello"}`, modelCompareID(gateway.modelList[0]))
+	response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var result modelCompareResult
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusBadGateway || result.Error != "上游响应超过大小限制" {
+		t.Fatalf("oversized comparison result = %+v (HTTP %d)", result, response.StatusCode)
+	}
+}

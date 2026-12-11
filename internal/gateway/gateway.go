@@ -583,9 +583,19 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	var usage *Usage
 	var firstResponseMS *int64
 	var sawValidChunk bool
-	reader := bufio.NewReader(io.LimitReader(response.Body, 8<<20))
+	const maxResponseBytes = 8 << 20
+	reader := bufio.NewReader(io.LimitReader(response.Body, maxResponseBytes+1))
+	var responseBytes int64
 	for {
 		line, readErr := reader.ReadBytes('\n')
+		responseBytes += int64(len(line))
+		if responseBytes > maxResponseBytes {
+			result.LatencyMS = time.Since(started).Milliseconds()
+			result.Error = "上游响应超过大小限制"
+			g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, usage, content.String(), time.Since(started)))
+			writeJSON(w, http.StatusBadGateway, result)
+			return
+		}
 		if len(line) > 0 && bytes.HasPrefix(bytes.TrimSpace(line), []byte("data:")) {
 			data := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")))
 			hasContent, validChunk := parseChunk(data, content, &usage)
