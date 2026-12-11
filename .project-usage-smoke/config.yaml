@@ -1,0 +1,13 @@
+server:
+  address: "127.0.0.1:18089"
+providers:
+  - name: openai
+    base_url: "https://api.openai.com/v1"
+    api_key: "${OPENAI_API_KEY}"
+    models:
+      - alias: cloud
+        model: gpt-4o-mini
+        capabilities:
+          text: true
+          vision: true
+usage_costs: "usage-costs.json"
