@@ -35,6 +35,7 @@ jobs:
           node --check gateway/routing_playground/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
+      - run: bash scripts/smoke-model-favorites.sh
       - run: bash scripts/smoke-provider-latency.sh
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke-request-replay.sh

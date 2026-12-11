@@ -555,9 +555,41 @@
           <section class="panel models-panel">
             <div class="panel-heading compact-heading">
               <div><p class="eyebrow">配置</p><h2>可用模型</h2></div>
-              <span class="count-pill" id="model-count">—</span>
+              <div class="model-list-heading-actions">
+                <button id="model-list-favorites-filter" class="text-button model-list-favorites-filter" type="button" aria-pressed="false">仅看常用</button>
+                <span class="count-pill" id="model-count">—</span>
+              </div>
             </div>
             <div id="model-list" class="model-list"><p class="empty-state">正在加载已配置的模型别名…</p></div>
+          </section>
+
+          <section class="panel favorites-panel" aria-labelledby="model-favorites-heading">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">快捷试问</p><h2 id="model-favorites-heading">常用模型</h2></div>
+              <span class="count-pill" id="model-favorites-count">0</span>
+            </div>
+            <div id="model-favorites-list" class="model-favorites-list">
+              <p class="empty-state">点击模型旁的星标，将它加入常用列表。</p>
+            </div>
+            <form id="model-favorite-question-form" class="favorite-question-form">
+              <label class="field-label" for="favorite-model-select">选择常用模型</label>
+              <select id="favorite-model-select" name="model" required disabled>
+                <option value="">请先收藏一个模型</option>
+              </select>
+              <label class="field-label favorite-prompt-label" for="favorite-prompt">试问内容</label>
+              <textarea id="favorite-prompt" name="prompt" rows="3" placeholder="输入问题…" required></textarea>
+              <button class="send-button favorite-send-button" id="favorite-send-button" type="submit" disabled><span>发送试问</span><span aria-hidden="true">↗</span></button>
+              <p id="model-favorites-status" class="favorites-status" role="status" aria-live="polite"></p>
+            </form>
+            <section id="model-favorites-result" class="favorite-result" aria-label="试问结果" aria-live="polite" hidden>
+              <div class="favorite-result-heading">
+                <span>最近一次试问</span>
+                <span id="model-favorites-result-model" class="favorite-result-model"></span>
+                <span id="model-favorites-result-time" class="favorite-result-time"></span>
+              </div>
+              <p id="model-favorites-error" class="favorite-result-error" role="alert" hidden></p>
+              <div id="model-favorites-answer" class="favorite-result-answer"></div>
+            </section>
           </section>
 
           <section class="panel info-panel">

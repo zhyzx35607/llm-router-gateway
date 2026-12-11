@@ -71,6 +71,23 @@ def make_handler(name, latency_ms, echo_prompt):
                     "total_tokens": 25,
                 },
             }
+            if request.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                content = response["choices"][0]["message"]["content"]
+                chunks = [
+                    {"choices": [{"delta": {"content": content}}]},
+                    {"choices": [], "usage": response["usage"]},
+                ]
+                for chunk in chunks:
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
+
             body = json.dumps(response).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

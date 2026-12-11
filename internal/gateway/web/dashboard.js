@@ -1,6 +1,19 @@
 const modelSelect = document.querySelector('#model-select');
 const modelList = document.querySelector('#model-list');
 const modelCount = document.querySelector('#model-count');
+const modelListFavoritesFilter = document.querySelector('#model-list-favorites-filter');
+const modelFavoritesCount = document.querySelector('#model-favorites-count');
+const modelFavoritesList = document.querySelector('#model-favorites-list');
+const favoriteModelSelect = document.querySelector('#favorite-model-select');
+const favoriteQuestionForm = document.querySelector('#model-favorite-question-form');
+const favoritePrompt = document.querySelector('#favorite-prompt');
+const favoriteSendButton = document.querySelector('#favorite-send-button');
+const favoritesStatus = document.querySelector('#model-favorites-status');
+const favoritesResult = document.querySelector('#model-favorites-result');
+const favoritesResultModel = document.querySelector('#model-favorites-result-model');
+const favoritesResultTime = document.querySelector('#model-favorites-result-time');
+const favoritesError = document.querySelector('#model-favorites-error');
+const favoritesAnswer = document.querySelector('#model-favorites-answer');
 const requestsBody = document.querySelector('#requests-body');
 const requestCount = document.querySelector('#request-count');
 const requestRange = document.querySelector('#request-range');
@@ -193,6 +206,11 @@ let chatModels = [];
 let attachedImage = null;
 let imageReadVersion = 0;
 let configuredModels = [];
+let favoriteModels = [];
+let favoriteModelOptions = [];
+let showingFavoriteModelsOnly = false;
+let favoriteMutationBusy = false;
+let favoriteRequestBusy = false;
 let fallbackDrafts = new Map();
 let fallbackSettingsLoaded = false;
 let modelAliases = [];
@@ -931,6 +949,194 @@ async function saveModelFallbacks() {
   }
 }
 
+function setFavoritesStatus(message, isError = false) {
+  favoritesStatus.textContent = message;
+  favoritesStatus.classList.toggle('error', isError);
+}
+
+function renderModelList() {
+  const models = favoriteModelOptions.length
+    ? favoriteModelOptions.filter((model) => !showingFavoriteModelsOnly || favoriteModels.includes(model.id))
+    : chatModels.map((model) => ({ id: model.id, alias: model.id, provider: model.owned_by || '' }))
+      .filter((model) => !showingFavoriteModelsOnly || favoriteModels.includes(model.id));
+  modelCount.textContent = String(favoriteModelOptions.length || chatModels.length);
+  modelList.replaceChildren();
+  if (!models.length) {
+    modelList.append(element('p', 'empty-state', showingFavoriteModelsOnly ? '尚未收藏可用模型。' : '尚未配置模型别名。'));
+    return;
+  }
+
+  for (const model of models) {
+    const row = element('div', 'model-row-item');
+    const main = element('div', 'model-main');
+    main.append(element('div', 'model-name', model.alias || model.id));
+    const chatModel = chatModels.find((item) => item.id === model.alias);
+    main.append(element('div', 'model-description', [model.upstream_model, chatModel && healthCapabilities(chatModel).vision ? '支持图片' : ''].filter(Boolean).join(' · ') || '已配置的别名'));
+    const toggle = element('button', 'model-favorite-toggle', favoriteModels.includes(model.id) ? '★' : '☆');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', String(favoriteModels.includes(model.id)));
+    toggle.setAttribute('aria-label', `${favoriteModels.includes(model.id) ? '取消收藏' : '收藏'} ${model.provider ? `${model.provider} · ` : ''}${model.alias || model.id}`);
+    toggle.title = favoriteModels.includes(model.id) ? '取消收藏' : '加入常用模型';
+    toggle.disabled = favoriteMutationBusy || !favoriteModelOptions.length;
+    toggle.addEventListener('click', () => toggleModelFavorite(model.id));
+    row.append(main, element('span', 'model-provider', model.provider || ''), toggle);
+    modelList.append(row);
+  }
+}
+
+function renderModelFavorites() {
+  const selectedModel = favoriteModelSelect.value;
+  const availableModels = favoriteModelOptions.filter((model) => favoriteModels.includes(model.id));
+  modelFavoritesCount.textContent = String(favoriteModels.length);
+  modelFavoritesList.replaceChildren();
+  if (!favoriteModels.length) {
+    modelFavoritesList.append(element('p', 'empty-state', '点击模型旁的星标，将它加入常用列表。'));
+  } else {
+    for (const modelID of favoriteModels) {
+      const row = element('div', 'favorite-model-row');
+      const model = favoriteModelOptions.find((option) => option.id === modelID);
+      const name = element('span', 'favorite-model-name', model ? `${model.provider} · ${model.alias || model.name || model.id}` : modelID);
+      name.title = model ? `${model.provider} · ${model.alias || model.name || model.id} → ${model.upstream_model}` : modelID;
+      row.append(name);
+      if (model) {
+        row.append(element('span', 'favorite-model-state', '可用'));
+      } else {
+        row.append(element('span', 'favorite-model-state', '当前不可用'));
+      }
+      const remove = element('button', 'favorite-remove', '移除');
+      remove.type = 'button';
+      remove.disabled = favoriteMutationBusy;
+      remove.setAttribute('aria-label', `取消收藏 ${modelID}`);
+      remove.addEventListener('click', () => toggleModelFavorite(modelID));
+      row.append(remove);
+      modelFavoritesList.append(row);
+    }
+  }
+
+  favoriteModelSelect.replaceChildren();
+  if (!availableModels.length) {
+    favoriteModelSelect.add(new Option(favoriteModels.length ? '没有可用的常用模型' : '请先收藏一个模型', ''));
+    favoriteModelSelect.disabled = true;
+    favoriteSendButton.disabled = true;
+    return;
+  }
+  favoriteModelSelect.disabled = favoriteMutationBusy || favoriteRequestBusy;
+  favoriteSendButton.disabled = favoriteMutationBusy || favoriteRequestBusy;
+  for (const model of availableModels) favoriteModelSelect.add(new Option(`${model.provider} · ${model.alias || model.name || model.id}`, model.id));
+  if (availableModels.some((model) => model.id === selectedModel)) favoriteModelSelect.value = selectedModel;
+  else favoriteModelSelect.selectedIndex = 0;
+}
+
+async function loadFavoriteModelOptions() {
+  try {
+    const result = await fetch('/dashboard/api/model-compare/models', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, '无法读取已配置模型'));
+    const payload = await result.json();
+    favoriteModelOptions = Array.isArray(payload.models) ? payload.models.filter((model) => model && typeof model.id === 'string') : [];
+    renderModelList();
+    renderModelFavorites();
+  } catch (error) {
+    setFavoritesStatus(error.message || '无法读取已配置模型。', true);
+  }
+}
+
+async function loadModelFavorites() {
+  try {
+    const result = await fetch('/dashboard/api/model-favorites', { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(await responseError(result, '无法读取常用模型'));
+    const payload = await result.json();
+    favoriteModels = Array.isArray(payload.models) ? [...new Set(payload.models.filter((model) => typeof model === 'string' && model.trim()).map((model) => model.trim()))] : [];
+    renderModelList();
+    renderModelFavorites();
+  } catch (error) {
+    setFavoritesStatus(error.message || '无法读取常用模型。', true);
+  }
+}
+
+async function toggleModelFavorite(modelID) {
+  if (favoriteMutationBusy) return;
+  const previous = favoriteModels;
+  favoriteModels = favoriteModels.includes(modelID)
+    ? favoriteModels.filter((model) => model !== modelID)
+    : [...favoriteModels, modelID].sort((left, right) => left.localeCompare(right));
+  favoriteMutationBusy = true;
+  renderModelList();
+  renderModelFavorites();
+  setFavoritesStatus('正在保存常用模型…');
+  try {
+    const result = await fetch('/dashboard/api/model-favorites', {
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: favoriteModels }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法保存常用模型'));
+    const payload = await result.json();
+    if (Array.isArray(payload.models)) favoriteModels = payload.models;
+    setFavoritesStatus(favoriteModels.includes(modelID) ? '已加入常用模型。' : '已从常用模型中移除。');
+  } catch (error) {
+    favoriteModels = previous;
+    setFavoritesStatus(error.message || '无法保存常用模型。', true);
+  } finally {
+    favoriteMutationBusy = false;
+    renderModelList();
+    renderModelFavorites();
+  }
+}
+
+async function sendFavoriteQuestion(event) {
+  event.preventDefault();
+  const modelID = favoriteModelSelect.value;
+  const prompt = favoritePrompt.value.trim();
+  if (!modelID || !prompt || favoriteRequestBusy) return;
+
+  const selectedModel = favoriteModelOptions.find((model) => model.id === modelID);
+  const startedAt = performance.now();
+  favoriteRequestBusy = true;
+  renderModelFavorites();
+  setFavoritesStatus('正在向所选模型发送真实请求…');
+  favoritesResult.hidden = false;
+  favoritesResultModel.textContent = selectedModel
+    ? `${selectedModel.provider} · ${selectedModel.alias || selectedModel.name || selectedModel.id} → ${selectedModel.upstream_model}`
+    : modelID;
+  favoritesResultTime.textContent = '请求中…';
+  favoritesError.hidden = true;
+  favoritesError.textContent = '';
+  favoritesAnswer.textContent = '';
+
+  try {
+    const response = await fetch('/dashboard/api/model-compare/run', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: modelID, prompt }),
+    });
+    const raw = await response.text();
+    let payload = {};
+    try { payload = raw ? JSON.parse(raw) : {}; } catch { /* Show the HTTP response text as the error detail. */ }
+    const elapsedMS = Math.round(performance.now() - startedAt);
+    const latencyMS = Number.isFinite(Number(payload.latency_ms)) ? Number(payload.latency_ms) : elapsedMS;
+    favoritesResultModel.textContent = [payload.provider || selectedModel?.provider, payload.alias || selectedModel?.alias || selectedModel?.name, payload.upstream_model || selectedModel?.upstream_model]
+      .filter(Boolean)
+      .join(' · ');
+    favoritesResultTime.textContent = `${latencyMS} 毫秒`;
+    if (!response.ok || payload.error) {
+      favoritesError.textContent = payload.error || raw || `网关返回 ${response.status}`;
+      favoritesError.hidden = false;
+      setFavoritesStatus('试问未成功，请查看错误详情。', true);
+      return;
+    }
+    favoritesAnswer.textContent = payload.response || '模型返回了空回答。';
+    setFavoritesStatus('试问已完成。');
+  } catch (error) {
+    favoritesResultTime.textContent = `${Math.round(performance.now() - startedAt)} 毫秒`;
+    favoritesError.textContent = error.message || '请求失败。';
+    favoritesError.hidden = false;
+    setFavoritesStatus('试问未成功，请查看错误详情。', true);
+  } finally {
+    favoriteRequestBusy = false;
+    renderModelFavorites();
+  }
+}
+
 function renderModels(models) {
   const selectedModel = modelSelect.value;
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
@@ -945,6 +1151,7 @@ function renderModels(models) {
   if (!chatModels.length) {
     renderChatModelOptions();
     modelList.replaceChildren(element('p', 'empty-state', '尚未配置模型别名。'));
+    renderModelFavorites();
     renderPresetModelChoices();
     renderChatPresetOptions();
     updateCopyRequestButton();
@@ -953,15 +1160,8 @@ function renderModels(models) {
 
   renderChatModelOptions(selectedModel);
   renderChatPresetOptions();
-  modelList.replaceChildren();
-  for (const model of chatModels) {
-    const row = element('div', 'model-row-item');
-    const main = element('div', 'model-main');
-    main.append(element('div', 'model-name', model.id));
-    main.append(element('div', 'model-description', healthCapabilities(model).vision ? '支持图片的模型' : '已配置的别名'));
-    row.append(main, element('span', 'model-provider', modelProvider(model)));
-    modelList.append(row);
-  }
+  renderModelList();
+  renderModelFavorites();
   renderPresetModelChoices();
   updateCopyRequestButton();
 }
@@ -4176,6 +4376,12 @@ routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 healthRefresh.addEventListener('click', checkProviders);
+modelListFavoritesFilter.addEventListener('click', () => {
+  showingFavoriteModelsOnly = !showingFavoriteModelsOnly;
+  modelListFavoritesFilter.setAttribute('aria-pressed', String(showingFavoriteModelsOnly));
+  renderModelList();
+});
+favoriteQuestionForm.addEventListener('submit', sendFavoriteQuestion);
 modelAliasForm.addEventListener('submit', saveModelAlias);
 modelAliasCancelButton.addEventListener('click', resetModelAliasForm);
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
@@ -4225,6 +4431,8 @@ document.querySelectorAll('.health-filter').forEach((button) => button.addEventL
 }));
 
 loadModels();
+loadFavoriteModelOptions();
+loadModelFavorites();
 loadModelAliases();
 loadPromptTemplates();
 loadPromptBatches();

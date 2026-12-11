@@ -26,6 +26,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelaliases "github.com/zhyzx35607/llm-router-gateway/gateway/model_aliases"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
+	modelfavorites "github.com/zhyzx35607/llm-router-gateway/gateway/model_favorites"
 	modelplayground "github.com/zhyzx35607/llm-router-gateway/gateway/model_playground"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	projectusage "github.com/zhyzx35607/llm-router-gateway/gateway/project_usage"
@@ -164,6 +165,7 @@ type Gateway struct {
 	routingPresets     *routingpresets.Store
 	routingRules       *routingplayground.Store
 	modelAliases       *modelaliases.Store
+	modelFavorites     *modelfavorites.Store
 	presets            *model_presets.Store
 	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
@@ -194,6 +196,9 @@ func New(config Config) *Gateway {
 	}
 	if config.ModelAliasStore == nil {
 		config.ModelAliasStore = modelaliases.NewMemory()
+	}
+	if config.ModelFavoritesStore == nil {
+		config.ModelFavoritesStore = modelfavorites.NewMemory()
 	}
 	if config.PresetStore == nil {
 		config.PresetStore = model_presets.NewMemory()
@@ -258,6 +263,7 @@ func New(config Config) *Gateway {
 		routingPresets:   config.RoutingPresetStore,
 		routingRules:     config.RoutingRuleStore,
 		modelAliases:     config.ModelAliasStore,
+		modelFavorites:   config.ModelFavoritesStore,
 		presets:          config.PresetStore,
 		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
@@ -337,6 +343,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
 		g.handleModelPresets(w, r)
+	case r.URL.Path == "/dashboard/api/model-favorites":
+		g.handleModelFavorites(w, r)
 	case r.URL.Path == "/dashboard/api/routing-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/routing-presets/"):
 		g.handleRoutingPresets(w, r)
 	case r.URL.Path == "/dashboard/api/model-aliases" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-aliases/"):

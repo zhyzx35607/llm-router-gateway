@@ -14,6 +14,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
 	modelaliases "github.com/zhyzx35607/llm-router-gateway/gateway/model_aliases"
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
+	modelfavorites "github.com/zhyzx35607/llm-router-gateway/gateway/model_favorites"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_library"
@@ -41,6 +42,7 @@ type Config struct {
 	PromptTemplateStore *prompt_templates.Store
 	UsageCostsStore     *usage_costs.Store
 	ModelAliasStore     *modelaliases.Store
+	ModelFavoritesStore *modelfavorites.Store
 }
 
 type Provider struct {
@@ -70,6 +72,7 @@ type fileConfig struct {
 	RoutingPlayground string     `yaml:"routing_playground"`
 	ModelPresets      string     `yaml:"model_presets"`
 	ModelAliases      string     `yaml:"model_aliases"`
+	ModelFavorites    string     `yaml:"model_favorites"`
 	ModelFallbacks    string     `yaml:"model_fallbacks"`
 	ChatWorkspace     string     `yaml:"chat_workspace"`
 	ChatSessions      string     `yaml:"chat_sessions"`
@@ -188,6 +191,17 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if err := validateModelAliasReferences(modelAliases.List(), raw.Providers); err != nil {
 		return Config{}, err
+	}
+	modelFavoritesPath := raw.ModelFavorites
+	if modelFavoritesPath == "" {
+		modelFavoritesPath = "model-favorites.json"
+	}
+	if !filepath.IsAbs(modelFavoritesPath) {
+		modelFavoritesPath = filepath.Join(filepath.Dir(path), modelFavoritesPath)
+	}
+	modelFavorites, err := modelfavorites.Open(modelFavoritesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("打开常用模型：%w", err)
 	}
 	routingRulesPath := raw.RoutingPlayground
 	if routingRulesPath == "" {
@@ -344,7 +358,7 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases, ModelFavoritesStore: modelFavorites}, nil
 }
 
 func validateModelAliasReferences(aliases []modelaliases.Alias, providers []Provider) error {
