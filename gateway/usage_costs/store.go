@@ -31,6 +31,7 @@ type Record struct {
 	ID         string `json:"id"`
 	CreatedAt  string `json:"created_at"`
 	Model      string `json:"model"`
+	Project    string `json:"project,omitempty"`
 	LatencyMS  *int64 `json:"latency_ms,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Usage      *Usage `json:"usage"`
@@ -252,6 +253,9 @@ func legacyKeyID(id string) string {
 }
 
 func mergeRecord(current, update Record) Record {
+	if strings.TrimSpace(update.Project) == "" {
+		update.Project = current.Project
+	}
 	if update.KeyID == "" {
 		update.KeyID = current.KeyID
 	}

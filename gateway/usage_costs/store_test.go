@@ -78,7 +78,7 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	}
 	latency, input, output, total := int64(32), int64(5), int64(7), int64(12)
 	if err := store.Append(Record{
-		ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha", LatencyMS: &latency,
+		ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha", Project: "平台A", LatencyMS: &latency,
 		Usage: &Usage{InputTokens: &input, OutputTokens: &output, TotalTokens: &total},
 	}); err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	}
 	defer store.Close()
 	first := store.Snapshot()
-	if len(first) != 1 || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
+	if len(first) != 1 || first[0].Project != "平台A" || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
 		t.Fatalf("restored record = %#v", first)
 	}
 	*first[0].LatencyMS = 999
