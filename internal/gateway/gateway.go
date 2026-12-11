@@ -28,6 +28,7 @@ import (
 	modelfallback "github.com/zhyzx35607/llm-router-gateway/gateway/model_fallback"
 	modelplayground "github.com/zhyzx35607/llm-router-gateway/gateway/model_playground"
 	model_presets "github.com/zhyzx35607/llm-router-gateway/gateway/model_presets"
+	projectusage "github.com/zhyzx35607/llm-router-gateway/gateway/project_usage"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_library"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
@@ -124,6 +125,7 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 type RequestRecord struct {
 	ID               string          `json:"id"`
 	CreatedAt        string          `json:"created_at"`
+	Project          string          `json:"project,omitempty"`
 	RequestedModel   string          `json:"requested_model,omitempty"`
 	Profile          string          `json:"profile,omitempty"`
 	Model            string          `json:"model"`
@@ -158,6 +160,7 @@ type Gateway struct {
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
 	usageDashboard     http.Handler
+	projectUsage       http.Handler
 	previewProviders   []route_preview.Provider
 	routingProfiles    []routingpolicies.Profile
 	client             *http.Client
@@ -252,6 +255,7 @@ func New(config Config) *Gateway {
 		healthProviders:  healthProviders,
 	}
 	gateway.usageDashboard = usage_dashboard.NewHandler(gateway.usageCosts)
+	gateway.projectUsage = projectusage.NewHandler(gateway.usageCosts)
 	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
 	gateway.speechGeneration = speech_generation.NewHandler(gateway.resolveSpeechModels, gateway.client)
 	return gateway
@@ -271,6 +275,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleUsageCosts(w, r)
 	case r.URL.Path == "/dashboard/api/usage-trends" || r.URL.Path == "/dashboard/api/usage-trends/export.csv":
 		g.usageDashboard.ServeHTTP(w, r)
+	case r.URL.Path == "/dashboard/api/project-usage":
+		g.projectUsage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:
 		g.handleUsageCostRequests(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/prices":
@@ -1654,6 +1660,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	delete(input, "router_preset")
 	requestedModel := strings.TrimSpace(alias)
 	requestedProvider := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
+	project := strings.TrimSpace(r.Header.Get("X-Project"))
 	var routes []Model
 	var selectedPreset routingpresets.Preset
 	applyPreset := false
@@ -1788,7 +1795,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		route := requestRoute{
 			RequestID: fmt.Sprintf("%d", time.Now().UnixNano()),
-			Model:     model, Profile: profileName, RequestedModel: alias,
+			Model:     model, Profile: profileName, RequestedModel: alias, Project: project,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
 			ReplayRequest: request_replay.Capture(input, model.Alias, profileName, model.Provider.Name),
 		}
@@ -1844,6 +1851,7 @@ type requestRoute struct {
 	Model          Model
 	Profile        string
 	RequestedModel string
+	Project        string
 	Fallback       bool
 	FallbackReason string
 	KeyID          string
@@ -2053,6 +2061,7 @@ func (g *Gateway) newRecord(route requestRoute, status string, statusCode int, u
 	return RequestRecord{
 		ID:               requestID,
 		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+		Project:          route.Project,
 		RequestedModel:   route.RequestedModel,
 		Profile:          route.Profile,
 		Model:            model.Alias,
@@ -2112,7 +2121,7 @@ func (g *Gateway) addRecord(record RequestRecord) {
 		}
 	}
 	if err := g.usageCosts.Append(usage_costs.Record{
-		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
+		ID: record.ID, CreatedAt: record.CreatedAt, Project: record.Project, Model: record.Model,
 		LatencyMS: &record.LatencyMS, Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
 		Status: record.Status, StatusCode: record.StatusCode,
 	}); err != nil {

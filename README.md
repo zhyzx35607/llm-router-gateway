@@ -17,6 +17,7 @@
 - 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
 - 在仪表盘的用量账单中按日期范围和模型筛选调用，查看请求次数、令牌用量及估算费用，展开单次请求详情，并将筛选结果导出为 CSV。
 - 在独立的“模型用量与费用”页面按日期范围查看调用数、令牌量、每日费用趋势和模型明细；费用按当前单价估算，并可导出 CSV。
+- 调用聊天接口时可通过 `X-Project` 标记项目；仪表盘“项目用量”按日期、项目和模型汇总请求数及上游实际返回的令牌数，未标记请求归入“未分类”。
 - 按客户端 API 密钥筛选请求次数和模型分布，查看单个密钥的请求明细并下载 CSV；界面只显示不可用于认证的密钥标识，不显示密钥原文。
 - 管理对话、提示词模板、批量提示词、模型调用预设、路由预览和上游健康状态。预设可保存服务商、模型、温度、最大输出长度和系统提示，并可在调试台切换、编辑、复制、删除、导入或导出。
 - 提供命令行批量请求和模型对比工具。
@@ -115,6 +116,48 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
+
+### 按项目查看用量
+
+给聊天请求附上 `X-Project` 请求头即可标记项目。项目名称会按请求原样记录，省略该请求头的旧客户端仍可正常调用，其用量归入“未分类”。例如，使用配置中的 `local` 模型：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'X-Project: customer-support' \
+  -d '{"model":"local","messages":[{"role":"user","content":"总结今天的支持请求。"}]}'
+```
+
+#### 真实网关冒烟验证
+
+使用已配置且会在响应中返回 `usage` 的模型。以下示例采用 `examples/openai.yaml` 中的 `cloud` 别名；先设置有效密钥并启动网关。如果你使用其他服务商，请将模型名替换为该配置中的别名。每条命令会调用真实上游，可能产生费用：
+
+```sh
+export OPENAI_API_KEY='你的 API 密钥'
+go run ./cmd/llm-router --config examples/openai.yaml
+```
+
+在另一个终端将下面四个请求逐条发送。保存每个响应里的 `usage.total_tokens`（若上游提供了 `prompt_tokens` 与 `completion_tokens`，也一并记录）：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' -H 'X-Project: alpha' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"项目 alpha 的第一次用量核对。"}]}'
+
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' -H 'X-Project: alpha' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"项目 alpha 的第二次用量核对。"}]}'
+
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' -H 'X-Project: beta' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"项目 beta 的用量核对。"}]}'
+
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"未标记项目的用量核对。"}]}'
+```
+
+打开仪表盘首页的“项目用量”，将日期范围设为这四次请求发生的 UTC 日期并筛选。应看到 `alpha` 两次、`beta` 一次、“未分类”一次；对每个项目，将页面的“令牌总数”与对应响应中的 `usage.total_tokens` 相加值核对。切换项目或日期筛选时，明细应相应更新。上游未返回用量的请求仍计入请求数，并显示为“未报告”；有用量字段但缺少 `total_tokens` 的请求显示为“用量不完整”，不会把未知用量当成零。只有上游明确返回 `total_tokens: 0` 时才显示零。
 
 ## 模型友好别名
 

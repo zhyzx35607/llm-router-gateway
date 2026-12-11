@@ -9,10 +9,12 @@
     <link rel="stylesheet" href="/model-compare.css">
     <link rel="stylesheet" href="/provider-latency.css">
     <link rel="stylesheet" href="/usage-trends.css">
+    <link rel="stylesheet" href="/project-usage.css">
     <script src="/dashboard.js" defer></script>
     <script src="/model-compare.js" defer></script>
     <script src="/provider-latency.js" defer></script>
     <script src="/usage-trends.js" defer></script>
+    <script src="/project-usage.js" defer></script>
   </head>
   <body>
     <main class="shell">
@@ -39,6 +41,7 @@
           <a class="health-link" href="#provider-health">服务商状态</a>
           <a class="health-link" href="#key-usage">密钥用量</a>
           <a class="health-link" href="#usage-trends">调用趋势</a>
+          <a class="health-link" href="#project-usage">项目用量</a>
           <a class="health-link" href="/usage-breakdown/">用量与费用</a>
           <a class="health-link" href="/request-cost-estimator/">提示词费用估算</a>
           <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
@@ -106,6 +109,40 @@
               <div class="usage-trends-plot" id="usage-trends-tokens" aria-label="令牌用量趋势图"></div>
               <div class="usage-trends-legend" id="usage-trends-tokens-legend" aria-label="模型图例"></div>
             </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="project-usage panel" id="project-usage" aria-labelledby="project-usage-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">团队项目统计</p>
+            <h2 id="project-usage-heading">项目用量</h2>
+            <p class="project-usage-intro">按项目、日期和模型汇总网关请求及上游实际报告的令牌数。</p>
+          </div>
+        </div>
+
+        <form id="project-usage-filters" class="project-usage-filters">
+          <label class="project-usage-field" for="project-usage-from">开始日期<input id="project-usage-from" name="from" type="date" required></label>
+          <label class="project-usage-field" for="project-usage-to">结束日期<input id="project-usage-to" name="to" type="date" required></label>
+          <label class="project-usage-field project-usage-project" for="project-usage-project">项目<select id="project-usage-project" name="project"><option value="">全部项目</option></select></label>
+          <button class="send-button project-usage-submit" type="submit"><span>查询用量</span><span aria-hidden="true">↗</span></button>
+        </form>
+
+        <p id="project-usage-status" class="project-usage-status" role="status" aria-live="polite">正在读取项目用量…</p>
+        <div id="project-usage-results" class="project-usage-results" hidden>
+          <div class="project-usage-metrics" aria-label="所选范围汇总">
+            <article class="project-usage-metric"><span>请求次数</span><strong id="project-usage-requests">—</strong><small>包括所有已记录请求</small></article>
+            <article class="project-usage-metric"><span>令牌总数</span><strong id="project-usage-tokens">—</strong><small>只有每次请求都返回 total_tokens 才显示总数；0 表示上游明确报告零令牌</small></article>
+            <article class="project-usage-metric"><span>含用量字段</span><strong id="project-usage-reported">—</strong><small>上游返回了令牌用量字段，包含缺少 total_tokens 的请求</small></article>
+            <article class="project-usage-metric"><span>缺少 total_tokens</span><strong id="project-usage-unknown-total">—</strong><small>有用量字段，但上游没有返回总令牌数</small></article>
+            <article class="project-usage-metric"><span>未报告 usage</span><strong id="project-usage-unreported">—</strong><small>上游没有返回用量字段</small></article>
+          </div>
+          <div class="project-usage-table-wrap">
+            <table class="project-usage-table">
+              <thead><tr><th scope="col">日期（UTC）</th><th scope="col">项目</th><th scope="col">模型</th><th scope="col">请求</th><th scope="col">含用量字段</th><th scope="col">缺少 total_tokens</th><th scope="col">未报告 usage</th><th scope="col">令牌总数</th></tr></thead>
+              <tbody id="project-usage-rows"></tbody>
+            </table>
           </div>
         </div>
       </section>
