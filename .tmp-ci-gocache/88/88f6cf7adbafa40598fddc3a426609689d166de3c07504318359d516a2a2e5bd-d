@@ -1,0 +1,24 @@
+# test log
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/.model-presets-1926024613.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/.model-presets-3066115220.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/.model-presets-2228474058.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/.model-presets-634740305.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStoreCRUDAndPersistence1985763303/001/presets.json
+open /data/factory-tmp/auto-20261211-router-request-replay
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestImportIsAtomicAndPersists2040348009/001/presets.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestImportIsAtomicAndPersists2040348009/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestImportIsAtomicAndPersists2040348009/001/.model-presets-2154410430.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestImportIsAtomicAndPersists2040348009/001/presets.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestImportIsAtomicAndPersists2040348009/001/presets.json
+open /data/factory-tmp/auto-20261211-router-request-replay

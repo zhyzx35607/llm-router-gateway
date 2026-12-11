@@ -14,6 +14,7 @@ import (
 func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	type completionRequest struct {
 		Model    string `json:"model"`
+		User     string `json:"user"`
 		Messages []struct {
 			Role    string `json:"role"`
 			Content string `json:"content"`
@@ -65,7 +66,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	gateway := httptest.NewServer(New(config))
 	defer gateway.Close()
 
-	originalBody := `{"model":"local","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":42,"presence_penalty":0.3,"logit_bias":{"50256":-100},"functions":[{"name":"lookup","parameters":{"type":"object"}}],"function_call":{"name":"lookup"},"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`
+	originalBody := `{"model":"local","user":"replay-smoke","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":42,"presence_penalty":0.3,"logit_bias":{"50256":-100},"functions":[{"name":"lookup","parameters":{"type":"object"}}],"function_call":{"name":"lookup"},"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`
 	originalResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", originalBody, "alternate")
 	if originalResponse.StatusCode != http.StatusOK || !strings.Contains(originalResponse.Body, "answer at 0.2") {
 		t.Fatalf("original request = %d %s", originalResponse.StatusCode, originalResponse.Body)
@@ -106,7 +107,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if err := json.NewDecoder(detailResponse.Body).Decode(&detail); err != nil {
 		t.Fatal(err)
 	}
-	if replay := detail.ReplayRequest; replay.Model != "local" || replay.RouterProvider != "alternate" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 42 || replay.PresencePenalty != 0.3 || replay.LogitBias["50256"] != -100 || len(replay.Functions) != 1 || string(replay.FunctionCall) != `{"name":"lookup"}` || len(replay.Modalities) != 2 || replay.Audio["voice"] != "alloy" || replay.Audio["format"] != "wav" {
+	if replay := detail.ReplayRequest; replay.Model != "local" || replay.RouterProvider != "alternate" || replay.User != "replay-smoke" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 42 || replay.PresencePenalty != 0.3 || replay.LogitBias["50256"] != -100 || len(replay.Functions) != 1 || string(replay.FunctionCall) != `{"name":"lookup"}` || len(replay.Modalities) != 2 || replay.Audio["voice"] != "alloy" || replay.Audio["format"] != "wav" {
 		t.Fatalf("restored request did not preserve model, messages, or generation parameters: %+v", replay)
 	}
 
@@ -133,7 +134,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		if index == 1 {
 			wantTemperature = 0.8
 		}
-		if call.Model != "alternate-upstream" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != "Compare these two approaches." || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
+		if call.Model != "alternate-upstream" || call.User != "replay-smoke" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != "Compare these two approaches." || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
 			t.Fatalf("routed provider request %d = %+v", index+1, call)
 		}
 	}

@@ -129,23 +129,32 @@ async function call(path, options) {
       throw new Error('网关未提供冒烟模型。');
     }
 
+    const originalPrompt = '请只输出字符串 OLD_REPLAY_MARKER，不要添加其他内容。';
+    const editedPrompt = '请只输出字符串 NEW_REPLAY_MARKER，不要添加其他内容。';
     const initial = await call('/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'replay-smoke-model',
-        messages: [{ role: 'user', content: '请只回复 OK。' }],
+        messages: [{ role: 'user', content: originalPrompt }],
         temperature: 0.2,
         max_tokens: 20,
       }),
     });
-    if (!initial.choices?.[0]?.message?.content) throw new Error('真实上游没有返回回答。');
+    const initialAnswer = initial.choices?.[0]?.message?.content || '';
+    if (!initialAnswer.includes('OLD_REPLAY_MARKER')) throw new Error('真实上游没有按原提示词返回回答。');
 
     const history = await call('/api/requests?range=all');
-    const original = history.requests?.[0];
+    const original = history.requests?.find((item) => item.content?.includes('OLD_REPLAY_MARKER'));
     if (!original?.id || original.status !== 'completed') throw new Error('实际请求未进入成功历史记录。');
     const originalDetail = await call(`/api/requests/${encodeURIComponent(original.id)}`);
-    if (originalDetail.replay_request?.temperature !== 0.2) throw new Error('详情 API 未恢复原请求温度。');
+    const originalMessages = originalDetail.replay_request?.messages || [];
+    if (originalDetail.replay_request?.temperature !== 0.2 || originalMessages.at(-1)?.content !== originalPrompt) {
+      throw new Error('详情 API 未恢复原请求提示词和温度。');
+    }
+    if (!original.usage?.total_tokens || !Number.isFinite(Number(original.latency_ms))) {
+      throw new Error('原请求历史记录缺少令牌用量或耗时。');
+    }
 
     await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
     const historySection = page.locator('.activity.panel[aria-label="最近请求"]');
@@ -156,17 +165,38 @@ async function call(path, options) {
     const temperature = page.locator(`#replay-temperature-${original.id}`);
     await temperature.waitFor({ state: 'visible' });
     if (await temperature.inputValue() !== '0.2') throw new Error('页面未恢复原请求参数。');
-    await temperature.fill('0.8');
+    const messages = page.locator(`#replay-messages-${original.id}`);
+    const restoredMessages = JSON.parse(await messages.inputValue());
+    if (restoredMessages.at(-1)?.content !== originalPrompt) throw new Error('页面未恢复原请求提示词。');
+    restoredMessages.at(-1).content = editedPrompt;
+    await messages.fill(JSON.stringify(restoredMessages, null, 2));
     await detail.getByRole('button', { name: '发送请求' }).click();
     await detail.getByText('请求完成，新记录已写入请求历史。').waitFor();
     await detail.getByText('原请求', { exact: true }).waitFor();
     await detail.getByText('新请求', { exact: true }).waitFor();
+    const comparison = detail.locator('.request-replay-comparison');
+    const originalCard = comparison.locator('.request-replay-result').nth(0);
+    const replayedCard = comparison.locator('.request-replay-result').nth(1);
+    if (!(await originalCard.innerText()).includes('OLD_REPLAY_MARKER')) {
+      throw new Error('对比区域未显示原请求回答。');
+    }
+    if (!(await replayedCard.innerText()).includes('NEW_REPLAY_MARKER')) {
+      throw new Error('对比区域未显示修改提示词后的新回答。');
+    }
+    for (const card of [originalCard, replayedCard]) {
+      const facts = await card.locator('.request-replay-facts').innerText();
+      if (!facts.includes('耗时') || !facts.includes('令牌')) throw new Error('新旧请求对比缺少耗时或令牌统计。');
+    }
 
     const updatedHistory = await call('/api/requests?range=all');
-    const replayed = updatedHistory.requests?.find((item) => item.id !== original.id);
+    const replayed = updatedHistory.requests?.find((item) => item.id !== original.id && item.content?.includes('NEW_REPLAY_MARKER'));
     if (!replayed?.id || replayed.status !== 'completed') throw new Error('重放没有写入成功的新历史记录。');
     const replayedDetail = await call(`/api/requests/${encodeURIComponent(replayed.id)}`);
-    if (replayedDetail.replay_request?.temperature !== 0.8) throw new Error('新记录未保存修改后的参数。');
+    const replayedMessages = replayedDetail.replay_request?.messages || [];
+    if (replayedMessages.at(-1)?.content !== editedPrompt) throw new Error('新记录未保存修改后的提示词。');
+    if (!replayed.usage?.total_tokens || !Number.isFinite(Number(replayed.latency_ms))) {
+      throw new Error('新请求历史记录缺少令牌用量或耗时。');
+    }
     if (!replayedDetail.request?.content || replayedDetail.request.content !== replayed.content) {
       throw new Error('新记录缺少回答内容。');
     }
@@ -174,10 +204,11 @@ async function call(path, options) {
     await newRowButton.click();
     const newDetail = historySection.locator('.request-detail').first();
     await newDetail.getByRole('button', { name: '重新发送' }).click();
-    if (await page.locator(`#replay-temperature-${replayed.id}`).inputValue() !== '0.8') {
-      throw new Error('新历史记录无法再次打开并恢复修改后的请求。');
+    const reopenedMessages = JSON.parse(await page.locator(`#replay-messages-${replayed.id}`).inputValue());
+    if (reopenedMessages.at(-1)?.content !== editedPrompt) {
+      throw new Error('新历史记录无法再次打开并恢复修改后的提示词。');
     }
-    console.log('真实上游请求重放浏览器冒烟通过。原调用、新调用和新记录二次打开均已验证。');
+    console.log('真实上游请求重放浏览器冒烟通过。原提示词、新提示词、两次回答及耗时和令牌统计均已验证。');
   } finally {
     await browser.close();
   }

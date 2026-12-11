@@ -2149,10 +2149,20 @@ function createReplayEditor(id, state) {
   const modelInput = element('input');
   modelInput.id = `replay-model-${id}`;
   modelInput.type = 'text';
+  const modelOptions = element('datalist');
+  modelOptions.id = `replay-model-options-${id}`;
+  modelInput.setAttribute('list', modelOptions.id);
   modelInput.value = state.draft.model;
   modelInput.dataset.replayField = 'model';
   modelInput.required = true;
-  form.append(replayField('模型', modelInput, 'replay-model-field'));
+  const availableModels = new Set([
+    ...chatModels.map((model) => model.id),
+    ...configuredModels.map((model) => model.id),
+  ]);
+  for (const model of availableModels) {
+    if (typeof model === 'string' && model.length > 0) modelOptions.append(new Option(model, model));
+  }
+  form.append(replayField('模型', modelInput, 'replay-model-field'), modelOptions);
 
   const messagesInput = element('textarea');
   messagesInput.id = `replay-messages-${id}`;
@@ -2328,7 +2338,10 @@ async function sendReplayRequest(event, id, state) {
     renderRequests(requestsCache);
     return;
   }
-  const provider = typeof body.router_provider === 'string' ? body.router_provider.trim() : '';
+  const originalModel = typeof state.originalPayload.model === 'string' ? state.originalPayload.model : '';
+  const provider = body.model === originalModel && typeof body.router_provider === 'string'
+    ? body.router_provider.trim()
+    : '';
   delete body.router_provider;
   const previousIDs = new Set(requestsCache.map((request) => request.id));
   const started = performance.now();

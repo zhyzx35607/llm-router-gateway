@@ -1,0 +1,16 @@
+# test log
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/.prompt-library-2294531080.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/.prompt-library-1101284410.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/.prompt-library-4183012312.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestTemplatePersistenceRenderAndDelete3930462114/001/prompt-library.json
+open /data/factory-tmp/auto-20261211-router-request-replay

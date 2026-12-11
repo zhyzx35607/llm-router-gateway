@@ -1,0 +1,11 @@
+# test log
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/prompt-batches.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/.prompt-batches-3869711359.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/prompt-batches.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/.prompt-batches-1780948998.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/prompt-batches.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestStorePersistsRowUpdates2519188654/001/prompt-batches.json
+open /data/factory-tmp/auto-20261211-router-request-replay

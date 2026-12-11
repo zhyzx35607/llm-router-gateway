@@ -1,0 +1,8 @@
+# test log
+getenv TMPDIR
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionRoundTrip3228653105/001
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionRoundTrip3228653105/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionRoundTrip3228653105/001/.terminal-chat-3039467542.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionRoundTrip3228653105/001/notes.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionRoundTrip3228653105/001/notes.json
+open /data/factory-tmp/auto-20261211-router-request-replay

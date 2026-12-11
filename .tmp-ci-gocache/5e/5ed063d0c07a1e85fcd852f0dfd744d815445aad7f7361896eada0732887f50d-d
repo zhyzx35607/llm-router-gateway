@@ -1,0 +1,23 @@
+# test log
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/.chat-sessions-854259505.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/.chat-sessions-413564816.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/.chat-sessions-25871121.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsTurnsAndSupportsCRUD1940657531/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay
+getenv TMPDIR
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsExpandedSystemPrompt1391042176/001/sessions.json
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsExpandedSystemPrompt1391042176/001
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsExpandedSystemPrompt1391042176/001/.chat-sessions-444369527.tmp
+stat /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsExpandedSystemPrompt1391042176/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay/TestSessionPersistsExpandedSystemPrompt1391042176/001/sessions.json
+open /data/factory-tmp/auto-20261211-router-request-replay
