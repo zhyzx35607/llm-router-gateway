@@ -150,6 +150,116 @@ func TestDashboardKeyUsageFiltersRealRequestsAndExportsRedactedCSV(t *testing.T)
 	}
 }
 
+func TestDashboardProjectUsageMatchesTokensFromChatResponses(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(request.Messages) != 1 {
+			t.Errorf("upstream messages = %+v", request.Messages)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var tokens int
+		if _, err := fmt.Sscanf(request.Messages[0].Content, "tokens:%d", &tokens); err != nil {
+			t.Errorf("parse requested token total %q: %v", request.Messages[0].Content, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":%d,"total_tokens":%d}}`, tokens-1, tokens)
+	}))
+	defer upstream.Close()
+
+	server := httptest.NewServer(New(testConfig(upstream.URL, "test-key")))
+	defer server.Close()
+
+	type projectTotals struct {
+		requests int
+		tokens   int
+	}
+	want := map[string]projectTotals{
+		"Alpha": {},
+		"Beta":  {},
+		"未分类":   {},
+	}
+	for _, call := range []struct {
+		project string
+		tokens  int
+	}{
+		{project: "Alpha", tokens: 5},
+		{project: "Alpha", tokens: 7},
+		{project: "Beta", tokens: 11},
+		{tokens: 13},
+	} {
+		body := fmt.Sprintf(`{"model":"local","messages":[{"role":"user","content":"tokens:%d"}]}`, call.tokens)
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer test-key")
+		request.Header.Set("Content-Type", "application/json")
+		if call.project != "" {
+			request.Header.Set("X-Project", call.project)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var responseBody struct {
+			Usage struct {
+				TotalTokens *int `json:"total_tokens"`
+			} `json:"usage"`
+		}
+		decodeErr := json.NewDecoder(response.Body).Decode(&responseBody)
+		response.Body.Close()
+		if decodeErr != nil {
+			t.Fatalf("decode chat response: %v", decodeErr)
+		}
+		if response.StatusCode != http.StatusOK || responseBody.Usage.TotalTokens == nil || *responseBody.Usage.TotalTokens != call.tokens {
+			t.Fatalf("chat response status=%d usage=%+v, want %d tokens", response.StatusCode, responseBody.Usage, call.tokens)
+		}
+		project := call.project
+		if project == "" {
+			project = "未分类"
+		}
+		totals := want[project]
+		totals.requests++
+		totals.tokens += *responseBody.Usage.TotalTokens
+		want[project] = totals
+	}
+
+	date := time.Now().UTC().Format("2006-01-02")
+	for project, expected := range want {
+		query := url.Values{"from": {date}, "to": {date}, "project": {project}}
+		response, err := http.Get(server.URL + "/dashboard/api/project-usage?" + query.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Summary struct {
+				Requests    int   `json:"requests"`
+				TotalTokens int64 `json:"total_tokens"`
+			} `json:"summary"`
+		}
+		decodeErr := json.NewDecoder(response.Body).Decode(&result)
+		response.Body.Close()
+		if decodeErr != nil {
+			t.Fatalf("decode project usage for %q: %v", project, decodeErr)
+		}
+		if response.StatusCode != http.StatusOK || result.Summary.Requests != expected.requests || result.Summary.TotalTokens != int64(expected.tokens) {
+			t.Errorf("project usage for %q = status %d requests=%d tokens=%d, want requests=%d tokens=%d", project, response.StatusCode, result.Summary.Requests, result.Summary.TotalTokens, expected.requests, expected.tokens)
+		}
+	}
+}
+
 func TestModelAliasRoutesNonStreamingRequestAndRecordsUsage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
