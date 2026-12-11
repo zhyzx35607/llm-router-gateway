@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -78,10 +79,18 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		t.Fatalf("comparison model options = %+v", modelList.Models)
 	}
 
-	request := func(modelID, prompt string, maxOutputTokens int) (*http.Response, modelCompareResult) {
+	request := func(modelID, prompt string, maxOutputTokens int, project string) (*http.Response, modelCompareResult) {
 		t.Helper()
 		body := fmt.Sprintf(`{"model_id":%q,"prompt":%q,"system_prompt":"Be concise","max_output_tokens":%d}`, modelID, prompt, maxOutputTokens)
-		response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/dashboard/api/model-compare/run", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if project != "" {
+			req.Header.Set("X-Project", project)
+		}
+		response, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +102,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 		response.Body.Close()
 		return response, result
 	}
-	successResponse, success := request(secondID, "hello", 73)
+	successResponse, success := request(secondID, "hello", 73, "模型对比")
 	if successResponse.StatusCode != http.StatusOK || success.ModelID != secondID || success.Provider != "other provider" ||
 		success.UpstreamModel != "second-upstream" || success.Response != "comparison answer" || success.Error != "" {
 		t.Fatalf("comparison result = %+v (HTTP %d)", success, successResponse.StatusCode)
@@ -104,7 +113,25 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	if success.EstimatedCostUSD == nil || math.Abs(*success.EstimatedCostUSD-0.0008) > 1e-12 {
 		t.Fatalf("comparison estimated cost = %v, want 0.0008 USD", success.EstimatedCostUSD)
 	}
-	failureResponse, failure := request(firstID, "fail", 29)
+	usageResponse, err := http.Get(server.URL + "/dashboard/api/project-usage?project=" + url.QueryEscape("模型对比"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectUsage struct {
+		Summary struct {
+			Requests    int    `json:"requests"`
+			TotalTokens *int64 `json:"total_tokens"`
+		} `json:"summary"`
+	}
+	if err := json.NewDecoder(usageResponse.Body).Decode(&projectUsage); err != nil {
+		usageResponse.Body.Close()
+		t.Fatal(err)
+	}
+	usageResponse.Body.Close()
+	if usageResponse.StatusCode != http.StatusOK || projectUsage.Summary.Requests != 1 || projectUsage.Summary.TotalTokens == nil || *projectUsage.Summary.TotalTokens != 6 {
+		t.Fatalf("comparison project usage = %+v (HTTP %d)", projectUsage.Summary, usageResponse.StatusCode)
+	}
+	failureResponse, failure := request(firstID, "fail", 29, "")
 	if failureResponse.StatusCode != http.StatusBadGateway || failure.ModelID != firstID || failure.Error != "上游返回 HTTP 401" ||
 		strings.Contains(failure.Error, firstKey) || strings.Contains(failure.Error, "provider echoed") {
 		t.Fatalf("comparison failure = %+v (HTTP %d)", failure, failureResponse.StatusCode)

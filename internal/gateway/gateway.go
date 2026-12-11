@@ -502,7 +502,10 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	}
 
 	started := time.Now()
-	compareRoute := requestRoute{Model: *selected, RequestedModel: input.ModelID, KeyID: inboundKeyID(r)}
+	compareRoute := requestRoute{
+		Model: *selected, RequestedModel: input.ModelID,
+		Project: strings.TrimSpace(r.Header.Get("X-Project")), KeyID: inboundKeyID(r),
+	}
 	result := modelCompareResult{
 		ModelID: input.ModelID, Name: selected.Alias, Provider: selected.Provider.Name,
 		Alias: selected.Alias, UpstreamModel: selected.Model,
