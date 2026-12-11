@@ -61,7 +61,9 @@
     fillProjects(data.projects);
     const summary = data.summary || {};
     setMetric('project-usage-requests', summary.requests);
-    byID('project-usage-tokens').textContent = formatTokens(summary.total_tokens, summary.unknown_total_requests, summary.unreported_requests);
+    byID('project-usage-tokens').textContent = Number(summary.requests) > 0
+      ? formatTokens(summary.total_tokens, summary.unknown_total_requests, summary.unreported_requests)
+      : '—';
     setMetric('project-usage-reported', summary.reported_requests);
     setMetric('project-usage-unknown-total', summary.unknown_total_requests);
     setMetric('project-usage-unreported', summary.unreported_requests);
