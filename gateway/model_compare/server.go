@@ -473,19 +473,45 @@ func (s *Server) runFixture(ctx context.Context, model Model, prompt string, emi
 }
 
 func (s *Server) runOpenAI(ctx context.Context, model Model, request compareRequest, emit func(string)) (string, Usage, error) {
-	content := any(request.Prompt)
+	messages := make([]map[string]any, 0, len(request.Messages)+1)
+	if len(request.Messages) > 0 {
+		for _, message := range request.Messages {
+			messages = append(messages, map[string]any{"role": message.Role, "content": message.Content})
+		}
+	} else {
+		messages = append(messages, map[string]any{"role": "user", "content": request.Prompt})
+	}
 	if len(request.Images) > 0 {
-		parts := []map[string]any{{"type": "text", "text": request.Prompt}}
+		userMessage := -1
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i]["role"] == "user" {
+				userMessage = i
+				break
+			}
+		}
+		if userMessage == -1 {
+			messages = append(messages, map[string]any{"role": "user", "content": request.Prompt})
+			userMessage = len(messages) - 1
+		}
+		parts := []map[string]any{}
+		if text, ok := messages[userMessage]["content"].(string); ok && text != "" {
+			parts = append(parts, map[string]any{"type": "text", "text": text})
+		}
 		for _, image := range request.Images {
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image.Data}})
 		}
-		content = parts
+		messages[userMessage]["content"] = parts
 	}
-	body, err := json.Marshal(map[string]any{
-		"model":    model.Model,
-		"messages": []map[string]any{{"role": "user", "content": content}},
-		"stream":   true,
-	})
+	providerRequest := map[string]any{
+		"model":          model.Model,
+		"messages":       messages,
+		"stream":         true,
+		"stream_options": map[string]bool{"include_usage": true},
+	}
+	if request.MaxOutput > 0 {
+		providerRequest["max_tokens"] = request.MaxOutput
+	}
+	body, err := json.Marshal(providerRequest)
 	if err != nil {
 		return "", Usage{}, err
 	}

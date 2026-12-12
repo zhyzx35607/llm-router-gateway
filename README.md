@@ -740,10 +740,19 @@ node --check gateway/usage_breakdown/web/app.js
 node --check gateway/usage_calendar/web/app.js
 node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
+node --check gateway/model_compare/web/app.js
 go build ./...
 bash scripts/smoke-model-compare.sh
+bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
 bash scripts/smoke-request-preview.sh
+if ! python3 -Es -c 'import requests' 2>/dev/null; then
+  request_curl_env="$(mktemp -d)"
+  python3 -m venv "$request_curl_env"
+  . "$request_curl_env/bin/activate"
+  python3 -m pip install 'requests>=2,<3'
+fi
+bash scripts/smoke-request-curl.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
@@ -754,7 +763,9 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单和调用趋势验收脚本会启动真实网关进程及本地 OpenAI 兼容测试上游，分别发送普通、流式或趋势测试请求，并检查用量汇总、耗时与令牌趋势以及 CSV 导出；它们验证网关记录和管理页面 API，不代替真实模型验收。要使用真实模型验证独立用量页面，请先启动本机 Ollama 并准备至少一个模型，再运行。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 依赖 Python `requests`；上面的命令在当前 Python 环境没有该依赖时创建虚拟环境并安装 `requests>=2,<3`。请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单和调用趋势验收脚本会启动真实网关进程及本地 OpenAI 兼容测试上游，分别发送普通、流式或趋势测试请求，并检查用量汇总、耗时与令牌趋势以及 CSV 导出；它们验证网关记录和管理页面 API，不代替真实模型验收。要使用真实模型验证独立用量页面，请先启动本机 Ollama 并准备至少一个模型，再运行。其他演示脚本位于 `scripts/` 目录。
+
+`smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 
 ```sh
 bash scripts/smoke_usage_breakdown.sh

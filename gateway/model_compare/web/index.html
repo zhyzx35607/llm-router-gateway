@@ -1,28 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>Model comparison</title>
+    <title>模型对比</title>
     <link rel="stylesheet" href="/app.css">
     <script src="/app.js" defer></script>
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Model comparison home">
+      <a class="brand" href="/" aria-label="模型对比首页">
         <span class="brand-mark" aria-hidden="true">↗</span>
-        <span>MODEL <b>COMPARISON</b></span>
+        <span>模型<b>对比</b></span>
       </a>
-      <div class="top-label">SAME PROMPT <i aria-hidden="true"></i> PARALLEL RESPONSES</div>
+      <div class="top-label">同一提示词 <i aria-hidden="true"></i> 并行响应</div>
     </header>
 
     <main>
       <section class="intro" aria-labelledby="page-title">
         <div>
-          <p class="eyebrow">MODEL EVALUATION</p>
-          <h1 id="page-title">Compare models on <span>one prompt.</span></h1>
-          <p class="lede">Stream responses side by side with latency, token usage, and estimated cost.</p>
+          <p class="eyebrow">模型评测</p>
+          <h1 id="page-title">用同一条提示词<span>对比不同模型。</span></h1>
+          <p class="lede">并排查看流式响应、延迟、令牌用量和预估费用（美元，USD）。</p>
         </div>
       </section>
 
@@ -30,45 +30,45 @@
         <section class="panel setup" aria-labelledby="models-heading">
           <div class="panel-heading">
             <div>
-              <h2 id="models-heading">Choose models</h2>
-              <p>Select at least two configured models.</p>
+              <h2 id="models-heading">选择模型</h2>
+              <p>至少选择两个已配置的模型。</p>
             </div>
           </div>
           <div class="model-actions">
-            <span id="model-count" aria-live="polite">Loading models…</span>
-            <button id="select-all" class="text-button" type="button" hidden>Select all</button>
+            <span id="model-count" aria-live="polite">正在加载模型…</span>
+            <button id="select-all" class="text-button" type="button" hidden>全选</button>
           </div>
           <div id="models" class="model-list" aria-describedby="model-error"></div>
           <p id="model-error" class="inline-error" role="alert" hidden></p>
-          <p class="selection-hint">Selected models are used for both preview and comparison.</p>
+          <p class="selection-hint">所选模型将用于费用预估和响应对比。</p>
         </section>
 
         <section class="panel prompt-panel" aria-labelledby="prompt-heading">
           <div class="panel-heading">
             <div>
-              <h2 id="prompt-heading">Write a prompt</h2>
-              <p>The same prompt and optional images go to every selected model.</p>
+              <h2 id="prompt-heading">输入提示词</h2>
+              <p>同一条提示词和可选图片将发送给所有已选模型。</p>
             </div>
           </div>
           <form id="compare-form">
-            <label class="sr-only" for="prompt">Prompt</label>
-            <textarea id="prompt" name="prompt" placeholder="What would you like the models to answer?" required></textarea>
+            <label class="sr-only" for="prompt">提示词</label>
+            <textarea id="prompt" name="prompt" placeholder="请输入想让模型回答的问题" required></textarea>
             <div class="composer-footer">
               <div class="attachment-area">
-                <label class="attach-button" for="images"><span aria-hidden="true">＋</span>Add images</label>
+                <label class="attach-button" for="images"><span aria-hidden="true">＋</span>添加图片</label>
                 <input class="sr-only" id="images" name="images" type="file" accept="image/*" multiple>
               </div>
-              <span id="prompt-count" class="hint">0 characters</span>
+              <span id="prompt-count" class="hint">0 个字符</span>
             </div>
-            <div id="image-list" class="image-list" aria-label="Attached images" hidden></div>
+            <div id="image-list" class="image-list" aria-label="已附加图片" hidden></div>
             <div class="input-row request-output">
-              <label class="field-label" for="request-max-output">Max output tokens</label>
+              <label class="field-label" for="request-max-output">最大输出令牌数</label>
               <input id="request-max-output" type="number" min="0" max="1000000" value="500">
             </div>
             <div class="run-row">
-              <div class="run-note"><span class="live-dot" aria-hidden="true"></span><span id="run-status" role="status" aria-live="polite">Choose models and enter a prompt</span></div>
+              <div class="run-note"><span class="live-dot" aria-hidden="true"></span><span id="run-status" role="status" aria-live="polite">请选择模型并输入提示词</span></div>
               <button id="run-button" class="primary-button" type="submit" disabled>
-                <span>Compare responses</span><span aria-hidden="true">→</span>
+                <span>对比响应</span><span aria-hidden="true">→</span>
               </button>
             </div>
           </form>
@@ -78,34 +78,34 @@
       <section class="preview-section" aria-labelledby="preview-heading">
         <div class="results-heading">
           <div>
-            <p class="eyebrow">REQUEST PREVIEW</p>
-            <h2 id="preview-heading">Estimate prompt size and cost</h2>
+            <p class="eyebrow">请求预估</p>
+            <h2 id="preview-heading">估算提示词长度和费用</h2>
           </div>
-          <div id="preview-summary" class="hint" aria-live="polite">Enter a conversation and choose models to estimate.</div>
+          <div id="preview-summary" class="hint" aria-live="polite">输入对话内容并选择模型以进行预估。</div>
         </div>
         <div class="panel estimator-panel">
-          <label class="field-label" for="preview-messages">Conversation messages (JSON)</label>
-          <textarea id="preview-messages" class="conversation-input" spellcheck="false" aria-label="Conversation messages JSON">[
-  {"role":"user","content":"Summarize the main points from our planning discussion."}
+          <label class="field-label" for="preview-messages">对话消息（JSON）</label>
+          <textarea id="preview-messages" class="conversation-input" spellcheck="false" aria-label="对话消息 JSON">[
+  {"role":"user","content":"请总结我们规划讨论中的要点。"}
 ]</textarea>
           <div class="input-row">
-            <label class="field-label" for="max-output">Requested output tokens</label>
+            <label class="field-label" for="max-output">请求的输出令牌数</label>
             <input id="max-output" type="number" min="0" max="1000000" value="500">
             <button id="estimate-button" class="primary-button" type="button">
-              <span>Estimate selected models</span><span aria-hidden="true">↗</span>
+              <span>预估所选模型</span><span aria-hidden="true">↗</span>
             </button>
           </div>
-          <p id="preview-status" class="preview-status" role="status" aria-live="polite">No provider request is made.</p>
+          <p id="preview-status" class="preview-status" role="status" aria-live="polite">不会向模型服务发送请求。</p>
           <div class="method-note">
-            <strong>Counting method</strong>
-            <span id="counting-method">Character heuristic: about 4 Unicode characters per token, plus message overhead.</span>
-            <span id="limitations">Approximate only; provider tokenizers and request formatting can differ. Image and tool payloads are not counted.</span>
+            <strong>计算方式</strong>
+            <span id="counting-method">字符估算法：每个令牌约按 4 个 Unicode 字符计算，并计入消息开销。</span>
+            <span id="limitations">仅为近似估算；不同模型服务的分词器和请求格式可能不同。图片和工具负载未计入。</span>
           </div>
         </div>
         <div class="table-wrap">
           <table class="preview-table">
-            <thead><tr><th>Model</th><th>Input</th><th>Input cost</th><th>Output range</th><th>Request total range</th><th></th></tr></thead>
-            <tbody id="preview-results"><tr><td colspan="6" class="empty-row">Your estimates will appear here.</td></tr></tbody>
+            <thead><tr><th>模型</th><th>输入令牌</th><th>输入费用（USD）</th><th>输出费用范围（USD）</th><th>请求总费用范围（USD）</th><th></th></tr></thead>
+            <tbody id="preview-results"><tr><td colspan="6" class="empty-row">预估结果将在此显示。</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -113,24 +113,24 @@
       <section class="results-section" aria-labelledby="results-heading">
         <div class="results-heading">
           <div>
-            <p class="eyebrow">SIDE-BY-SIDE RESULTS</p>
-            <h2 id="results-heading">Responses</h2>
+            <p class="eyebrow">并排对比结果</p>
+            <h2 id="results-heading">模型响应</h2>
           </div>
           <div class="result-tools">
-            <span id="result-summary" class="hint" aria-live="polite">Results will appear here.</span>
-            <button id="download-md" class="secondary-button" type="button" disabled>Download Markdown</button>
-            <button id="download-json" class="secondary-button" type="button" disabled>Download JSON</button>
+            <span id="result-summary" class="hint" aria-live="polite">结果将在此显示。</span>
+            <button id="download-md" class="secondary-button" type="button" disabled>下载 Markdown</button>
+            <button id="download-json" class="secondary-button" type="button" disabled>下载 JSON</button>
           </div>
         </div>
         <div id="results" class="results-grid">
           <div class="empty-state">
             <span class="empty-icon" aria-hidden="true">↗</span>
-            <p>Choose models and submit a prompt to compare responses.</p>
+            <p>选择模型并提交提示词，即可对比模型响应。</p>
           </div>
         </div>
       </section>
     </main>
 
-    <footer><span>MODEL COMPARISON</span><span>Responses stream as they arrive</span></footer>
+    <footer><span>模型对比</span><span>响应内容将实时传输</span></footer>
   </body>
 </html>
