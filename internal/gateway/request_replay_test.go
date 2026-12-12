@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
@@ -51,6 +52,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		upstream = append(upstream, request)
 		authorizations = append(authorizations, r.Header.Get("Authorization"))
 		mu.Unlock()
+		time.Sleep(25 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}`, fmt.Sprintf("answer at %.1f", request.Temperature))
 	}))
@@ -59,10 +61,11 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	config := testConfig(provider.URL, "replay-test-key")
 	config.Providers = append(config.Providers, Provider{
 		Name: "alternate", BaseURL: provider.URL + "/v1", APIKey: "alternate-test-key",
-		Models: []ModelConfig{{Alias: "local", Model: "alternate-upstream"}},
+		Models: []ModelConfig{
+			{Alias: "local", Model: "alternate-upstream", InputCostPer1KTokens: costRate(2), OutputCostPer1KTokens: costRate(10)},
+			{Alias: "local-replay", Model: "alternate-upstream", InputCostPer1KTokens: costRate(20), OutputCostPer1KTokens: costRate(100)},
+		},
 	})
-	config.Providers[0].Models[0].InputCostPer1KTokens = costRate(2)
-	config.Providers[0].Models[0].OutputCostPer1KTokens = costRate(10)
 	gateway := httptest.NewServer(New(config))
 	defer gateway.Close()
 
@@ -92,7 +95,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if originalResponse.RequestID == "" || originalResponse.RequestID != original.ID {
 		t.Fatalf("original response request ID = %q, history ID = %q", originalResponse.RequestID, original.ID)
 	}
-	if original.Content != "answer at 0.2" || original.Usage == nil || original.Usage.TotalTokens != 9 {
+	if original.Content != "answer at 0.2" || original.Usage == nil || original.Usage.TotalTokens != 9 || original.LatencyMS <= 0 || original.EstimatedCostUSD == nil || *original.EstimatedCostUSD <= 0 {
 		t.Fatalf("original history record = %+v", original)
 	}
 
@@ -115,6 +118,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	}
 
 	modified := detail.ReplayRequest
+	modified.Model = "local-replay"
 	modified.Temperature = 0.8
 	modified.Messages[1].Content = "Explain the trade-offs in one sentence."
 	modified.RouterProvider = "" // The dashboard sends this routing hint as X-Router-Provider.
@@ -158,8 +162,11 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 			replayed = &history[index]
 		}
 	}
-	if replayed == nil || replayed.Content != "answer at 0.8" || replayed.Usage == nil || replayed.Usage.TotalTokens != 9 {
+	if replayed == nil || replayed.Model != "local-replay" || replayed.Content != "answer at 0.8" || replayed.Usage == nil || replayed.Usage.TotalTokens != 9 || replayed.LatencyMS <= 0 || replayed.EstimatedCostUSD == nil || *replayed.EstimatedCostUSD <= 0 {
 		t.Fatalf("replay was not saved as a new history record: %+v", history)
+	}
+	if *replayed.EstimatedCostUSD == *original.EstimatedCostUSD {
+		t.Fatalf("replay cost = %f, original cost = %f, want different estimates", *replayed.EstimatedCostUSD, *original.EstimatedCostUSD)
 	}
 	if replayResponse.RequestID == "" || replayResponse.RequestID != replayed.ID || replayResponse.RequestID == original.ID {
 		t.Fatalf("replay response request ID = %q, history ID = %q", replayResponse.RequestID, replayed.ID)
@@ -179,7 +186,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	if err := json.NewDecoder(newDetail.Body).Decode(&newDetailBody); err != nil {
 		t.Fatal(err)
 	}
-	if newDetailBody.ReplayRequest.Model != "local" || len(newDetailBody.ReplayRequest.Messages) != 2 || newDetailBody.ReplayRequest.Messages[1].Content != modified.Messages[1].Content || newDetailBody.ReplayRequest.Temperature != 0.8 {
+	if newDetailBody.ReplayRequest.Model != "local-replay" || len(newDetailBody.ReplayRequest.Messages) != 2 || newDetailBody.ReplayRequest.Messages[1].Content != modified.Messages[1].Content || newDetailBody.ReplayRequest.Temperature != 0.8 {
 		t.Fatalf("replayed request detail did not preserve its inputs: %+v", newDetailBody.ReplayRequest)
 	}
 }
