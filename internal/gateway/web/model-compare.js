@@ -244,14 +244,37 @@ function makeResultCard(model) {
   return card;
 }
 
+async function copyCompareText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Clipboard API is unavailable on insecure HTTP pages or may be denied.
+  }
+
+  const temporary = document.createElement('textarea');
+  temporary.value = text;
+  temporary.setAttribute('readonly', '');
+  temporary.style.position = 'fixed';
+  temporary.style.left = '-9999px';
+  document.body.append(temporary);
+  let copied = false;
+  try {
+    temporary.select();
+    copied = document.execCommand('copy');
+  } catch {
+    copied = false;
+  } finally {
+    temporary.remove();
+  }
+  return copied;
+}
+
 async function copyCompareAnswer(card, button) {
   const response = card.querySelector('.compare-result-response').textContent;
-  try {
-    await navigator.clipboard.writeText(response);
-    button.textContent = '已复制';
-  } catch {
-    button.textContent = '复制失败';
-  }
+  button.textContent = await copyCompareText(response) ? '已复制' : '复制失败';
   window.setTimeout(() => { button.textContent = '复制回答'; }, 1500);
 }
 

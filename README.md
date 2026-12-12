@@ -447,6 +447,8 @@ bash scripts/smoke-routing-presets.sh
 
 对比完成后会自动将记录保存在本机浏览器，也可手动保存、重新打开或删除已有记录。记录仅保存在当前浏览器的本地存储中，不写入网关文件，也不会自动同步到其他浏览器或设备。每个回答可单独复制；本次问题、系统提示、模型身份、回答、首段响应时间、总耗时、用量、费用估算和失败信息可导出为 CSV 或 Markdown。
 
+主网关管理 API、独立服务配置及 CLI/API 的运行和导出示例，见[模型对照 CLI 与 API 快速开始](docs/model-compare-cli-api.md)。
+
 `examples/openai.yaml` 提供了两个 OpenAI 兼容模型示例。设置有权限调用这两个模型的密钥后即可启动主网关：
 
 ```sh
