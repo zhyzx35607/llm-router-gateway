@@ -41,6 +41,14 @@ jobs:
       - run: bash scripts/smoke-model-favorites.sh
       - run: bash scripts/smoke-provider-latency.sh
       - run: bash scripts/smoke-request-preview.sh
+      - name: Smoke test request examples
+        run: |
+          if ! python3 -Es -c 'import requests' 2>/dev/null; then
+            python3 -m venv "$RUNNER_TEMP/request-curl"
+            source "$RUNNER_TEMP/request-curl/bin/activate"
+            python3 -m pip install 'requests>=2,<3'
+          fi
+          bash scripts/smoke-request-curl.sh
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh
