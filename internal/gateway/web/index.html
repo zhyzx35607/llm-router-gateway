@@ -985,7 +985,7 @@
           <div>
             <p class="eyebrow">请求统计</p>
             <h2>API 密钥用量</h2>
-            <p class="key-usage-intro">按密钥查看请求次数、模型分布和用量变化。界面只显示匿名标识，不显示密钥原文。</p>
+            <p class="key-usage-intro">按 UTC 日期比较各密钥的请求数、令牌和估算费用。费用按当前模型单价回算。界面只显示匿名标识，不显示密钥原文。</p>
           </div>
           <div class="usage-actions">
             <button id="key-usage-export" class="text-button" type="button" disabled>下载此密钥 CSV</button>
@@ -1003,6 +1003,7 @@
           <label for="key-usage-to">结束日期</label>
           <input id="key-usage-to" type="date">
           <button id="key-usage-apply" class="text-button" type="button">应用筛选</button>
+          <button id="key-usage-reset" class="text-button" type="button">重置筛选</button>
         </div>
         <p id="key-usage-message" class="key-usage-message" role="status" aria-live="polite"></p>
 
@@ -1011,15 +1012,29 @@
           <div><span>输入令牌</span><strong id="key-usage-input-tokens">—</strong></div>
           <div><span>输出令牌</span><strong id="key-usage-output-tokens">—</strong></div>
           <div><span>总令牌</span><strong id="key-usage-total-tokens">—</strong></div>
+          <div class="key-usage-cost"><span>估算费用（USD）</span><strong id="key-usage-cost">—</strong><small id="key-usage-cost-detail" class="usage-unknown"></small></div>
         </div>
+
+        <section class="key-usage-details" aria-label="各密钥用量对比">
+          <div class="key-usage-details-heading">
+            <h3>各密钥用量对比</h3>
+            <span class="key-usage-detail-count">按所选日期内的请求数降序排列，点击密钥查看明细</span>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table key-usage-table">
+              <thead><tr><th>API 密钥</th><th>请求数</th><th>请求占比</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+              <tbody id="key-usage-comparison"><tr><td colspan="7" class="table-empty">正在加载…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
 
         <div class="key-usage-grid">
           <section class="key-usage-subsection" aria-label="模型分布">
             <h3>模型分布</h3>
             <div class="usage-table-wrap">
               <table class="usage-table key-usage-table">
-                <thead><tr><th>模型</th><th>服务商</th><th>请求数</th><th>总令牌</th></tr></thead>
-                <tbody id="key-usage-models"><tr><td colspan="4" class="table-empty">正在加载…</td></tr></tbody>
+                <thead><tr><th>模型</th><th>服务商</th><th>请求数</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+                <tbody id="key-usage-models"><tr><td colspan="5" class="table-empty">正在加载…</td></tr></tbody>
               </table>
             </div>
           </section>
@@ -1027,8 +1042,8 @@
             <h3>每日用量</h3>
             <div class="usage-table-wrap">
               <table class="usage-table key-usage-table">
-                <thead><tr><th>日期（UTC）</th><th>请求数</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th></tr></thead>
-                <tbody id="key-usage-days"><tr><td colspan="5" class="table-empty">正在加载…</td></tr></tbody>
+                <thead><tr><th>日期（UTC）</th><th>请求数</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+                <tbody id="key-usage-days"><tr><td colspan="6" class="table-empty">正在加载…</td></tr></tbody>
               </table>
             </div>
           </section>
@@ -1041,8 +1056,8 @@
           </div>
           <div class="usage-table-wrap">
             <table class="usage-table key-usage-table">
-              <thead><tr><th>时间（UTC）</th><th>模型</th><th>服务商</th><th>状态码</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th></tr></thead>
-              <tbody id="key-usage-request-rows"><tr><td colspan="7" class="table-empty">选择一个密钥查看请求明细。</td></tr></tbody>
+              <thead><tr><th>时间（UTC）</th><th>模型</th><th>服务商</th><th>状态码</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+              <tbody id="key-usage-request-rows"><tr><td colspan="8" class="table-empty">选择一个密钥查看请求明细。</td></tr></tbody>
             </table>
           </div>
         </section>

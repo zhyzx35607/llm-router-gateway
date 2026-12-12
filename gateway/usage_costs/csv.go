@@ -168,6 +168,54 @@ func WriteRequestCSV(w io.Writer, rows []RequestDetail) error {
 	return nil
 }
 
+// WriteKeyUsageCSV writes per-request key usage with pseudonymous identities
+// and current estimated costs.
+func WriteKeyUsageCSV(w io.Writer, rows []KeyUsageRecord) error {
+	writer := csv.NewWriter(w)
+	if err := writer.Write([]string{"请求 ID", "时间", "密钥标签", "模型", "服务商", "状态", "HTTP 状态码", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知", "价格未配置"}); err != nil {
+		return fmt.Errorf("write key-usage CSV header: %w", err)
+	}
+	for _, row := range rows {
+		unknownUsage := "否"
+		if row.UnknownUsage {
+			unknownUsage = "是"
+		}
+		unpriced := "否"
+		if row.Unpriced {
+			unpriced = "是"
+		}
+		var inputTokens, outputTokens, cachedInputTokens *int64
+		if row.Tokens != nil {
+			inputTokens = row.Tokens.Input
+			outputTokens = row.Tokens.Output
+			cachedInputTokens = row.Tokens.CachedInput
+		}
+		record := []string{
+			row.ID,
+			row.Time,
+			row.KeyLabel,
+			row.Model,
+			row.Provider,
+			row.Status,
+			strconv.Itoa(row.StatusCode),
+			intString(inputTokens),
+			intString(outputTokens),
+			intString(cachedInputTokens),
+			floatString(row.EstimatedCostUSD),
+			unknownUsage,
+			unpriced,
+		}
+		if err := writer.Write(record); err != nil {
+			return fmt.Errorf("write key-usage CSV row: %w", err)
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return fmt.Errorf("flush key-usage CSV: %w", err)
+	}
+	return nil
+}
+
 func intString(value *int64) string {
 	if value == nil {
 		return ""
