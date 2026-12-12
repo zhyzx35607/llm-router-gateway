@@ -694,7 +694,26 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 2. 在“请求记录”中展开这条调用，点击“重新发送”。网关会从详情接口恢复可复用的请求快照。
 3. 在“模型”输入框中选择或填写当前配置的模型别名；在“提示词（最近一段用户文本）”中直接修改最近一段用户消息。需要编辑完整对话时，展开“完整消息与生成参数”，修改“消息（JSON）”以及温度等生成参数或其他请求参数。
 4. 点击“发送请求”。请求会再次进入正常的 `/v1/chat/completions` 路由，并以一条新的调用记录保存。
-5. 在编辑器下方并排查看“原请求”和“新请求”的回答、实际模型、耗时、令牌统计及可用时的费用。新记录可以再次打开和重放，原记录不会被覆盖。
+5. 在编辑器下方并排查看“原请求”和“新请求”的回答、实际模型、耗时、令牌统计及可用时的费用。可点击“复制重放请求 JSON”复制本次实际发送的请求体，或点击“导出对比 Markdown”下载包含请求 JSON 和前后结果的报告。新记录可以再次打开和重放，原记录不会被覆盖。
+
+也可以通过管理 API 读取历史详情，再将编辑后的聊天请求提交到正式接口。详情接口为 `GET /api/requests/{请求编号}`，响应中的 `request` 是历史记录，`replay_request` 是已保存的模型、消息和生成参数快照；请求列表不会包含输入快照。先读取详情：
+
+```sh
+REQUEST_ID='替换为请求记录编号'
+curl --fail --show-error \
+  "http://127.0.0.1:8080/api/requests/${REQUEST_ID}" \
+  -H 'Accept: application/json'
+```
+
+使用快照作为编辑起点，将修改后的模型别名、消息和生成参数放入 JSON，再以 `POST /v1/chat/completions` 提交。下面的 `local` 必须替换为网关中已配置的模型别名；`X-Router-Provider` 是可选头，仅在要沿用原服务商时传入 `replay_request.router_provider` 的值，不要将 `router_provider` 当作 JSON 请求字段发送。网关会使用服务商配置中的凭据访问上游，并在响应头 `X-LLM-Router-Request-ID` 中返回新请求编号：
+
+```sh
+curl --fail --show-error -D replay-headers.txt \
+  http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -d '{"model":"local","messages":[{"role":"user","content":"改写后的提示词"}],"temperature":0.4}'
+```
 
 页面只恢复网关保存的请求输入快照；超过 1 MiB 的请求不会保存重放参数。上游未返回令牌用量时，对比卡会显示“未提供”，不会把缺失值当成零。重放会调用真实服务商并可能产生费用。启动方式与普通模型调用相同，例如：
 

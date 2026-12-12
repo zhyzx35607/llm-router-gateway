@@ -2830,7 +2830,7 @@ async function sendReplayRequest(event, id, state) {
     });
     const requestID = result.headers.get('X-LLM-Router-Request-ID');
     const replayed = await replayResponse(result, body.stream);
-    state.result = { ...replayed, latencyMs: performance.now() - started, submittedModel: body.model };
+    state.result = { ...replayed, latencyMs: performance.now() - started, submittedModel: body.model, request: body };
     state.newRecord = null;
     if (requestID) {
       try {
@@ -2877,7 +2877,73 @@ function renderReplayComparison(original, state) {
   };
   comparison.append(card('原请求', original.content || '', original, 0));
   comparison.append(card('新请求', state.result.content, state.newRecord, state.result.latencyMs));
+  const actions = element('div', 'request-replay-export-actions');
+  const status = element('p', 'request-replay-status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const copy = element('button', 'text-button', '复制重放请求 JSON');
+  copy.type = 'button';
+  copy.disabled = state.busy;
+  copy.addEventListener('click', async () => {
+    if (await copyText(JSON.stringify(state.result.request, null, 2))) {
+      status.textContent = '已复制本次实际发送的重放请求。';
+    } else {
+      status.textContent = '无法复制请求。';
+      status.classList.add('error');
+    }
+  });
+  const exportMarkdown = element('button', 'text-button', '导出对比 Markdown');
+  exportMarkdown.type = 'button';
+  exportMarkdown.disabled = state.busy;
+  exportMarkdown.addEventListener('click', () => {
+    const report = replayComparisonMarkdown(original, state);
+    const file = new Blob([report], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    const link = element('a');
+    link.href = url;
+    link.download = `request-replay-${original.id}.md`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = '已导出重放对比 Markdown。';
+  });
+  actions.append(copy, exportMarkdown, status);
+  comparison.append(actions);
   return comparison;
+}
+
+function replayMarkdownCodeBlock(value, language = '') {
+  const runs = String(value).match(/`+/g) || [];
+  const fence = '`'.repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
+  return `${fence}${language}\n${value}\n${fence}`;
+}
+
+function replayComparisonMarkdown(original, state) {
+  const originalLatency = Number(original.latency_ms);
+  const replayLatency = Number(state.newRecord?.latency_ms);
+  const originalUsage = original.usage || null;
+  const replayUsage = state.newRecord?.usage || state.result.usage || null;
+  const section = (title, content, record, latency, usage) => [
+    `## ${title}`,
+    `- 模型：${record?.model || (title === '新请求' ? state.result.submittedModel : original.model) || '—'}`,
+    `- 耗时：${Number.isFinite(latency) ? formatElapsed(latency) : '—'}`,
+    `- 令牌：${formatTokens(usage)}`,
+    `- 费用：${formatCost(record?.estimated_cost_usd)}`,
+    '',
+    replayMarkdownCodeBlock(content || '模型未返回文本内容。', 'text'),
+  ].join('\n');
+  return [
+    '# 历史请求重放对比',
+    `- 原请求 ID：${original.id}`,
+    `- 重放请求 ID：${state.newRecord?.id || '尚未取得历史记录'}`,
+    '',
+    '## 重放请求',
+    replayMarkdownCodeBlock(JSON.stringify(state.result.request, null, 2), 'json'),
+    '',
+    section('原请求', original.content || '', original, originalLatency, originalUsage),
+    '',
+    section('新请求', state.result.content || '', state.newRecord, Number.isFinite(replayLatency) ? replayLatency : state.result.latencyMs, replayUsage),
+    '',
+  ].join('\n');
 }
 
 function requestDetail(request) {
