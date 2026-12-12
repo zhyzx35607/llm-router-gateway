@@ -343,6 +343,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelCompareRun(w, r)
 	case r.URL.Path == "/dashboard/api/request-cost-estimator/estimate":
 		g.handleRequestCostEstimate(w, r)
+	case r.URL.Path == requestCurlAPIPath:
+		g.handleRequestCurl(w, r)
 	case r.URL.Path == "/dashboard/api/provider-latency/models":
 		g.handleProviderLatencyModels(w, r)
 	case r.URL.Path == "/dashboard/api/provider-latency/run":

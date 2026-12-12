@@ -1,0 +1,156 @@
+package request_curl
+
+import (
+	"encoding/json"
+	"math"
+	"strings"
+	"testing"
+)
+
+func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
+	temperature := 0.0
+	maxTokens := 0
+	request := Request{
+		Model:       "model' $(touch /tmp/should-not-run)\n東京",
+		Messages:    []Message{{Role: "user", Content: "Hello 'world'\n\"quoted\" <tag>"}},
+		Temperature: &temperature,
+		MaxTokens:   &maxTokens,
+		Stream:      true,
+	}
+
+	examples, err := Generate("https://gateway.example/proxy/", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "https://gateway.example/proxy/v1/chat/completions"
+	if !strings.Contains(examples.Curl, "--request POST") || !strings.Contains(examples.Curl, shellQuote(endpoint)) {
+		t.Fatalf("curl example does not post to the gateway endpoint:\n%s", examples.Curl)
+	}
+	if !strings.Contains(examples.Python, "requests.post(url") || !strings.Contains(examples.Python, endpoint) {
+		t.Fatalf("Python example does not post to the gateway endpoint:\n%s", examples.Python)
+	}
+	if !strings.Contains(examples.JavaScript, `method: "POST"`) || !strings.Contains(examples.JavaScript, endpoint) {
+		t.Fatalf("JavaScript example does not post to the gateway endpoint:\n%s", examples.JavaScript)
+	}
+	if !strings.Contains(examples.Curl, "curl -N --request POST") {
+		t.Errorf("streaming cURL example is missing -N:\n%s", examples.Curl)
+	}
+	if !strings.Contains(examples.Python, "stream=True") || !strings.Contains(examples.Python, "response.iter_lines()") || !strings.Contains(examples.Python, "[DONE]") || strings.Contains(examples.Python, "response.json()") {
+		t.Errorf("streaming Python example does not consume SSE chunks:\n%s", examples.Python)
+	}
+	if !strings.Contains(examples.JavaScript, "response.body.getReader()") || !strings.Contains(examples.JavaScript, `line.startsWith("data:")`) || !strings.Contains(examples.JavaScript, `data === "[DONE]"`) || strings.Contains(examples.JavaScript, "response.json()") {
+		t.Errorf("streaming JavaScript example does not consume SSE chunks:\n%s", examples.JavaScript)
+	}
+	for language, example := range map[string]string{
+		"cURL": examples.Curl, "Python": examples.Python, "JavaScript": examples.JavaScript,
+	} {
+		if !strings.Contains(example, authorizationEnvironmentVariable) || !strings.Contains(example, "Authorization") {
+			t.Errorf("%s example is missing environment-based authorization:\n%s", language, example)
+		}
+		if strings.Contains(example, "provider-secret") {
+			t.Errorf("%s example contains a provider secret", language)
+		}
+	}
+
+	wantBody, err := json.Marshal(chatCompletionRequest{
+		Model: request.Model, Messages: request.Messages, Temperature: &temperature,
+		MaxTokens: &maxTokens, Stream: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBodies := map[string]string{
+		"cURL":       shellQuote(string(wantBody)),
+		"Python":     decodedStringLiteral(t, examples.Python, "payload = json.loads(", ")"),
+		"JavaScript": decodedStringLiteral(t, examples.JavaScript, "    body: ", ","),
+	}
+	for language, body := range gotBodies {
+		if language == "cURL" {
+			if !strings.Contains(examples.Curl, body) {
+				t.Errorf("cURL example does not contain the safely quoted JSON request body")
+			}
+			continue
+		}
+		if body != string(wantBody) {
+			t.Errorf("%s body mismatch\n got: %s\nwant: %s", language, body, wantBody)
+		}
+	}
+
+	var decoded chatCompletionRequest
+	if err := json.Unmarshal(wantBody, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Temperature == nil || *decoded.Temperature != 0 || decoded.MaxTokens == nil || *decoded.MaxTokens != 0 || !decoded.Stream {
+		t.Fatalf("optional values or stream flag were not preserved: %+v", decoded)
+	}
+}
+
+func TestGenerateNonStreamingUsesJSONResponses(t *testing.T) {
+	examples, err := Generate("http://gateway.example", Request{
+		Model: "example", Messages: []Message{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(examples.Curl, "curl -N") {
+		t.Errorf("non-streaming cURL example unexpectedly disables buffering:\n%s", examples.Curl)
+	}
+	if !strings.Contains(examples.Python, "response = requests.post(url, headers=headers, json=payload)") || !strings.Contains(examples.Python, "response.json()") || strings.Contains(examples.Python, "iter_lines") {
+		t.Errorf("non-streaming Python example does not use a JSON response:\n%s", examples.Python)
+	}
+	if !strings.Contains(examples.JavaScript, "response.json()") || strings.Contains(examples.JavaScript, "getReader()") {
+		t.Errorf("non-streaming JavaScript example does not use a JSON response:\n%s", examples.JavaScript)
+	}
+}
+
+func TestGenerateRejectsInvalidBaseURLsAndIncompleteRequests(t *testing.T) {
+	request := Request{Model: "example", Messages: []Message{{Role: "user", Content: "hello"}}}
+	for _, baseURL := range []string{
+		"", "//gateway.example", "ftp://gateway.example", "http://user:password@gateway.example",
+		"https://gateway.example?key=secret", "https://gateway.example/path#fragment",
+	} {
+		if _, err := Generate(baseURL, request); err == nil {
+			t.Errorf("Generate(%q, valid request) returned no error", baseURL)
+		}
+	}
+
+	incompleteRequests := []Request{
+		{Messages: request.Messages},
+		{Model: request.Model},
+		{Model: request.Model, Messages: []Message{{Content: "hello"}}},
+	}
+	for _, incomplete := range incompleteRequests {
+		if _, err := Generate("http://gateway.example", incomplete); err == nil {
+			t.Errorf("Generate with incomplete request %+v returned no error", incomplete)
+		}
+	}
+
+	notJSONNumber := math.NaN()
+	request.Temperature = &notJSONNumber
+	if _, err := Generate("http://gateway.example", request); err == nil {
+		t.Fatal("Generate with a non-finite temperature returned no error")
+	}
+}
+
+func decodedStringLiteral(t *testing.T, source, prefix, suffix string) string {
+	t.Helper()
+	start := strings.Index(source, prefix)
+	if start < 0 {
+		t.Fatalf("source does not contain %q:\n%s", prefix, source)
+	}
+	start += len(prefix)
+	rest := source[start:]
+	end := strings.Index(rest, "\n")
+	if end < 0 {
+		t.Fatalf("source does not contain a line ending after %q:\n%s", prefix, source)
+	}
+	literal := strings.TrimSuffix(rest[:end], suffix)
+	if literal == rest[:end] {
+		t.Fatalf("source line does not end with %q after %q:\n%s", suffix, prefix, source)
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(literal), &decoded); err != nil {
+		t.Fatalf("decode generated string literal %q: %v", literal, err)
+	}
+	return decoded
+}
