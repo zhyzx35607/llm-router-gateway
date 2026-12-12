@@ -36,23 +36,39 @@ routing_playground: routing-rules.json
 
 规则按页面中的顺序逐条检查，第一条匹配的启用规则生效，停用规则会跳过。将更具体的规则排在通用规则之前。目标模型必须是网关已配置的模型别名。没有规则匹配时，请求继续使用原有模型及默认路由。
 
-例如，可创建一条名为“长上下文编程”的规则，匹配模型 `gpt-4o`、任务标签 `coding`、上下文长度 4096 及以上，并将目标模型设为已配置的 `long-context`。再将更宽泛的规则排在它之后。管理 API 可预览同样的匹配结果。
+例如，`examples/openai.yaml` 已配置 `cloud` 和 `cloud-4.1-mini` 两个模型别名。启动网关后，可创建一条将长上下文编程请求分配给 `cloud-4.1-mini` 的规则；使用其他配置时，请将目标模型替换为其中已配置的别名。
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/routing-rules \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"长上下文编程","enabled":true,"match":{"model":"cloud","task":"coding","context_min":4096},"model":"cloud-4.1-mini"}'
+```
+
+仪表盘可调整规则顺序和启用状态。以下预览应命中“长上下文编程”，并选择 `cloud-4.1-mini`：
 
 ```sh
 curl --fail --show-error http://127.0.0.1:8080/dashboard/api/routing-rules/preview \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-4o","task":"coding","context_length":8192}'
+  -d '{"model":"cloud","task":"coding","context_length":8192}'
 ```
 
-真实聊天请求可在 JSON 中提供 `task_tag` 和可选的 `context_length`，也可通过 `X-Router-Task` 请求头提供任务标签。省略 `context_length` 时，网关会根据 `messages` 估算输入令牌数。命中规则后，网关将请求路由到规则目标模型。未命中时沿用原有默认模型行为。下面的请求会命中上述规则。
+真实聊天请求可在 JSON 中提供 `task_tag` 和可选的 `context_length`，也可通过 `X-Router-Task` 请求头提供任务标签。省略 `context_length` 时，网关会根据 `messages` 估算输入令牌数。命中规则后，网关将请求路由到规则目标模型。未命中时沿用原有默认模型行为。下面的请求会命中上述规则并调用真实上游，可能产生费用。
 
 ```sh
 curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-4o","task_tag":"coding","context_length":8192,"messages":[{"role":"user","content":"检查这段代码。"}]}'
+  -d '{"model":"cloud","task_tag":"coding","context_length":8192,"messages":[{"role":"user","content":"检查这段代码。"}]}'
 ```
 
 预览请求体中的 `model`、`task` 和 `context_length` 与匹配条件对应，仪表盘会显示命中的规则和目标模型。规则管理接口为 `GET`/`POST /dashboard/api/routing-rules`，使用 `PUT`/`DELETE /dashboard/api/routing-rules/{id}` 修改或删除规则。通过 `POST /dashboard/api/routing-rules/{id}/move` 及请求体 `{"direction":"up"}` 或 `{"direction":"down"}` 调整顺序，通过 `POST /dashboard/api/routing-rules/{id}/enabled` 及请求体 `{"enabled":true}` 或 `{"enabled":false}` 启用或停用规则。
+
+要在本机启动网关并通过 HTTP 请求核对预览、模型名/任务/上下文匹配、规则优先级、启停及未匹配时的默认路由，可运行：
+
+```sh
+bash scripts/smoke-routing-playground.sh
+```
+
+脚本使用临时配置和本地 OpenAI 兼容测试上游，不需要真实模型密钥；成功时输出“路由规则实跑验证通过：预览、模型名/任务/上下文匹配、优先级、启停和默认路由均符合预期。”
 
 ## 提示词费用估算
 

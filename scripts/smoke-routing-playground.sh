@@ -212,9 +212,11 @@ send_chat() {
   local index="$1"
   local request_body="$2"
   local expected_upstream_model="$3"
+  local expected_alias="$4"
   curl --fail --silent --show-error "$base/v1/chat/completions" \
-    -H 'Content-Type: application/json' --data-binary "$request_body" > "$tmpdir/response-$index.json"
-  python3 - "$tmpdir/response-$index.json" "$expected_upstream_model" <<'PY'
+    -H 'Content-Type: application/json' --data-binary "$request_body" \
+    -D "$tmpdir/headers-$index.txt" > "$tmpdir/response-$index.json"
+  python3 - "$tmpdir/response-$index.json" "$expected_upstream_model" "$tmpdir/headers-$index.txt" "$expected_alias" "$request_body" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -223,41 +225,45 @@ response = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected = f"selected upstream: {sys.argv[2]}"
 actual = response.get("choices", [{}])[0].get("message", {}).get("content")
 assert actual == expected, f"completion came from {actual!r}, expected {expected!r}"
+headers = Path(sys.argv[3]).read_text(encoding="utf-8").lower()
+assert f"x-llm-router-model: {sys.argv[4]}" in headers, headers
+requested_model = json.loads(sys.argv[5])["model"]
+assert f"x-llm-router-requested-model: {requested_model}" in headers, headers
 PY
 }
 
 expect_preview '{"model":"incoming","task":"coding","context_length":25}' \
   route-model '按模型名分流'
 send_chat 1 '{"model":"incoming","context_length":5,"messages":[{"role":"user","content":"hello"}]}' \
-  demo-route-model-upstream
+  demo-route-model-upstream route-model
 
 send_chat 2 '{"model":"default","task_tag":"coding","context_length":5,"messages":[{"role":"user","content":"write code"}]}' \
-  demo-route-task-upstream
+  demo-route-task-upstream route-task
 send_chat 3 '{"model":"default","context_length":25,"messages":[{"role":"user","content":"long context"}]}' \
-  demo-route-context-upstream
+  demo-route-context-upstream route-context
 
 post_json "/dashboard/api/routing-rules/$task_rule_id/move" '{"direction":"up"}' >/dev/null
 expect_preview '{"model":"incoming","task":"coding","context_length":25}' \
   route-task '按任务标签分流'
 send_chat 4 '{"model":"incoming","task_tag":"coding","context_length":25,"messages":[{"role":"user","content":"write code"}]}' \
-  demo-route-task-upstream
+  demo-route-task-upstream route-task
 
 post_json "/dashboard/api/routing-rules/$task_rule_id/enabled" '{"enabled":false}' >/dev/null
 expect_preview '{"model":"incoming","task":"coding","context_length":25}' \
   route-model '按模型名分流'
 send_chat 5 '{"model":"incoming","task_tag":"coding","context_length":25,"messages":[{"role":"user","content":"write code"}]}' \
-  demo-route-model-upstream
+  demo-route-model-upstream route-model
 
 post_json "/dashboard/api/routing-rules/$model_rule_id/enabled" '{"enabled":false}' >/dev/null
 expect_preview '{"model":"incoming","task":"coding","context_length":25}' \
   route-context '按上下文长度分流'
 send_chat 6 '{"model":"incoming","task_tag":"coding","context_length":25,"messages":[{"role":"user","content":"write code"}]}' \
-  demo-route-context-upstream
+  demo-route-context-upstream route-context
 
 post_json "/dashboard/api/routing-rules/$context_rule_id/enabled" '{"enabled":false}' >/dev/null
 expect_no_match
 send_chat 7 '{"model":"default","task_tag":"writing","context_length":5,"messages":[{"role":"user","content":"hello"}]}' \
-  demo-default-upstream
+  demo-default-upstream default
 
 python3 - "$tmpdir/provider.jsonl" <<'PY'
 import json
@@ -279,5 +285,7 @@ expected = [
     "demo-default-upstream",
 ]
 assert actual == expected, f"upstream model sequence was {actual}, expected {expected}"
+for request in requests:
+    assert "task_tag" not in request and "context_length" not in request, request
 print("路由规则实跑验证通过：预览、模型名/任务/上下文匹配、优先级、启停和默认路由均符合预期。")
 PY
