@@ -80,8 +80,8 @@ func runEstimate(args []string) error {
 
 func runServer(args []string) error {
 	flags := flag.NewFlagSet("gateway", flag.ContinueOnError)
-	configPath := flags.String("config", "gateway/model_compare/config.json", "模型配置 JSON 文件")
-	addr := flags.String("addr", "127.0.0.1:8080", "HTTP 监听地址")
+	configPath := flags.String("config", demoConfig, "模型配置 JSON 文件")
+	addr := flags.String("addr", "127.0.0.1:8088", "HTTP 监听地址")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法：gateway [选项]")
 		printFlagDefaults(flags)

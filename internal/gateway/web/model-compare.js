@@ -57,6 +57,24 @@ function updateCompareHistoryControls() {
   compareHistorySaveButton.disabled = !lastComparison || comparisonRunning;
 }
 
+function invalidateComparison() {
+  if (!lastComparison) return;
+  lastComparison = null;
+  compareResults.replaceChildren();
+  compareResultsSummary.textContent = '请求或模型已更改，请重新执行对照。';
+  compareSnapshot.hidden = true;
+  compareSnapshot.textContent = '';
+  compareExportButton.disabled = true;
+  compareExportCSVButton.disabled = true;
+  updateCompareControls();
+  compareRunStatus.textContent = '请求或模型已更改；旧结果已失效，请重新执行对照。';
+}
+
+function handleCompareEdit() {
+  updateCompareControls();
+  invalidateComparison();
+}
+
 function renderCompareHistory(selectedID = '') {
   compareHistorySelect.replaceChildren();
   if (!comparisonHistory.length) {
@@ -122,7 +140,7 @@ function createCompareModelOption(model) {
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.value = model.id;
-  checkbox.addEventListener('change', updateCompareControls);
+  checkbox.addEventListener('change', handleCompareEdit);
   const copy = document.createElement('span');
   copy.className = 'compare-model-copy';
   const name = document.createElement('span');
@@ -184,7 +202,7 @@ function formatReportedCost(value) {
   const amount = reportedNumber(value);
   return amount === null
     ? null
-    : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 }).format(amount);
+    : `${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 }).format(amount)} USD`;
 }
 
 function makeResultCard(model) {
@@ -532,7 +550,8 @@ compareForm.addEventListener('submit', async (event) => {
   updateCompareControls();
 });
 
-comparePrompt.addEventListener('input', updateCompareControls);
+comparePrompt.addEventListener('input', handleCompareEdit);
+compareSystemPrompt.addEventListener('input', handleCompareEdit);
 compareHistorySelect.addEventListener('change', updateCompareHistoryControls);
 compareHistoryOpenButton.addEventListener('click', () => {
   const comparison = comparisonHistory.find((record) => record.id === compareHistorySelect.value);

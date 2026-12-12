@@ -37,27 +37,27 @@ function updateModelSelection() {
   document.querySelectorAll('.model-option').forEach((option) => {
     option.classList.toggle('selected', option.querySelector('input').checked);
   });
-  countLabel.textContent = `${selected} of ${models.length} selected`;
+  countLabel.textContent = `已选择 ${selected} / ${models.length} 个模型`;
   runButton.disabled = selected < 2;
-  runButton.title = selected < 2 ? 'Select at least two models' : '';
-  runStatus.textContent = selected < 2 ? 'Ready when two or more models are selected' : `${selected} models ready to compare`;
+  runButton.title = selected < 2 ? '请至少选择两个模型' : '';
+  runStatus.textContent = selected < 2 ? '至少选择两个模型即可开始' : `已选择 ${selected} 个模型，可以开始对比`;
 }
 
 async function loadModels() {
   try {
     const response = await fetch('/api/models');
-    if (!response.ok) throw new Error(`Could not load models (${response.status})`);
+    if (!response.ok) throw new Error(`加载模型失败（HTTP ${response.status}）`);
     const data = await response.json();
     models = Array.isArray(data.models) ? data.models : [];
     modelList.replaceChildren();
     if (!models.length) {
-      modelList.innerHTML = '<p class="muted">No models are configured yet.</p>';
-      countLabel.textContent = '0 configured';
+      modelList.innerHTML = '<p class="muted">尚未配置模型。</p>';
+      countLabel.textContent = '已配置 0 个模型';
       modelError.hidden = false;
-      modelError.textContent = 'Add models to the gateway configuration to start comparing.';
+      modelError.textContent = '请先在网关配置中添加模型，再开始对比。';
       return;
     }
-    models.forEach((model, index) => {
+    models.forEach((model) => {
       const label = document.createElement('label');
       label.className = 'model-option';
       const checkbox = document.createElement('input');
@@ -71,7 +71,7 @@ async function loadModels() {
       name.textContent = model.name || model.id;
       const meta = document.createElement('span');
       meta.className = 'model-meta';
-      meta.textContent = [model.provider || 'provider', model.route || 'default route'].join(' · ');
+      meta.textContent = [model.provider || '模型服务', model.route || '默认路由'].join(' · ');
       text.append(name, meta);
       label.append(checkbox, text);
       modelList.append(label);
@@ -82,8 +82,8 @@ async function loadModels() {
   } catch (error) {
     modelList.replaceChildren();
     modelError.hidden = false;
-    modelError.textContent = error.message;
-    countLabel.textContent = 'Unavailable';
+    modelError.textContent = error.message.startsWith('加载模型失败') ? error.message : '无法加载模型，请检查网络连接后重试。';
+    countLabel.textContent = '暂不可用';
   }
 }
 
@@ -91,26 +91,32 @@ selectAllButton.addEventListener('click', () => {
   const boxes = [...document.querySelectorAll('.model-option input')];
   const shouldSelect = boxes.some((box) => !box.checked);
   boxes.forEach((box) => { box.checked = shouldSelect; });
-  selectAllButton.textContent = shouldSelect ? 'Clear selection' : 'Select all';
+  selectAllButton.textContent = shouldSelect ? '清空选择' : '全选';
   updateModelSelection();
 });
 
 promptField.addEventListener('input', () => {
-  promptCount.textContent = `${promptField.value.length.toLocaleString()} characters`;
+  promptCount.textContent = `${promptField.value.length.toLocaleString()} 个字符`;
   requestMessages = null;
 });
 
 function parseConversation() {
-  const messages = JSON.parse(previewMessagesField.value);
+  let messages;
+  try {
+    messages = JSON.parse(previewMessagesField.value);
+  } catch {
+    throw new Error('对话消息 JSON 格式无效，请检查语法。');
+  }
   if (!Array.isArray(messages) || messages.length === 0 || messages.some((message) => !message || typeof message.role !== 'string' || typeof message.content !== 'string')) {
-    throw new Error('Enter a non-empty JSON array of messages with string role and content fields.');
+    throw new Error('请输入至少包含一条消息的 JSON 数组；每条消息都必须包含字符串类型的 role 和 content 字段。');
   }
   return messages.map(({ role, content }) => ({ role, content }));
 }
 
-function displayMoney(value, currency) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return 'Unavailable';
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD', minimumFractionDigits: 6, maximumFractionDigits: 8 }).format(Number(value));
+function displayMoney(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '不可用';
+  const amount = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 6, maximumFractionDigits: 8 }).format(Number(value));
+  return `USD ${amount}`;
 }
 
 function previewCell(text, className = '') {
@@ -121,8 +127,8 @@ function previewCell(text, className = '') {
 }
 
 function renderPreview(preview, messages) {
-  countingMethod.textContent = preview.counting_method;
-  limitations.textContent = preview.limitations;
+  countingMethod.textContent = '字符估算法：每个令牌约按 4 个 Unicode 字符计算，每条消息另加 4 个令牌，每段对话另加 3 个令牌。';
+  limitations.textContent = '仅为近似估算；不同模型服务的分词器和请求格式可能不同。图片和工具负载未计入。';
   previewResults.replaceChildren();
   const rows = Array.isArray(preview.models) ? preview.models : [];
   rows.forEach((model) => {
@@ -132,39 +138,40 @@ function renderPreview(preview, messages) {
     name.textContent = model.name || model.id;
     const route = document.createElement('span');
     route.className = 'preview-route';
-    route.textContent = `${model.provider || 'provider'} · ${model.route || model.id}`;
+    route.textContent = `${model.provider || '模型服务'} · ${model.route || model.id}`;
     modelCell.append(name, route);
     row.append(modelCell);
     row.append(previewCell(Number(preview.input_tokens).toLocaleString()));
-    row.append(previewCell(model.input_pricing_available ? displayMoney(model.input_cost, preview.currency) : 'Input pricing unavailable', model.input_pricing_available ? '' : 'unavailable'));
-    row.append(previewCell(model.output_pricing_available ? `${displayMoney(model.output_cost_min, preview.currency)} – ${displayMoney(model.output_cost_max, preview.currency)}` : 'Output pricing unavailable', model.output_pricing_available ? '' : 'unavailable'));
+    row.append(previewCell(model.input_pricing_available ? displayMoney(model.input_cost) : '输入费用不可用', model.input_pricing_available ? '' : 'unavailable'));
+    row.append(previewCell(model.output_pricing_available ? `${displayMoney(model.output_cost_min)} – ${displayMoney(model.output_cost_max)}` : '输出费用不可用', model.output_pricing_available ? '' : 'unavailable'));
     const totalAvailable = model.input_pricing_available && model.output_pricing_available;
-    row.append(previewCell(totalAvailable ? `${displayMoney(model.total_cost_min, preview.currency)} – ${displayMoney(model.total_cost_max, preview.currency)}` : 'Total pricing unavailable', totalAvailable ? 'total-cost' : 'unavailable'));
+    row.append(previewCell(totalAvailable ? `${displayMoney(model.total_cost_min)} – ${displayMoney(model.total_cost_max)}` : '总费用不可用', totalAvailable ? 'total-cost' : 'unavailable'));
     const actionCell = document.createElement('td');
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'copy-request-button';
-    copy.textContent = 'Use in request';
+    copy.textContent = '用于请求';
     copy.addEventListener('click', () => copyPreviewToRequest(model.id, messages, preview.max_output_tokens));
     actionCell.append(copy);
     row.append(actionCell);
     previewResults.append(row);
   });
-  if (rows.length === 0) previewResults.innerHTML = '<tr><td colspan="6" class="empty-row">No models were selected.</td></tr>';
-  previewSummary.textContent = `${Number(preview.input_tokens).toLocaleString()} estimated input tokens · ${rows.length} models · ${preview.currency || 'USD'}`;
+  if (rows.length === 0) previewResults.innerHTML = '<tr><td colspan="6" class="empty-row">未选择模型。</td></tr>';
+  previewSummary.textContent = `${Number(preview.input_tokens).toLocaleString()} 个预估输入令牌 · ${rows.length} 个模型 · 费用单位：美元（USD）`;
 }
 
 function copyPreviewToRequest(modelId, messages, maxOutput) {
   requestMessages = messages;
-  promptField.value = messages.map((message) => `${message.role}: ${message.content}`).join('\n\n');
-  promptCount.textContent = `${promptField.value.length.toLocaleString()} characters · structured conversation copied`;
+  const roleLabels = { system: '系统', developer: '开发者', user: '用户', assistant: '助手', tool: '工具' };
+  promptField.value = messages.map((message) => `${roleLabels[message.role] || message.role}: ${message.content}`).join('\n\n');
+  promptCount.textContent = `${promptField.value.length.toLocaleString()} 个字符 · 已复制结构化对话`;
   requestMaxOutputField.value = maxOutput;
   const checkbox = [...document.querySelectorAll('.model-option input')].find((input) => input.value === modelId);
   if (checkbox && !checkbox.checked) {
     checkbox.checked = true;
     updateModelSelection();
   }
-  previewStatus.textContent = `Copied ${modelId}, conversation, and ${maxOutput} max output tokens into the request workflow.`;
+  previewStatus.textContent = `已将模型 ${modelId}、对话内容和最大输出令牌数 ${maxOutput} 填入请求表单。`;
   document.querySelector('#compare-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
   promptField.focus({ preventScroll: true });
 }
@@ -180,31 +187,31 @@ estimateButton.addEventListener('click', async () => {
   }
   const selected = selectedModelIds();
   if (selected.length === 0) {
-    previewStatus.textContent = 'Select at least one model to estimate.';
+    previewStatus.textContent = '请至少选择一个模型进行预估。';
     previewStatus.classList.add('error-text');
     return;
   }
   const maxOutput = Number.parseInt(maxOutputField.value, 10);
   if (!Number.isInteger(maxOutput) || maxOutput < 0) {
-    previewStatus.textContent = 'Requested output tokens must be zero or greater.';
+    previewStatus.textContent = '请求的输出令牌数必须大于或等于 0。';
     previewStatus.classList.add('error-text');
     return;
   }
   estimateButton.disabled = true;
   previewStatus.classList.remove('error-text');
-  previewStatus.textContent = 'Estimating locally; no provider request is sent…';
+  previewStatus.textContent = '正在本地估算，不会向模型服务发送请求…';
   try {
     const response = await fetch('/api/request-preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ models: selected, messages, max_output: maxOutput }),
     });
-    if (!response.ok) throw new Error((await response.text()) || `Preview failed (${response.status})`);
+    if (!response.ok) throw new Error(`预估请求失败（HTTP ${response.status}）。`);
     const preview = await response.json();
     renderPreview(preview, messages);
-    previewStatus.textContent = 'Estimate ready. No provider request was sent.';
+    previewStatus.textContent = '预估完成，未向模型服务发送请求。';
   } catch (error) {
-    previewStatus.textContent = error.message;
+    previewStatus.textContent = error.message.startsWith('预估请求失败') ? error.message : '预估失败，请检查输入内容和网络连接后重试。';
     previewStatus.classList.add('error-text');
   } finally {
     estimateButton.disabled = false;
@@ -217,13 +224,13 @@ imageField.addEventListener('change', async () => {
     const loaded = await Promise.all(picked.map((file) => new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve({ name: file.name, mime_type: file.type || 'application/octet-stream', data: reader.result });
-      reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+      reader.onerror = () => reject(new Error(`无法读取图片：${file.name}`));
       reader.readAsDataURL(file);
     })));
     images = [...images, ...loaded];
     renderImages();
   } catch (error) {
-    runStatus.textContent = error.message;
+    runStatus.textContent = error.message.startsWith('无法读取图片') ? error.message : '读取图片失败。';
   }
   imageField.value = '';
 });
@@ -238,7 +245,7 @@ function renderImages() {
     name.textContent = image.name;
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.setAttribute('aria-label', `Remove ${image.name}`);
+    remove.setAttribute('aria-label', `移除图片：${image.name}`);
     remove.textContent = '×';
     remove.addEventListener('click', () => {
       images.splice(index, 1);
@@ -255,7 +262,7 @@ function escapeHTML(value) {
 
 function cost(value) {
   const amount = Number(value);
-  return Number.isFinite(amount) ? `$${amount.toFixed(6)}` : '—';
+  return Number.isFinite(amount) ? `USD ${amount.toFixed(6)}` : '—';
 }
 
 function renderResult(result, pending = false) {
@@ -268,31 +275,31 @@ function renderResult(result, pending = false) {
     resultsGrid.append(card);
   }
   if (pending) {
-    card.innerHTML = `<div class="card-head"><div class="card-title-row"><h3 class="card-title">${escapeHTML(result.name || key)}</h3><span class="provider-pill">${escapeHTML(result.provider || 'pending')}</span></div><div class="route-line">${escapeHTML(result.route || key)}</div></div><div class="card-pending">Running…</div>`;
+    card.innerHTML = `<div class="card-head"><div class="card-title-row"><h3 class="card-title">${escapeHTML(result.name || key)}</h3><span class="provider-pill">${escapeHTML(result.provider || '待处理')}</span></div><div class="route-line">${escapeHTML(result.route || key)}</div></div><div class="card-pending">正在运行…</div>`;
     return;
   }
   const usage = result.usage || {};
   const error = result.error || '';
-  const responseText = error ? `Request failed: ${error}` : (result.response || 'No response text returned.');
+  const responseText = error ? `请求失败：${error}` : (result.response || '模型未返回文本响应。');
   card.innerHTML = `
-    <div class="card-head"><div class="card-title-row"><h3 class="card-title">${escapeHTML(result.name || key)}</h3><span class="provider-pill">${escapeHTML(result.provider || 'unknown')}</span></div><div class="route-line">Route · ${escapeHTML(result.route || '—')}</div></div>
+    <div class="card-head"><div class="card-title-row"><h3 class="card-title">${escapeHTML(result.name || key)}</h3><span class="provider-pill">${escapeHTML(result.provider || '未知')}</span></div><div class="route-line">路由 · ${escapeHTML(result.route || '—')}</div></div>
     <div class="metric-row">
-      <div class="metric"><label>Latency</label><strong>${Number.isFinite(Number(result.latency_ms)) ? `${Number(result.latency_ms).toLocaleString()} ms` : '—'}</strong></div>
-      <div class="metric"><label>Tokens</label><strong>${Number(usage.total_tokens || 0).toLocaleString()} <span style="color:#98a198;font-size:9px">(${Number(usage.prompt_tokens || 0)} + ${Number(usage.completion_tokens || 0)})</span></strong></div>
-      <div class="metric"><label>Est. cost</label><strong>${cost(result.estimated_cost_usd)}</strong></div>
+      <div class="metric"><label>延迟</label><strong>${Number.isFinite(Number(result.latency_ms)) ? `${Number(result.latency_ms).toLocaleString()} 毫秒` : '—'}</strong></div>
+      <div class="metric"><label>令牌用量</label><strong>${Number(usage.total_tokens || 0).toLocaleString()} <span style="color:#98a198;font-size:9px">（${Number(usage.prompt_tokens || 0)} + ${Number(usage.completion_tokens || 0)}）</span></strong></div>
+      <div class="metric"><label>预估费用（USD）</label><strong>${cost(result.estimated_cost_usd)}</strong></div>
     </div>
     <div class="response${error ? ' card-error' : ''}"></div>
-    <div class="card-foot"><span>${error ? 'ERROR' : 'RESPONSE'}</span><button class="copy-button" type="button">Copy response</button></div>`;
+    <div class="card-foot"><span>${error ? '错误' : '响应'}</span><button class="copy-button" type="button">复制响应</button></div>`;
   const response = card.querySelector('.response');
   response.textContent = responseText;
   const copyButton = card.querySelector('.copy-button');
   copyButton.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(error ? responseText : (result.response || ''));
-      copyButton.textContent = 'Copied';
-      setTimeout(() => { copyButton.textContent = 'Copy response'; }, 1200);
+      copyButton.textContent = '已复制';
+      setTimeout(() => { copyButton.textContent = '复制响应'; }, 1200);
     } catch {
-      copyButton.textContent = 'Copy unavailable';
+      copyButton.textContent = '无法复制';
     }
   });
 }
@@ -315,7 +322,7 @@ function appendDelta(modelId, text) {
 }
 
 async function consumeComparison(response, onResult, onDelta) {
-  if (!response.body) throw new Error('Streaming responses are not available in this browser.');
+  if (!response.body) throw new Error('当前浏览器不支持流式响应。');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
@@ -326,7 +333,7 @@ async function consumeComparison(response, onResult, onDelta) {
     if (event.type === 'result' && event.result) onResult(event.result);
     if (event.type === 'delta' && event.model) onDelta(event.model, event.text || '');
     if (event.type === 'done') doneEvent = true;
-    if (event.type === 'error') throw new Error(event.error || 'Comparison failed.');
+    if (event.type === 'error') throw new Error(event.error ? `对比失败：${event.error}` : '模型对比失败。');
   };
   while (true) {
     const { value, done } = await reader.read();
@@ -337,7 +344,7 @@ async function consumeComparison(response, onResult, onDelta) {
     if (done) break;
   }
   if (pending.trim()) handleLine(pending);
-  if (!doneEvent) throw new Error('The comparison stream ended before completion.');
+  if (!doneEvent) throw new Error('响应数据流在完成前意外结束。');
 }
 
 form.addEventListener('submit', async (event) => {
@@ -347,9 +354,9 @@ form.addEventListener('submit', async (event) => {
   if (selected.length < 2 || !prompt) return;
   const requestImages = images.map(({ name, mime_type, data }) => ({ name, mime_type, data }));
   runButton.disabled = true;
-  runButton.querySelector('span:first-child').textContent = 'Comparing…';
+  runButton.querySelector('span:first-child').textContent = '正在对比…';
   document.querySelector('.live-dot').classList.add('running');
-  runStatus.textContent = `Running ${selected.length} models in parallel`;
+  runStatus.textContent = `正在并行运行 ${selected.length} 个模型`;
   resultsGrid.replaceChildren();
   const chosenModels = selected.map((id) => models.find((model) => model.id === id)).filter(Boolean);
   chosenModels.forEach((model) => renderResult({ model: model.id, name: model.name, provider: model.provider, route: model.route }, true));
@@ -357,7 +364,7 @@ form.addEventListener('submit', async (event) => {
   lastComparison = { prompt, images: requestImages.map(({ name }) => name), models: selected, results: received, created_at: new Date().toISOString() };
   downloadMarkdown.disabled = true;
   downloadJSON.disabled = true;
-  resultSummary.textContent = 'Waiting for responses…';
+  resultSummary.textContent = '正在等待响应…';
   try {
     const response = await fetch('/api/model-compare', {
       method: 'POST',
@@ -365,26 +372,25 @@ form.addEventListener('submit', async (event) => {
       body: JSON.stringify({ models: selected, prompt, messages: requestMessages || undefined, max_output: Number.parseInt(requestMaxOutputField.value, 10) || 0, images: requestImages }),
     });
     if (!response.ok) {
-      const detail = await response.text();
-      throw new Error(detail || `Comparison request failed (${response.status})`);
+      throw new Error(`对比请求失败（HTTP ${response.status}）。`);
     }
     await consumeComparison(response, (result) => {
       received.push(result);
       renderResult(result);
-      resultSummary.textContent = `${received.length} of ${selected.length} responses received`;
-      runStatus.textContent = `${received.length} of ${selected.length} finished`;
+      resultSummary.textContent = `已收到 ${received.length} / ${selected.length} 个响应`;
+      runStatus.textContent = `已完成 ${received.length} / ${selected.length} 个模型`;
     }, (model, text) => {
       appendDelta(model, text);
-      runStatus.textContent = `Receiving ${model}…`;
+      runStatus.textContent = `正在接收 ${model} 的响应…`;
     });
     const failures = received.filter((result) => result.error).length;
-    resultSummary.textContent = `${received.length} responses · ${failures} errors`;
-    runStatus.textContent = failures ? 'Comparison finished with errors' : 'Comparison complete';
+    resultSummary.textContent = `收到 ${received.length} 个响应 · ${failures} 个错误`;
+    runStatus.textContent = failures ? '对比完成，但有错误' : '对比完成';
     downloadMarkdown.disabled = received.length === 0;
     downloadJSON.disabled = received.length === 0;
   } catch (error) {
-    runStatus.textContent = error.message;
-    resultSummary.textContent = 'Comparison could not finish';
+    runStatus.textContent = error.message.startsWith('对比请求失败') || error.message.startsWith('对比失败：') || error.message === '当前浏览器不支持流式响应。' || error.message === '响应数据流在完成前意外结束。' ? error.message : '对比失败，请检查网络连接和模型配置后重试。';
+    resultSummary.textContent = '对比未能完成';
     if (received.length) {
       downloadMarkdown.disabled = false;
       downloadJSON.disabled = false;
@@ -392,12 +398,12 @@ form.addEventListener('submit', async (event) => {
       const note = document.createElement('div');
       note.className = 'empty-state';
       note.innerHTML = '<p></p>';
-      note.querySelector('p').textContent = error.message;
+      note.querySelector('p').textContent = runStatus.textContent;
       resultsGrid.replaceChildren(note);
     }
   } finally {
     runButton.disabled = selectedModelIds().length < 2;
-    runButton.querySelector('span:first-child').textContent = 'Compare responses';
+    runButton.querySelector('span:first-child').textContent = '对比响应';
     document.querySelector('.live-dot').classList.remove('running');
   }
 });
@@ -411,7 +417,7 @@ function download(filename, content, mimeType) {
 }
 
 function safeFilename(value) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 44) || 'comparison';
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 44) || '模型对比';
 }
 
 downloadJSON.addEventListener('click', () => {
@@ -421,10 +427,10 @@ downloadJSON.addEventListener('click', () => {
 
 downloadMarkdown.addEventListener('click', () => {
   if (!lastComparison) return;
-  const lines = [`# Model comparison`, '', `**Prompt:** ${lastComparison.prompt}`, '', `**Models:** ${lastComparison.models.join(', ')}`, ''];
+  const lines = [`# 模型对比`, '', `**提示词：** ${lastComparison.prompt}`, '', `**模型：** ${lastComparison.models.join(', ')}`, ''];
   for (const result of lastComparison.results) {
-    lines.push(`## ${result.name || result.model}`, '', `- Provider: ${result.provider || '—'}`, `- Route: ${result.route || '—'}`, `- Latency: ${result.latency_ms ?? '—'} ms`, `- Tokens: ${result.usage?.total_tokens ?? '—'} (prompt ${result.usage?.prompt_tokens ?? '—'}, completion ${result.usage?.completion_tokens ?? '—'})`, `- Estimated cost: ${cost(result.estimated_cost_usd)}`, '');
-    if (result.error) lines.push(`**Error:** ${result.error}`, '');
+    lines.push(`## ${result.name || result.model}`, '', `- 服务提供方：${result.provider || '—'}`, `- 路由：${result.route || '—'}`, `- 延迟：${result.latency_ms ?? '—'} 毫秒`, `- 令牌用量：${result.usage?.total_tokens ?? '—'}（提示词 ${result.usage?.prompt_tokens ?? '—'}，补全 ${result.usage?.completion_tokens ?? '—'}）`, `- 预估费用（美元，USD）：${cost(result.estimated_cost_usd)}`, '');
+    if (result.error) lines.push(`**错误：** ${result.error}`, '');
     lines.push('```text', result.response || '', '```', '');
   }
   download(`${safeFilename(lastComparison.prompt)}.md`, lines.join('\n'), 'text/markdown');

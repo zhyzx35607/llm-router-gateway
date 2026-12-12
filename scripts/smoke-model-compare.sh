@@ -2,7 +2,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp_dir="$(mktemp -d "$repo_root/.smoke-model-compare.XXXXXX")"
+tmp_root="${TMPDIR:-/tmp}"
+tmp_dir="$(mktemp -d "${tmp_root%/}/llm-router-gateway-model-compare.XXXXXX")"
 server_pid=""
 cleanup() {
   if [[ -n "$server_pid" ]]; then

@@ -77,7 +77,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("model-compare", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	baseURL := flags.String("url", "http://127.0.0.1:8080", "网关地址")
+	baseURL := flags.String("url", "http://127.0.0.1:8088", "网关地址")
 	modelsText := flags.String("models", "", "逗号分隔的已配置模型名称")
 	promptFlag := flags.String("prompt", "", "要对照的问题")
 	format := flags.String("format", "markdown", "输出格式：markdown 或 json")
@@ -242,21 +242,27 @@ func readEvents(body io.Reader) ([]result, error) {
 }
 
 func writeMarkdown(w io.Writer, prompt string, results []result) error {
-	if _, err := fmt.Fprintf(w, "# 模型对照\n\n**问题：** %s\n\n", prompt); err != nil {
+	if _, err := fmt.Fprint(w, "# 模型对照\n\n**问题：**\n\n"); err != nil {
+		return err
+	}
+	if err := writeMarkdownCodeBlock(w, prompt); err != nil {
 		return err
 	}
 	for i, item := range results {
-		if _, err := fmt.Fprintf(w, "## %s\n\n", item.Model); err != nil {
+		if _, err := fmt.Fprintf(w, "## %s\n\n", markdownInlineCode(item.Model)); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "- 服务商：%s\n- 路由：%s\n- 耗时：%d 毫秒\n- 令牌：输入 %d + 输出 %d = 合计 %d\n- 估算费用：$%.8f\n\n", item.Provider, item.Route, item.LatencyMS, item.Usage.PromptTokens, item.Usage.CompletionTokens, item.Usage.TotalTokens, item.EstimatedCostUSD); err != nil {
+		if _, err := fmt.Fprintf(w, "- 服务商：%s\n- 路由：%s\n- 耗时：%d 毫秒\n- 令牌：输入 %d + 输出 %d = 合计 %d\n- 估算费用：$%.8f\n\n", markdownInlineCode(item.Provider), markdownInlineCode(item.Route), item.LatencyMS, item.Usage.PromptTokens, item.Usage.CompletionTokens, item.Usage.TotalTokens, item.EstimatedCostUSD); err != nil {
 			return err
 		}
 		if item.Error != "" {
-			if _, err := fmt.Fprintf(w, "**错误：** %s\n\n", item.Error); err != nil {
+			if _, err := fmt.Fprint(w, "**错误：**\n\n"); err != nil {
 				return err
 			}
-		} else if _, err := fmt.Fprintf(w, "%s\n\n", item.Response); err != nil {
+			if err := writeMarkdownCodeBlock(w, item.Error); err != nil {
+				return err
+			}
+		} else if err := writeMarkdownCodeBlock(w, item.Response); err != nil {
 			return err
 		}
 		if i < len(results)-1 {
@@ -266,4 +272,44 @@ func writeMarkdown(w io.Writer, prompt string, results []result) error {
 		}
 	}
 	return nil
+}
+
+func markdownFence(value string) string {
+	maxRun := 2
+	run := 0
+	for _, character := range value {
+		if character == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", maxRun+1)
+}
+
+func writeMarkdownCodeBlock(w io.Writer, value string) error {
+	fence := markdownFence(value)
+	_, err := fmt.Fprintf(w, "%stext\n%s\n%s\n\n", fence, value, fence)
+	return err
+}
+
+func markdownInlineCode(value string) string {
+	value = strings.Join(strings.Fields(value), " ")
+	maxRun := 0
+	run := 0
+	for _, character := range value {
+		if character == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", maxRun+1)
+	return fence + value + fence
 }

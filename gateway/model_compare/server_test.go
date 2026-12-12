@@ -117,3 +117,59 @@ func TestCompareUsesProviderUsageFromSeparateStreamChunk(t *testing.T) {
 		t.Fatalf("estimated cost = %.12f, want 0.000034", got.EstimatedCostUSD)
 	}
 }
+
+func TestOpenAIRequestPreservesMessagesImagesAndMaxOutput(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model         string `json:"model"`
+			Stream        bool   `json:"stream"`
+			MaxTokens     int    `json:"max_tokens"`
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode provider request: %v", err)
+			return
+		}
+		if request.Model != "upstream-model" || !request.Stream || request.MaxTokens != 321 || !request.StreamOptions.IncludeUsage {
+			t.Errorf("provider request options = %+v", request)
+		}
+		if len(request.Messages) != 2 || request.Messages[0].Role != "system" || request.Messages[1].Role != "user" {
+			t.Errorf("provider messages = %+v", request.Messages)
+		} else {
+			var content []struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			}
+			if err := json.Unmarshal(request.Messages[1].Content, &content); err != nil {
+				t.Errorf("decode user content parts: %v", err)
+			} else if len(content) != 2 || content[0].Type != "text" || content[0].Text != "question" || content[1].Type != "image_url" || content[1].ImageURL.URL != "data:image/png;base64,aW1hZ2U=" {
+				t.Errorf("user content parts = %+v", content)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"ok"}}]}`)
+		_, _ = fmt.Fprintln(w, "data: [DONE]")
+	}))
+	defer upstream.Close()
+
+	server := NewServer(Config{Models: []Model{{
+		ID: "model-a", Name: "Model A", Provider: "openai", BaseURL: upstream.URL + "/v1", Model: "upstream-model",
+	}}})
+	request := httptest.NewRequest(http.MethodPost, "/api/model-compare", strings.NewReader(
+		`{"models":["model-a"],"prompt":"system: context\\n\\nuser: question","messages":[{"role":"system","content":"context"},{"role":"user","content":"question"}],"max_output":321,"images":[{"name":"test.png","mime_type":"image/png","data":"data:image/png;base64,aW1hZ2U="}]}`,
+	))
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("comparison status = %d: %s", response.Code, response.Body.String())
+	}
+}

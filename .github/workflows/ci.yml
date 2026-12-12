@@ -36,6 +36,7 @@ jobs:
           node --check gateway/usage_calendar/web/app.js
           node --check gateway/request_cost_estimator/web/app.js
           node --check gateway/routing_playground/web/app.js
+          node --check gateway/model_compare/web/app.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke-model-favorites.sh
