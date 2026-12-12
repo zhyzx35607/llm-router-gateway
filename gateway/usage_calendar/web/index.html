@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>模型用量日历 · LLM Router Gateway</title>
+  <link rel="stylesheet" href="/usage-calendar/app.css">
+  <script src="/usage-calendar/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard/"><span class="brand-mark" aria-hidden="true">↗</span> LLM Router Gateway</a>
+    <a class="back-link" href="/dashboard/#usage-costs">返回网关仪表盘 <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div>
+        <p class="eyebrow">网关请求记录</p>
+        <h1>模型用量日历</h1>
+        <p class="subtitle">按日期查看模型调用、上游返回的令牌用量与费用估算。</p>
+      </div>
+      <span id="timezone" class="timezone">统计时区：UTC</span>
+    </div>
+
+    <form id="filters" class="filters">
+      <label>开始日期<input id="from" name="from" type="date" required></label>
+      <span class="date-separator" aria-hidden="true">—</span>
+      <label>结束日期<input id="to" name="to" type="date" required></label>
+      <label class="model-filter">模型<select id="model" name="model"><option value="">全部模型</option></select></label>
+      <button class="primary" type="submit">查询用量</button>
+      <div class="quick-ranges" aria-label="快捷日期范围">
+        <button type="button" data-range="7">近 7 天</button>
+        <button type="button" data-range="30">近 30 天</button>
+        <button type="button" data-range="month">本月</button>
+      </div>
+    </form>
+
+    <p id="load-status" class="load-status" role="status" aria-live="polite">正在读取网关调用记录…</p>
+
+    <div id="results" hidden>
+      <section class="metrics" aria-label="所选范围汇总">
+        <article class="metric">
+          <span class="metric-label">调用次数</span>
+          <strong id="total-requests">—</strong>
+          <span id="request-note" class="metric-note">—</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">输入令牌</span>
+          <strong id="total-input">—</strong>
+          <span id="input-note" class="metric-note">—</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">输出令牌</span>
+          <strong id="total-output">—</strong>
+          <span id="output-note" class="metric-note">—</span>
+        </article>
+        <article class="metric cost-metric">
+          <span class="metric-label">已知费用小计 <span class="currency">USD</span></span>
+          <strong id="total-cost">—</strong>
+          <span id="cost-note" class="metric-note">—</span>
+        </article>
+      </section>
+
+      <section class="panel trend-panel" aria-labelledby="trend-title">
+        <div class="panel-heading">
+          <div><h2 id="trend-title">每日费用趋势</h2><p>按模型堆叠展示已知费用小计；存在未知请求时，完整费用仍为未知。</p></div>
+          <span class="small-label">已知费用小计 · USD</span>
+        </div>
+        <div id="trend" class="trend" aria-label="按日期与模型展示的已知费用趋势"></div>
+        <div id="legend" class="legend" aria-label="费用趋势模型图例"></div>
+        <p id="trend-note" class="footnote"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="days-title">
+        <div class="panel-heading">
+          <div><h2 id="days-title">逐日模型明细</h2><p>费用按当前保存的单价重新估算；完整费用未知时，同时列出可计算部分的小计。</p></div>
+          <a id="export-link" class="export-link" href="/dashboard/api/usage-calendar/export.csv">导出 CSV ↓</a>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th scope="col">日期（UTC）</th>
+              <th scope="col">模型 / 服务商</th>
+              <th scope="col" class="number">调用数</th>
+              <th scope="col" class="number">输入令牌</th>
+              <th scope="col" class="number">输出令牌</th>
+              <th scope="col" class="number">缓存输入令牌</th>
+              <th scope="col" class="number">完整费用（USD）</th>
+              <th scope="col" class="number">已知费用小计（USD）</th>
+              <th scope="col">用量未知</th>
+              <th scope="col">单价未设置</th>
+            </tr></thead>
+            <tbody id="days-body"></tbody>
+          </table>
+        </div>
+        <div id="empty-days" class="empty-state" hidden>所选日期范围没有已记录的模型调用。</div>
+      </section>
+
+      <section class="panel prices-panel" aria-labelledby="prices-title">
+        <div class="panel-heading">
+          <div><h2 id="prices-title">模型单价</h2><p>价格单位为每 1,000 个令牌的美元（USD）；保存后会用于重新估算历史记录。</p></div>
+          <span class="small-label">价格来源：网关中保存的模型单价</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">模型 / 服务商</th><th scope="col" class="number">输入单价 · USD / 1K</th><th scope="col" class="number">输出单价 · USD / 1K</th><th scope="col" class="number">缓存输入 · USD / 1K</th><th scope="col">操作</th></tr></thead>
+            <tbody id="prices-body"></tbody>
+          </table>
+        </div>
+        <p id="price-status" class="panel-status" role="status" aria-live="polite">单价可在此编辑；未配置完整输入和输出价格时，费用显示未知。</p>
+      </section>
+
+      <details class="pricing-note" open>
+        <summary>统计口径</summary>
+        <p id="pricing-basis"></p>
+        <p>日期范围包含首尾两天，按 UTC 分日。令牌量来自上游响应并按模型、服务商累计。费用以 USD / 1,000 令牌单价估算，缓存输入令牌按配置的缓存输入单价计价，未单独配置时使用普通输入单价。上游未返回完整令牌用量的请求标为“用量未知”；用量完整但缺少输入或输出单价的请求标为“单价未设置”。这两类请求仍计入调用数，费用不会按零处理，CSV 中对应的估算费用留空。</p>
+      </details>
+    </div>
+  </main>
+
+  <footer>LLM Router Gateway <span>用量来自网关真实请求完成记录</span></footer>
+</body>
+</html>

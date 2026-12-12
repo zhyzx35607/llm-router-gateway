@@ -53,16 +53,17 @@ type Price struct {
 // DailyModel is a daily rollup. Nil token or cost values mean unavailable,
 // not zero. UnknownUsageRequests and UnpricedRequests explain missing costs.
 type DailyModel struct {
-	Date                 string   `json:"date"`
-	Provider             string   `json:"provider,omitempty"`
-	Model                string   `json:"model"`
-	Requests             int      `json:"requests"`
-	InputTokens          *int64   `json:"input_tokens"`
-	OutputTokens         *int64   `json:"output_tokens"`
-	CachedInputTokens    *int64   `json:"cached_input_tokens"`
-	EstimatedCostUSD     *float64 `json:"estimated_cost_usd"`
-	UnknownUsageRequests int      `json:"unknown_usage_requests"`
-	UnpricedRequests     int      `json:"unpriced_requests"`
+	Date                  string   `json:"date"`
+	Provider              string   `json:"provider,omitempty"`
+	Model                 string   `json:"model"`
+	Requests              int      `json:"requests"`
+	InputTokens           *int64   `json:"input_tokens"`
+	OutputTokens          *int64   `json:"output_tokens"`
+	CachedInputTokens     *int64   `json:"cached_input_tokens"`
+	EstimatedCostUSD      *float64 `json:"estimated_cost_usd"`
+	KnownEstimatedCostUSD *float64 `json:"known_estimated_cost_usd"`
+	UnknownUsageRequests  int      `json:"unknown_usage_requests"`
+	UnpricedRequests      int      `json:"unpriced_requests"`
 }
 
 // RequestDetail pairs a request record with the current estimated cost and
@@ -407,7 +408,10 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 	for key, row := range byKey {
 		if costCount[key] > 0 {
 			cost := costByKey[key]
-			row.EstimatedCostUSD = &cost
+			row.KnownEstimatedCostUSD = &cost
+			if row.UnknownUsageRequests == 0 && row.UnpricedRequests == 0 {
+				row.EstimatedCostUSD = &cost
+			}
 		}
 		result = append(result, *row)
 	}

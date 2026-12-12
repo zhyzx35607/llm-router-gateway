@@ -17,7 +17,7 @@
 - 从真实请求详情恢复原模型、消息和生成参数，编辑后重新发送，并排比较前后回答、耗时、令牌用量和费用；重放结果会作为新调用写入请求历史。
 - 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
 - 在仪表盘的用量账单中按日期范围和模型筛选调用，查看请求次数、令牌用量及估算费用，展开单次请求详情，并将筛选结果导出为 CSV。
-- 在独立的“模型用量与费用”页面按 API 客户端、日期范围和模型筛选真实调用，汇总请求数、输入/输出令牌、平均延迟与估算费用；支持排序明细、跳转请求详情及导出当前筛选结果 CSV。
+- 在独立的“模型用量与费用”页面按 API 客户端、日期范围和模型筛选真实调用，逐日查看各模型的请求数、输入/输出令牌及可估算费用，并查看请求明细、跳转请求详情或导出 CSV。日期按 UTC 统计，费用按当前保存的每千令牌 USD 单价估算；缺少上游用量或所需单价时显示未知，不按零费用处理。
 - 调用聊天接口时可通过 `X-Project` 标记项目；仪表盘“项目用量”按日期、项目和模型汇总请求数及上游实际返回的令牌数，未标记请求归入“未分类”。
 - 按客户端 API 密钥筛选请求次数和模型分布，查看单个密钥的请求明细并下载 CSV；界面只显示不可用于认证的密钥标识，不显示密钥原文。
 - 管理对话、提示词模板、批量提示词、模型调用预设、路由预览和上游健康状态。预设可保存服务商、模型、温度、最大输出长度和系统提示，并可在调试台切换、编辑、复制、删除、导入或导出。
@@ -696,6 +696,7 @@ node --check internal/gateway/web/usage-trends.js
 node --check internal/gateway/web/project-usage.js
 node --check gateway/model_playground/web/app.js
 node --check gateway/usage_breakdown/web/app.js
+node --check gateway/usage_calendar/web/app.js
 node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 go build ./...

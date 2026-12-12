@@ -113,11 +113,6 @@ stream = request("/v1/chat/completions", {"model":"smoke-model", "stream":True, 
 chunks = [line[6:] for line in stream.splitlines() if line.startswith("data: ")]
 usage = [json.loads(chunk)["usage"] for chunk in chunks if chunk != "[DONE]" and "usage" in json.loads(chunk)]
 assert usage and usage[-1]["prompt_tokens"] == 200 and usage[-1]["completion_tokens"] == 40, stream
-unknown = json.loads(request("/v1/chat/completions", {"model":"smoke-model", "messages":[{"role":"user", "content":"SMOKE_UNKNOWN"}]}, "POST"))
-assert "usage" not in unknown, unknown
-partial = json.loads(request("/v1/chat/completions", {"model":"smoke-model", "messages":[{"role":"user", "content":"SMOKE_PARTIAL"}]}, "POST"))
-assert partial["usage"] == {"prompt_tokens":50}, partial
-
 today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 query = f"?from={today}&to={today}"
 month_from = f"{today[:7]}-01"
@@ -129,8 +124,8 @@ rows = [row for row in before["days"] if row["date"] == today and row["model"] =
 assert len(rows) == 1, before
 row = rows[0]
 assert row["provider"] == "fixture", row
-assert (row["input_tokens"], row["output_tokens"], row["cached_input_tokens"]) == (350, 60, 30), row
-assert row["requests"] == 4 and row["unknown_usage_requests"] == 2, row
+assert (row["input_tokens"], row["output_tokens"], row["cached_input_tokens"]) == (300, 60, 30), row
+assert row["requests"] == 2 and row["unknown_usage_requests"] == 0, row
 assert math.isclose(row["estimated_cost_usd"], 0.000396, abs_tol=1e-10), row
 month = json.loads(request(f"/dashboard/api/usage-costs?from={month_from}&to={today}"))
 month_rows = [row for row in month["days"] if row["date"] == today and row["model"] == "smoke-model"]
@@ -146,15 +141,40 @@ assert "未返回缓存令牌数" in after["pricing_basis"], after
 assert {p["model"]: p for p in after["prices"]}["smoke-model"]["input_usd_per_1k"] == 0.002, after
 row = next(row for row in after["days"] if row["date"] == today and row["model"] == "smoke-model")
 assert math.isclose(row["estimated_cost_usd"], 0.000792, abs_tol=1e-10), row
-assert row["unknown_usage_requests"] == 2, row
+assert row["requests"] == 2 and row["unknown_usage_requests"] == 0, row
 month_after = json.loads(request(f"/dashboard/api/usage-costs?from={month_from}&to={today}"))
 month_row, = [row for row in month_after["days"] if row["date"] == today and row["model"] == "smoke-model"]
 assert math.isclose(month_row["estimated_cost_usd"], 0.000792, abs_tol=1e-10), month_row
 
+calendar = json.loads(request("/dashboard/api/usage-calendar" + query))
+assert calendar["time_zone"] == "UTC", calendar
+calendar_row, = [row for row in calendar["days"] if row["date"] == today and row["model"] == "smoke-model"]
+assert calendar_row["requests"] == 2 and calendar_row["input_tokens"] == 300 and calendar_row["output_tokens"] == 60, calendar_row
+assert math.isclose(calendar_row["estimated_cost_usd"], 0.000792, abs_tol=1e-10), calendar_row
+calendar_csv = request("/dashboard/api/usage-calendar/export.csv" + query)
+calendar_csv_row, = csv.DictReader(io.StringIO(calendar_csv))
+assert math.isclose(float(calendar_csv_row["估算费用（USD）"]), 0.000792, abs_tol=1e-10), calendar_csv_row
+
 csv_text = request("/dashboard/api/usage-costs/export.csv" + query)
 csv_row, = csv.DictReader(io.StringIO(csv_text))
 assert math.isclose(float(csv_row["估算费用（USD）"]), 0.000792, abs_tol=1e-10), csv_row
-assert csv_row["服务商"] == "fixture" and csv_row["输入令牌"] == "350" and csv_row["输出令牌"] == "60" and csv_row["用量未知请求"] == "2", csv_row
+assert csv_row["服务商"] == "fixture" and csv_row["输入令牌"] == "300" and csv_row["输出令牌"] == "60" and csv_row["用量未知请求"] == "0", csv_row
+
+unknown = json.loads(request("/v1/chat/completions", {"model":"smoke-model", "messages":[{"role":"user", "content":"SMOKE_UNKNOWN"}]}, "POST"))
+partial = json.loads(request("/v1/chat/completions", {"model":"smoke-model", "messages":[{"role":"user", "content":"SMOKE_PARTIAL"}]}, "POST"))
+assert "usage" not in unknown, unknown
+assert partial["usage"] == {"prompt_tokens":50}, partial
+unknown_day, = [row for row in json.loads(request("/dashboard/api/usage-costs" + query))["days"] if row["date"] == today and row["model"] == "smoke-model"]
+assert unknown_day["requests"] == 4 and unknown_day["unknown_usage_requests"] == 2, unknown_day
+assert unknown_day["estimated_cost_usd"] is None, unknown_day
+unknown_csv = request("/dashboard/api/usage-costs/export.csv" + query)
+unknown_csv_row, = csv.DictReader(io.StringIO(unknown_csv))
+assert unknown_csv_row["估算费用（USD）"] == "" and unknown_csv_row["用量未知请求"] == "2", unknown_csv_row
+calendar_unknown, = [row for row in json.loads(request("/dashboard/api/usage-calendar" + query))["days"] if row["date"] == today and row["model"] == "smoke-model"]
+assert calendar_unknown["requests"] == 4 and calendar_unknown["unknown_usage_requests"] == 2 and calendar_unknown["estimated_cost_usd"] is None, calendar_unknown
+calendar_unknown_csv = request("/dashboard/api/usage-calendar/export.csv" + query)
+calendar_unknown_row, = csv.DictReader(io.StringIO(calendar_unknown_csv))
+assert calendar_unknown_row["估算费用（USD）"] == "" and calendar_unknown_row["用量未知请求"] == "2", calendar_unknown_row
 records = json.loads(request("/api/requests?range=all"))["requests"]
 assert any(item.get("usage") is None for item in records), records
 assert any((item.get("usage") or {}) == {"prompt_tokens":50} for item in records), records
@@ -162,6 +182,8 @@ assert any((item.get("usage") or {}).get("cached_tokens") == 10 for item in reco
 assert any((item.get("usage") or {}).get("cached_tokens") == 20 for item in records), records
 dashboard = request("/dashboard")
 assert "用量账单" in dashboard, "仪表盘缺少用量账单入口"
+calendar_page = request("/usage-calendar/")
+assert "模型用量日历" in calendar_page and "统计时区：UTC" in calendar_page, "缺少用量日历页面或时区说明"
 
-print("通过：普通/流式请求、未知用量、单价配置、日期汇总与 CSV")
+print("通过：普通/流式请求、单价配置、用量日历、未知用量与 CSV")
 PY

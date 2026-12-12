@@ -44,6 +44,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/speech_generation"
 	streamplayground "github.com/zhyzx35607/llm-router-gateway/gateway/stream_playground"
 	usagebreakdown "github.com/zhyzx35607/llm-router-gateway/gateway/usage_breakdown"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_calendar"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_dashboard"
 )
@@ -174,6 +175,8 @@ type Gateway struct {
 	promptLibrary      *prompt_library.Store
 	promptTemplates    *prompt_templates.Store
 	usageCosts         *usage_costs.Store
+	usageCalendar      *usage_calendar.Calendar
+	usageCalendarPage  http.Handler
 	usageDashboard     http.Handler
 	projectUsage       http.Handler
 	previewProviders   []route_preview.Provider
@@ -272,12 +275,14 @@ func New(config Config) *Gateway {
 		promptLibrary:    config.PromptLibraryStore,
 		promptTemplates:  config.PromptTemplateStore,
 		usageCosts:       config.UsageCostsStore,
+		usageCalendar:    usage_calendar.New(config.UsageCostsStore),
 		previewProviders: previewProviders,
 		routingProfiles:  config.RoutingProfiles,
 		client:           &http.Client{},
 		healthProviders:  healthProviders,
 	}
 	gateway.usageDashboard = usage_dashboard.NewHandler(gateway.usageCosts)
+	gateway.usageCalendarPage = usage_calendar.NewHandler()
 	gateway.projectUsage = projectusage.NewHandler(gateway.usageCosts)
 	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
 	gateway.speechGeneration = speech_generation.NewHandler(gateway.resolveSpeechModels, gateway.client)
@@ -296,6 +301,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		usageBreakdownPage.ServeHTTP(w, r)
 	case r.URL.Path == "/request-cost-estimator" || strings.HasPrefix(r.URL.Path, "/request-cost-estimator/"):
 		requestCostEstimatorPage.ServeHTTP(w, r)
+	case r.URL.Path == "/usage-calendar" || strings.HasPrefix(r.URL.Path, "/usage-calendar/"):
+		g.usageCalendarPage.ServeHTTP(w, r)
+	case r.URL.Path == "/dashboard/api/usage-calendar" && r.Method == http.MethodGet:
+		g.handleUsageCalendar(w, r)
+	case r.URL.Path == "/dashboard/api/usage-calendar/export.csv" && r.Method == http.MethodGet:
+		g.handleUsageCalendarExport(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs" && r.Method == http.MethodGet:
 		g.handleUsageCosts(w, r)
 	case r.URL.Path == "/dashboard/api/usage-breakdown" && r.Method == http.MethodGet:
@@ -1506,6 +1517,42 @@ func (g *Gateway) handleUsageCosts(w http.ResponseWriter, r *http.Request) {
 		"prices":        g.usagePriceList(),
 		"days":          rows,
 	})
+}
+
+func (g *Gateway) handleUsageCalendar(w http.ResponseWriter, r *http.Request) {
+	rows, err := g.usageCalendar.SummaryForModel(
+		r.URL.Query().Get("from"),
+		r.URL.Query().Get("to"),
+		r.URL.Query().Get("model"),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"currency":      "USD",
+		"time_zone":     usage_calendar.TimeZone,
+		"pricing_basis": usagePricingBasis,
+		"prices":        g.usagePriceList(),
+		"days":          rows,
+	})
+}
+
+func (g *Gateway) handleUsageCalendarExport(w http.ResponseWriter, r *http.Request) {
+	rows, err := g.usageCalendar.SummaryForModel(
+		r.URL.Query().Get("from"),
+		r.URL.Query().Get("to"),
+		r.URL.Query().Get("model"),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "日期范围无效，请使用 YYYY-MM-DD，且开始日期不能晚于结束日期。"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-calendar.csv"; filename*=UTF-8''`+url.PathEscape("每日模型用量.csv"))
+	if err := usage_calendar.WriteCSV(w, rows); err != nil {
+		log.Printf("write usage-calendar CSV: %v", err)
+	}
 }
 
 func (g *Gateway) handleUsageCostRequests(w http.ResponseWriter, r *http.Request) {

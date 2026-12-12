@@ -89,7 +89,7 @@ func WriteBreakdownRequestCSV(w io.Writer, rows []BreakdownRequest) error {
 // usage and costs instead of implying they are zero.
 func WriteCSV(w io.Writer, rows []DailyModel) error {
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"日期", "服务商", "模型", "请求数", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知请求", "价格未配置请求"}); err != nil {
+	if err := writer.Write([]string{"日期", "服务商", "模型", "请求数", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "已知费用小计（USD）", "用量未知请求", "价格未配置请求"}); err != nil {
 		return fmt.Errorf("write CSV header: %w", err)
 	}
 	for _, row := range rows {
@@ -102,6 +102,7 @@ func WriteCSV(w io.Writer, rows []DailyModel) error {
 			intString(row.OutputTokens),
 			intString(row.CachedInputTokens),
 			floatString(row.EstimatedCostUSD),
+			floatString(row.KnownEstimatedCostUSD),
 			strconv.Itoa(row.UnknownUsageRequests),
 			strconv.Itoa(row.UnpricedRequests),
 		}

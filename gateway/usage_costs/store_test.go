@@ -34,7 +34,7 @@ func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].Model != "alpha" || rows[0].Requests != 2 || rows[0].UnknownUsageRequests != 1 || rows[0].EstimatedCostUSD == nil || math.Abs(*rows[0].EstimatedCostUSD-0.00084) > 1e-12 {
+	if len(rows) != 2 || rows[0].Model != "alpha" || rows[0].Requests != 2 || rows[0].UnknownUsageRequests != 1 || rows[0].EstimatedCostUSD != nil || rows[0].KnownEstimatedCostUSD == nil || math.Abs(*rows[0].KnownEstimatedCostUSD-0.00084) > 1e-12 {
 		t.Fatalf("unexpected known/unknown summary: %+v", rows)
 	}
 	newInputRate := 0.02
@@ -54,18 +54,19 @@ func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual := 0.0
-	if rows[0].EstimatedCostUSD != nil {
-		actual = *rows[0].EstimatedCostUSD
+	detail, found := store.RequestByID("known")
+	if !found || detail.EstimatedCostUSD == nil || math.Abs(*detail.EstimatedCostUSD-0.00144) > 1e-12 {
+		t.Fatalf("request history was not recalculated with current prices: %+v", detail)
 	}
-	if rows[0].EstimatedCostUSD == nil || math.Abs(actual-0.00144) > 1e-12 {
-		t.Fatalf("history was not recalculated with current prices: %+v, cost=%v", rows[0], actual)
+	rows, err = store.Summary("2026-12-06", "2026-12-06")
+	if err != nil || rows[0].EstimatedCostUSD != nil || rows[0].KnownEstimatedCostUSD == nil || math.Abs(*rows[0].KnownEstimatedCostUSD-0.00144) > 1e-12 {
+		t.Fatalf("daily total must stay unknown while its subtotal uses current prices: %+v, error=%v", rows, err)
 	}
 	var csv bytes.Buffer
 	if err := WriteCSV(&csv, rows); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(csv.String(), "用量未知请求") || !strings.Contains(csv.String(), "2026-12-06,,beta,1,,,,,1,0") {
+	if !strings.Contains(csv.String(), "已知费用小计（USD）") || !strings.Contains(csv.String(), "2026-12-06,,beta,1,,,,,,1,0") {
 		t.Fatalf("CSV should leave an unknown cost blank: %q", csv.String())
 	}
 }
