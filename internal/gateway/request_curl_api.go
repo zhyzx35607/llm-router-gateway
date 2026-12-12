@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	requestcurl "github.com/zhyzx35607/llm-router-gateway/gateway/request_curl"
@@ -32,6 +33,21 @@ func (g *Gateway) handleRequestCurl(w http.ResponseWriter, r *http.Request) {
 	}
 	if !g.hasConfiguredModelAlias(input.Model) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请选择已配置的模型"})
+		return
+	}
+	hasUserMessage := slices.ContainsFunc(input.Messages, func(message requestcurl.Message) bool {
+		return message.Role == "user" && strings.TrimSpace(message.Content) != ""
+	})
+	if !hasUserMessage {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入用户消息"})
+		return
+	}
+	if input.Temperature != nil && (*input.Temperature < 0 || *input.Temperature > 2) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "temperature 必须在 0 到 2 之间"})
+		return
+	}
+	if input.MaxTokens != nil && *input.MaxTokens <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_tokens 必须是正整数"})
 		return
 	}
 

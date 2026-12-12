@@ -820,13 +820,20 @@ textarea::placeholder { color: #66717c; }
 .request-curl-generate { margin-left: auto; }
 .request-curl-result { margin-top: 20px; overflow: hidden; border: 1px solid #252b33; border-radius: 6px; background: #0a0e12; }
 .request-curl-result[hidden] { display: none; }
-.request-curl-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-bottom: 1px solid #252b33; }
+.request-curl-result-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-bottom: 1px solid #252b33; }
 .request-curl-tabs { display: flex; gap: 5px; }
 .request-curl-tab { padding: 6px 9px; color: #89939d; border: 1px solid transparent; border-radius: 4px; background: transparent; font-size: 10px; }
 .request-curl-tab:hover, .request-curl-tab.active { color: var(--accent); border-color: #39472e; background: #151c16; }
 .request-curl-copy { flex: 0 0 auto; }
-.request-curl-copy:disabled { opacity: .55; cursor: not-allowed; }
+.request-curl-copy:disabled, .request-curl-run:disabled { opacity: .55; cursor: not-allowed; }
+.request-curl-run { flex: 0 0 auto; }
 .request-curl-code { max-height: 280px; overflow: auto; margin: 0; padding: 14px; color: #c4d0c1; font: 10px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.request-curl-response { padding: 12px 14px; border-top: 1px solid #252b33; }
+.request-curl-response[hidden] { display: none; }
+.request-curl-response-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.request-curl-response-heading h3 { margin: 0; color: #dce3e8; font-size: 11px; font-weight: 600; }
+.request-curl-response-code { max-height: 240px; overflow: auto; margin: 9px 0 0; color: #d1d8ce; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.request-curl-response-meta { margin: 8px 0 0; color: #78838e; font-size: 9px; }
 @media (max-width: 760px) {
   .request-curl { padding: 18px 15px; }
   .request-curl-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }

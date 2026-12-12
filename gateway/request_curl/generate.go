@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-const authorizationEnvironmentVariable = "GATEWAY_API_KEY"
+const (
+	authorizationEnvironmentVariable = "GATEWAY_API_KEY"
+	missingKeyMessage                = "请先设置环境变量 " + authorizationEnvironmentVariable
+)
 
 // Message is one chat-completion message.
 type Message struct {
@@ -33,16 +36,8 @@ type Examples struct {
 	JavaScript string `json:"javascript"`
 }
 
-type chatCompletionRequest struct {
-	Model       string    `json:"model"`
-	Messages    []Message `json:"messages"`
-	Temperature *float64  `json:"temperature,omitempty"`
-	MaxTokens   *int      `json:"max_tokens,omitempty"`
-	Stream      bool      `json:"stream"`
-}
-
 // Generate builds equivalent requests to the gateway's chat-completions endpoint.
-// The generated examples read gateway authentication from GATEWAY_API_KEY.
+// The generated examples use GATEWAY_API_KEY to label client usage.
 func Generate(baseURL string, req Request) (Examples, error) {
 	endpoint, err := chatCompletionsURL(baseURL)
 	if err != nil {
@@ -60,10 +55,7 @@ func Generate(baseURL string, req Request) (Examples, error) {
 		}
 	}
 
-	body, err := json.Marshal(chatCompletionRequest{
-		Model: req.Model, Messages: req.Messages, Temperature: req.Temperature,
-		MaxTokens: req.MaxTokens, Stream: req.Stream,
-	})
+	body, err := json.Marshal(req)
 	if err != nil {
 		return Examples{}, fmt.Errorf("encode request body: %w", err)
 	}
@@ -104,7 +96,7 @@ func curlExample(endpoint, body string, stream bool) string {
 	if stream {
 		curlFlags = "-N " + curlFlags
 	}
-	return ": \"${" + authorizationEnvironmentVariable + ":?Set " + authorizationEnvironmentVariable + " before running this example}\"\n" +
+	return ": \"${" + authorizationEnvironmentVariable + ":?" + missingKeyMessage + "}\"\n" +
 		"curl " + curlFlags + " \\\n" +
 		"  --url " + shellQuote(endpoint) + " \\\n" +
 		"  --header \"Authorization: Bearer ${" + authorizationEnvironmentVariable + "}\" \\\n" +
@@ -114,10 +106,13 @@ func curlExample(endpoint, body string, stream bool) string {
 
 func pythonExample(urlLiteral, bodyLiteral string, stream bool) string {
 	example := "import json\nimport os\nimport requests\n\n" +
+		"api_key = os.environ.get(\"" + authorizationEnvironmentVariable + "\")\n" +
+		"if not api_key:\n" +
+		"    raise SystemExit(\"" + missingKeyMessage + "\")\n\n" +
 		"url = " + urlLiteral + "\n" +
 		"payload = json.loads(" + bodyLiteral + ")\n" +
 		"headers = {\n" +
-		"    \"Authorization\": f\"Bearer {os.environ['" + authorizationEnvironmentVariable + "']}\",\n" +
+		"    \"Authorization\": f\"Bearer {api_key}\",\n" +
 		"    \"Content-Type\": \"application/json\",\n" +
 		"}\n\n"
 	if stream {
@@ -125,13 +120,17 @@ func pythonExample(urlLiteral, bodyLiteral string, stream bool) string {
 			"with requests.post(url, headers=headers, json=payload, stream=True) as response:\n" +
 			"    response.raise_for_status()\n" +
 			"    for line in response.iter_lines():\n" +
-			"        if not line or not line.startswith(b\"data:\"):\n" +
+			"        if not line.startswith(b\"data:\"):\n" +
 			"            continue\n" +
 			"        data = line[5:].strip().decode(\"utf-8\")\n" +
+			"        if not data:\n" +
+			"            continue\n" +
 			"        if data == \"[DONE]\":\n" +
 			"            break\n" +
-			"        chunk = json.loads(data)\n" +
-			"        content = chunk.get(\"choices\", [{}])[0].get(\"delta\", {}).get(\"content\")\n" +
+			"        choices = json.loads(data).get(\"choices\")\n" +
+			"        if not choices:\n" +
+			"            continue\n" +
+			"        content = choices[0].get(\"delta\", {}).get(\"content\")\n" +
 			"        if isinstance(content, str):\n" +
 			"            print(content, end=\"\", flush=True)\n" +
 			"print()"
@@ -146,7 +145,7 @@ func javascriptExample(urlLiteral, bodyLiteral string, stream bool) string {
 	example := "async function main() {\n" +
 		"  const apiKey = process.env." + authorizationEnvironmentVariable + ";\n" +
 		"  if (!apiKey) {\n" +
-		"    throw new Error(\"Set " + authorizationEnvironmentVariable + " before running this example.\");\n" +
+		"    throw new Error(\"" + missingKeyMessage + "\");\n" +
 		"  }\n\n" +
 		"  const response = await fetch(" + urlLiteral + ", {\n" +
 		"    method: \"POST\",\n" +
@@ -157,12 +156,12 @@ func javascriptExample(urlLiteral, bodyLiteral string, stream bool) string {
 		"    body: " + bodyLiteral + ",\n" +
 		"  });\n" +
 		"  if (!response.ok) {\n" +
-		"    throw new Error(`Gateway request failed with status ${response.status}`);\n" +
+		"    throw new Error(`网关请求失败，HTTP 状态码：${response.status}`);\n" +
 		"  }\n"
 	if stream {
 		example +=
 			"  if (!response.body) {\n" +
-				"    throw new Error(\"Gateway returned an empty streaming response.\");\n" +
+				"    throw new Error(\"网关返回的流式响应为空。\");\n" +
 				"  }\n" +
 				"  const reader = response.body.getReader();\n" +
 				"  const decoder = new TextDecoder();\n" +

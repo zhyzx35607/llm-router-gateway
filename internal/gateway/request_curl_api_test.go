@@ -64,6 +64,36 @@ func TestRequestCurlAPIRejectsUnconfiguredModelWithoutEchoingSecrets(t *testing.
 	}
 }
 
+func TestRequestCurlAPIValidatesChatInput(testingContext *testing.T) {
+	server := New(testConfig("http://upstream.invalid", ""))
+	const userMessage = `{"role":"user","content":"hello"}`
+	for _, test := range []struct {
+		name       string
+		body       string
+		wantStatus int
+	}{
+		{"missing messages", `{"model":"local"}`, http.StatusBadRequest},
+		{"system only", `{"model":"local","messages":[{"role":"system","content":"hello"}]}`, http.StatusBadRequest},
+		{"missing content", `{"model":"local","messages":[{"role":"user"}]}`, http.StatusBadRequest},
+		{"blank user message", `{"model":"local","messages":[{"role":"user","content":" \t\n"}]}`, http.StatusBadRequest},
+		{"low temperature", `{"model":"local","messages":[` + userMessage + `],"temperature":-0.1}`, http.StatusBadRequest},
+		{"high temperature", `{"model":"local","messages":[` + userMessage + `],"temperature":2.1}`, http.StatusBadRequest},
+		{"zero tokens", `{"model":"local","messages":[` + userMessage + `],"max_tokens":0}`, http.StatusBadRequest},
+		{"negative tokens", `{"model":"local","messages":[` + userMessage + `],"max_tokens":-1}`, http.StatusBadRequest},
+		{"optional fields omitted", `{"model":"local","messages":[{"role":"user","content":""},` + userMessage + `]}`, http.StatusOK},
+		{"valid boundaries", `{"model":"local","messages":[` + userMessage + `],"temperature":2,"max_tokens":1}`, http.StatusOK},
+	} {
+		testingContext.Run(test.name, func(subtest *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, requestCurlAPIPath, strings.NewReader(test.body))
+			server.ServeHTTP(recorder, request)
+			if recorder.Code != test.wantStatus {
+				subtest.Fatalf("status = %d, want %d. body: %s", recorder.Code, test.wantStatus, recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestRequestCurlAPIRequiresPostAndOneJSONDocument(t *testing.T) {
 	g := New(testConfig("http://upstream.invalid", ""))
 

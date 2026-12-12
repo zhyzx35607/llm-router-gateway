@@ -35,8 +35,13 @@ func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
 	if !strings.Contains(examples.Curl, "curl -N --request POST") {
 		t.Errorf("streaming cURL example is missing -N:\n%s", examples.Curl)
 	}
-	if !strings.Contains(examples.Python, "stream=True") || !strings.Contains(examples.Python, "response.iter_lines()") || !strings.Contains(examples.Python, "[DONE]") || strings.Contains(examples.Python, "response.json()") {
-		t.Errorf("streaming Python example does not consume SSE chunks:\n%s", examples.Python)
+	for _, expected := range []string{"stream=True", "response.iter_lines()", "if not data:", "[DONE]", "if not choices:"} {
+		if !strings.Contains(examples.Python, expected) {
+			t.Errorf("streaming Python example is missing %q", expected)
+		}
+	}
+	if strings.Contains(examples.Python, "response.json()") {
+		t.Error("streaming Python example should not parse the entire response as JSON")
 	}
 	if !strings.Contains(examples.JavaScript, "response.body.getReader()") || !strings.Contains(examples.JavaScript, `line.startsWith("data:")`) || !strings.Contains(examples.JavaScript, `data === "[DONE]"`) || strings.Contains(examples.JavaScript, "response.json()") {
 		t.Errorf("streaming JavaScript example does not consume SSE chunks:\n%s", examples.JavaScript)
@@ -44,39 +49,31 @@ func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
 	for language, example := range map[string]string{
 		"cURL": examples.Curl, "Python": examples.Python, "JavaScript": examples.JavaScript,
 	} {
-		if !strings.Contains(example, authorizationEnvironmentVariable) || !strings.Contains(example, "Authorization") {
-			t.Errorf("%s example is missing environment-based authorization:\n%s", language, example)
+		if !strings.Contains(example, "请先设置环境变量 GATEWAY_API_KEY") || !strings.Contains(example, "Authorization") {
+			t.Errorf("%s example is missing the key prompt or authorization header:\n%s", language, example)
 		}
 		if strings.Contains(example, "provider-secret") {
 			t.Errorf("%s example contains a provider secret", language)
 		}
 	}
 
-	wantBody, err := json.Marshal(chatCompletionRequest{
-		Model: request.Model, Messages: request.Messages, Temperature: &temperature,
-		MaxTokens: &maxTokens, Stream: true,
-	})
+	wantBody, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotBodies := map[string]string{
-		"cURL":       shellQuote(string(wantBody)),
+	if !strings.Contains(examples.Curl, "--data-raw "+shellQuote(string(wantBody))) {
+		t.Error("cURL example does not contain the safely quoted JSON request body")
+	}
+	for language, body := range map[string]string{
 		"Python":     decodedStringLiteral(t, examples.Python, "payload = json.loads(", ")"),
 		"JavaScript": decodedStringLiteral(t, examples.JavaScript, "    body: ", ","),
-	}
-	for language, body := range gotBodies {
-		if language == "cURL" {
-			if !strings.Contains(examples.Curl, body) {
-				t.Errorf("cURL example does not contain the safely quoted JSON request body")
-			}
-			continue
-		}
+	} {
 		if body != string(wantBody) {
 			t.Errorf("%s body mismatch\n got: %s\nwant: %s", language, body, wantBody)
 		}
 	}
 
-	var decoded chatCompletionRequest
+	var decoded Request
 	if err := json.Unmarshal(wantBody, &decoded); err != nil {
 		t.Fatal(err)
 	}

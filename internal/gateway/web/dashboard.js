@@ -95,9 +95,14 @@ const requestCurlStream = document.querySelector('#request-curl-stream');
 const requestCurlSystem = document.querySelector('#request-curl-system');
 const requestCurlMessage = document.querySelector('#request-curl-message');
 const requestCurlGenerate = document.querySelector('#request-curl-generate');
+const requestCurlRun = document.querySelector('#request-curl-run');
 const requestCurlStatus = document.querySelector('#request-curl-status');
 const requestCurlResult = document.querySelector('#request-curl-result');
 const requestCurlCode = document.querySelector('#request-curl-code code');
+const requestCurlResponse = document.querySelector('#request-curl-response');
+const requestCurlResponseStatus = document.querySelector('#request-curl-response-status');
+const requestCurlResponseCode = document.querySelector('#request-curl-response-code code');
+const requestCurlResponseMeta = document.querySelector('#request-curl-response-meta');
 const requestCurlCopy = document.querySelector('#request-curl-copy');
 const requestCurlTabs = [...document.querySelectorAll('[data-request-curl-language]')];
 const conversationModel = document.querySelector('#conversation-model');
@@ -247,7 +252,8 @@ let selectedPromptTemplateID = '';
 let editingPromptTemplateID = '';
 let requestCurlExamples = { curl: '', python: '', javascript: '' };
 let requestCurlLanguage = 'curl';
-let requestCurlBusy = false;
+let requestCurlRequest = null;
+let requestCurlController = null;
 let renderedTemplatePrompt = null;
 let promptTemplateRunVersion = 0;
 let preserveConversationPrompt = false;
@@ -1198,25 +1204,53 @@ function renderAudioTranscriptionModels(selected = '') {
   updateAudioTranscriptionControls();
 }
 
-function renderRequestCurlModels(selectedModel = requestCurlModel.value) {
+function renderRequestCurlModels() {
+  const selectedModel = requestCurlModel.value;
   requestCurlModel.replaceChildren();
   if (!chatModels.length) {
     requestCurlModel.add(new Option('尚未配置模型别名', ''));
-    requestCurlModel.disabled = true;
-    requestCurlGenerate.disabled = true;
+    invalidateRequestCurlExample();
     setRequestCurlStatus('尚未配置模型，无法生成代码示例。');
     return;
   }
 
-  requestCurlModel.disabled = requestCurlBusy;
   for (const model of chatModels) requestCurlModel.add(new Option(model.id, model.id));
-  requestCurlModel.value = chatModels.some((model) => model.id === selectedModel) ? selectedModel : chatModels[0].id;
-  requestCurlGenerate.disabled = requestCurlBusy;
+  if (chatModels.some((model) => model.id === selectedModel)) requestCurlModel.value = selectedModel;
+  if (selectedModel !== requestCurlModel.value) invalidateRequestCurlExample();
+  if (!selectedModel) setRequestCurlStatus('填写用户消息后生成代码示例。');
+}
+
+function updateRequestCurlControls() {
+  requestCurlModel.disabled = !requestCurlModel.value;
+  requestCurlGenerate.disabled = requestCurlModel.disabled || Boolean(requestCurlController);
+  requestCurlRun.disabled = requestCurlGenerate.disabled || !requestCurlRequest;
 }
 
 function setRequestCurlStatus(message, isError = false) {
   requestCurlStatus.textContent = message;
   requestCurlStatus.classList.toggle('error', isError);
+}
+
+function setRequestCurlResponseStatus(message, isError = false) {
+  requestCurlResponseStatus.textContent = message;
+  requestCurlResponseStatus.classList.toggle('error', isError);
+}
+
+function invalidateRequestCurlExample() {
+  const hadExample = requestCurlRequest || requestCurlController;
+  requestCurlController?.abort();
+  requestCurlController = null;
+  requestCurlRequest = null;
+  requestCurlExamples = { curl: '', python: '', javascript: '' };
+  requestCurlResult.hidden = true;
+  requestCurlResponse.hidden = true;
+  requestCurlCode.textContent = '';
+  requestCurlResponseCode.textContent = '';
+  requestCurlResponseMeta.textContent = '';
+  requestCurlCopy.disabled = true;
+  updateRequestCurlControls();
+  if (hadExample) setRequestCurlStatus('请求参数已更改，请重新生成示例。');
+  setRequestCurlResponseStatus('');
 }
 
 function renderRequestCurlExample(language = requestCurlLanguage) {
@@ -1236,7 +1270,7 @@ function renderRequestCurlExample(language = requestCurlLanguage) {
 
 async function generateRequestCurlExamples(event) {
   event.preventDefault();
-  if (requestCurlBusy || !requestCurlForm.reportValidity()) return;
+  if (requestCurlController || !requestCurlForm.reportValidity()) return;
   if (!requestCurlModel.value) {
     setRequestCurlStatus('请选择已配置的模型。', true);
     return;
@@ -1262,13 +1296,10 @@ async function generateRequestCurlExamples(event) {
     stream: requestCurlStream.checked,
   };
 
-  requestCurlBusy = true;
-  requestCurlGenerate.disabled = true;
-  requestCurlModel.disabled = true;
-  requestCurlResult.hidden = true;
-  requestCurlExamples = { curl: '', python: '', javascript: '' };
-  requestCurlCode.textContent = '';
-  requestCurlCopy.disabled = true;
+  invalidateRequestCurlExample();
+  const controller = new AbortController();
+  requestCurlController = controller;
+  updateRequestCurlControls();
   setRequestCurlStatus('正在生成代码示例…');
   try {
     const result = await fetch('/dashboard/api/request-curl', {
@@ -1276,21 +1307,68 @@ async function generateRequestCurlExamples(event) {
       credentials: 'omit',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
+      signal: controller.signal,
     });
     if (!result.ok) throw new Error(await responseError(result, '无法生成请求示例'));
     const examples = await result.json();
+    if (controller.signal.aborted) return;
     if (!examples || !['curl', 'python', 'javascript'].every((key) => typeof examples[key] === 'string')) {
       throw new Error('网关返回的代码示例格式无效。');
     }
     requestCurlExamples = examples;
+    requestCurlRequest = request;
     renderRequestCurlExample();
     requestCurlResult.hidden = false;
-    setRequestCurlStatus('代码示例已生成。');
+    setRequestCurlStatus('代码示例已生成；试运行会向当前网关发送真实请求。');
   } catch (error) {
-    setRequestCurlStatus(error.message || '无法生成请求示例。', true);
+    if (!controller.signal.aborted) setRequestCurlStatus(error.message || '无法生成请求示例。', true);
   } finally {
-    requestCurlBusy = false;
-    renderRequestCurlModels(requestCurlModel.value);
+    if (!controller.signal.aborted) {
+      requestCurlController = null;
+      updateRequestCurlControls();
+    }
+  }
+}
+
+async function runRequestCurlExample() {
+  if (!requestCurlRequest || requestCurlController) return;
+  const request = requestCurlRequest;
+  const controller = new AbortController();
+  requestCurlController = controller;
+  updateRequestCurlControls();
+  requestCurlResponse.hidden = false;
+  requestCurlResponseCode.textContent = '';
+  requestCurlResponseMeta.textContent = '';
+  setRequestCurlResponseStatus('正在向当前网关发送真实请求…');
+  const started = performance.now();
+  try {
+    const result = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: request.stream ? 'text/event-stream' : 'application/json',
+      },
+      body: JSON.stringify(request),
+      signal: controller.signal,
+    });
+    const replayed = await replayResponse(result, request.stream, (content) => {
+      if (!controller.signal.aborted) requestCurlResponseCode.append(content);
+    });
+    if (controller.signal.aborted) return;
+    requestCurlResponseCode.textContent = replayed.content || '（模型未返回文本内容）';
+    requestCurlResponseMeta.textContent = [replayed.model, formatUsage(replayed.usage), formatElapsed(performance.now() - started)]
+      .filter(Boolean).join(' · ');
+    setRequestCurlResponseStatus('请求成功。');
+    setRequestCurlStatus('试运行已完成。');
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    requestCurlResponseCode.textContent = '';
+    setRequestCurlResponseStatus(error.message || '试运行请求失败。', true);
+  } finally {
+    if (!controller.signal.aborted) {
+      requestCurlController = null;
+      updateRequestCurlControls();
+    }
   }
 }
 
@@ -2670,12 +2748,15 @@ function responseContent(content) {
   return '';
 }
 
-async function replayResponse(result, stream) {
-  if (!result.ok) throw new Error((await result.text()) || `请求失败（${result.status}）`);
+async function replayResponse(result, stream, onContent = null) {
+  if (!result.ok) throw new Error(await responseError(result, '请求失败'));
   if (!stream) {
     const payload = await result.json();
+    if (payload.error) throw new Error(payload.error.message || payload.error);
+    const content = responseContent(payload.choices?.[0]?.message?.content);
+    if (content) onContent?.(content);
     return {
-      content: responseContent(payload.choices?.[0]?.message?.content),
+      content,
       usage: payload.usage || null,
       model: payload.model || '',
     };
@@ -2690,13 +2771,15 @@ async function replayResponse(result, stream) {
   const consume = (rawEvent) => {
     const chunk = parseSSEEvent(rawEvent);
     if (!chunk) return;
-    content += responseContent(chunk.choices?.[0]?.delta?.content);
+    const delta = responseContent(conversationStreamDelta(chunk));
+    content += delta;
+    if (delta) onContent?.(delta);
     if (chunk.usage) usage = chunk.usage;
     if (chunk.model) model = chunk.model;
   };
   while (true) {
     const { value, done } = await reader.read();
-    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
     let boundary;
     while ((boundary = buffer.indexOf('\n\n')) !== -1) {
       const rawEvent = buffer.slice(0, boundary);
@@ -4505,6 +4588,7 @@ routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 requestCurlForm.addEventListener('submit', generateRequestCurlExamples);
+requestCurlForm.addEventListener('input', invalidateRequestCurlExample);
 requestCurlTabs.forEach((tab) => {
   tab.addEventListener('click', () => selectRequestCurlLanguage(tab.dataset.requestCurlLanguage));
   tab.addEventListener('keydown', (event) => {
@@ -4520,6 +4604,7 @@ requestCurlTabs.forEach((tab) => {
   });
 });
 requestCurlCopy.addEventListener('click', copyRequestCurlExample);
+requestCurlRun.addEventListener('click', runRequestCurlExample);
 healthRefresh.addEventListener('click', checkProviders);
 modelListFavoritesFilter.addEventListener('click', () => {
   showingFavoriteModelsOnly = !showingFavoriteModelsOnly;

@@ -181,7 +181,7 @@ function renderLatencyResults(results) {
   results.forEach((result) => latencyResults.append(createLatencyResultCard(result)));
 }
 
-function copyText(text) {
+function copyLatencyText(text) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
   const temporary = document.createElement('textarea');
   temporary.value = text;
@@ -263,7 +263,7 @@ latencyForm.addEventListener('submit', async (event) => {
 latencyCopyButton.addEventListener('click', async () => {
   if (!lastLatencyComparison) return;
   try {
-    await copyText(latencyCopyContent(lastLatencyComparison));
+    await copyLatencyText(latencyCopyContent(lastLatencyComparison));
     latencyCopyButton.textContent = '已复制';
     window.setTimeout(() => { latencyCopyButton.textContent = '复制对比结果'; }, 1400);
   } catch {

@@ -69,7 +69,7 @@
           <div>
             <p class="eyebrow">API 请求示例</p>
             <h2 id="request-curl-heading">生成调用代码</h2>
-            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。示例使用环境变量读取 API 密钥。</p>
+            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。</p>
           </div>
         </div>
 
@@ -83,12 +83,12 @@
               <span class="request-curl-help">使用网关已配置的模型别名。</span>
             </label>
             <label class="request-curl-field" for="request-curl-temperature">
-              <span class="field-label">temperature</span>
-              <input id="request-curl-temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
+              <span class="field-label">温度（temperature）</span>
+              <input id="request-curl-temperature" name="temperature" type="number" min="0" max="2" step="any" value="0.7" required>
               <span class="request-curl-help">控制随机性，常用范围为 0 到 2。</span>
             </label>
             <label class="request-curl-field" for="request-curl-max-tokens">
-              <span class="field-label">max_tokens</span>
+              <span class="field-label">最大输出令牌（max_tokens）</span>
               <input id="request-curl-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
               <span class="request-curl-help">设置本次回答的最大令牌数。</span>
             </label>
@@ -116,9 +116,18 @@
               <button class="request-curl-tab" id="request-curl-tab-python" type="button" role="tab" aria-selected="false" aria-controls="request-curl-code" tabindex="-1" data-request-curl-language="python">Python</button>
               <button class="request-curl-tab" id="request-curl-tab-javascript" type="button" role="tab" aria-selected="false" aria-controls="request-curl-code" tabindex="-1" data-request-curl-language="javascript">JavaScript</button>
             </div>
+            <button id="request-curl-run" class="text-button request-curl-run" type="button" disabled>试运行</button>
             <button id="request-curl-copy" class="text-button request-curl-copy" type="button" disabled>复制代码</button>
           </div>
           <pre id="request-curl-code" class="request-curl-code" role="tabpanel" aria-labelledby="request-curl-tab-curl"><code></code></pre>
+          <section id="request-curl-response" class="request-curl-response" aria-label="试运行结果" hidden>
+            <div class="request-curl-response-heading">
+              <h3>模型响应</h3>
+              <p id="request-curl-response-status" class="request-curl-status" role="status" aria-live="polite"></p>
+            </div>
+            <pre id="request-curl-response-code" class="request-curl-response-code"><code></code></pre>
+            <p id="request-curl-response-meta" class="request-curl-response-meta"></p>
+          </section>
         </section>
       </section>
 
