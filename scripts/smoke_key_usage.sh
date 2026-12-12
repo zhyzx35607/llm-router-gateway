@@ -3,7 +3,7 @@ set -euo pipefail
 
 workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$workspace_root"
-tmpdir="$(mktemp -d "$workspace_root/.key-usage-smoke.XXXXXX")"
+tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/key-usage-smoke.XXXXXX")"
 gateway_pid=
 provider_pid=
 cleanup() {
@@ -69,8 +69,14 @@ providers:
     models:
       - alias: alpha
         model: fixture-alpha
+        input_cost_per_1k_tokens: 0.001
+        output_cost_per_1k_tokens: 0.002
+        cached_input_cost_per_1k_tokens: 0.0005
       - alias: beta
         model: fixture-beta
+        input_cost_per_1k_tokens: 0.001
+        output_cost_per_1k_tokens: 0.002
+        cached_input_cost_per_1k_tokens: 0.0005
 YAML
 
 go build -o "$tmpdir/llm-router" ./cmd/llm-router
@@ -96,6 +102,7 @@ import datetime
 import hashlib
 import io
 import json
+import math
 import sys
 import urllib.error
 import urllib.parse
@@ -105,7 +112,7 @@ base = sys.argv[1]
 key_a = "router-smoke-alpha"
 key_b = "router-smoke-beta"
 
-def request(path, body=None, key=None):
+def request(path, body=None, key=None, expected_status=200):
     data = None if body is None else json.dumps(body).encode()
     headers = {"Accept": "application/json"}
     if data is not None:
@@ -113,8 +120,15 @@ def request(path, body=None, key=None):
     if key:
         headers["Authorization"] = "Bearer " + key
     req = urllib.request.Request(base + path, data=data, headers=headers)
-    with urllib.request.urlopen(req) as response:
-        return response.read().decode()
+    try:
+        response = urllib.request.urlopen(req, timeout=10)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        text = response.read().decode()
+        assert key_a not in text and key_b not in text, (path, "响应包含密钥原文")
+        assert response.status == expected_status, (path, response.status, text)
+        return text
 
 def complete(key, model):
     result = json.loads(request("/v1/chat/completions", {
@@ -138,31 +152,44 @@ def key_usage(key_id="", from_date=start, to_date=start):
     query = urllib.parse.urlencode({"key_id": key_id, "from": from_date, "to": to_date})
     return json.loads(request("/dashboard/api/key-usage?" + query))
 
-keys_text = request("/dashboard/api/key-usage/keys")
-keys = {row["id"]: row for row in json.loads(keys_text)["keys"]}
-assert keys[key_a_id]["requests"] == 2 and keys[key_b_id]["requests"] == 1, keys
+def key_summaries(day):
+    query = urllib.parse.urlencode({"from": day, "to": day})
+    return json.loads(request("/dashboard/api/key-usage/keys?" + query))["keys"]
+
+def assert_totals(row, requests, inputs, outputs, cached, cost):
+    assert row["requests"] == requests, row
+    assert (row["input_tokens"], row["output_tokens"], row["cached_input_tokens"]) == (inputs, outputs, cached), row
+    assert math.isclose(row["estimated_cost_usd"], cost, abs_tol=1e-12), row
+    assert row["unknown_usage_requests"] == row["unpriced_requests"] == 0, row
+
+keys = {row["id"]: row for row in key_summaries(start)}
+assert set(keys) == {key_a_id, key_b_id}, keys
+assert_totals(keys[key_a_id], 2, 150, 30, 15, 0.0002025)
+assert_totals(keys[key_b_id], 1, 50, 10, 5, 0.0000675)
 assert keys[key_a_id]["label"] != key_a and keys[key_b_id]["label"] != key_b
-assert key_a not in keys_text and key_b not in keys_text
 
 all_usage = key_usage()
 assert all_usage["requests"] == 3, all_usage
 assert {(row["model"], row["requests"]) for row in all_usage["models"]} == {("alpha", 1), ("beta", 2)}, all_usage
-assert all_usage["daily"] == [{
-    "date": start, "requests": 3, "input_tokens": 200, "output_tokens": 40, "cached_input_tokens": 20,
-}], all_usage
+assert [row["date"] for row in all_usage["daily"]] == [start], all_usage
+assert_totals(all_usage["daily"][0], 3, 200, 40, 20, 0.00027)
 assert len(all_usage["records"]) == 3, all_usage
 
-selected_text = request("/dashboard/api/key-usage?" + urllib.parse.urlencode({
-    "key_id": key_a_id, "from": start, "to": start,
-}))
-selected = json.loads(selected_text)
+selected = key_usage(key_a_id)
 assert selected["key_id"] == key_a_id and selected["requests"] == 2, selected
-assert {(row["model"], row["requests"]) for row in selected["models"]} == {("alpha", 1), ("beta", 1)}, selected
+assert [row["date"] for row in selected["daily"]] == [start], selected
+assert_totals(selected["daily"][0], 2, 150, 30, 15, 0.0002025)
+models = {row["model"]: row for row in selected["models"]}
+assert set(models) == {"alpha", "beta"}, models
+assert_totals(models["alpha"], 1, 100, 20, 10, 0.000135)
+assert_totals(models["beta"], 1, 50, 10, 5, 0.0000675)
 assert len(selected["records"]) == 2, selected
 assert {row["model"] for row in selected["records"]} == {"alpha", "beta"}, selected
 assert all(row["key_label"] == keys[key_a_id]["label"] and row["status_code"] == 200 for row in selected["records"]), selected
 assert sum(row["tokens"]["input"] for row in selected["records"]) == 150, selected
-assert key_a not in selected_text and key_b not in selected_text
+for row in selected["records"]:
+    assert math.isclose(row["estimated_cost_usd"], models[row["model"]]["estimated_cost_usd"], abs_tol=1e-12), row
+    assert not row["unknown_usage"] and not row["unpriced"], row
 
 csv_path = "/dashboard/api/key-usage/export.csv?" + urllib.parse.urlencode({
     "key_id": key_a_id, "from": start, "to": start,
@@ -172,20 +199,17 @@ rows = list(csv.DictReader(io.StringIO(csv_text)))
 assert len(rows) == 2, rows
 assert {row["模型"] for row in rows} == {"alpha", "beta"}, rows
 assert all(row["密钥标签"] == keys[key_a_id]["label"] and row["HTTP 状态码"] == "200" for row in rows), rows
-assert key_a not in csv_text and key_b not in csv_text
+for row in rows:
+    assert math.isclose(float(row["估算费用（USD）"]), models[row["模型"]]["estimated_cost_usd"], abs_tol=1e-12), row
+    assert row["用量未知"] == row["价格未配置"] == "否", row
 
 all_keys_csv = "/dashboard/api/key-usage/export.csv?" + urllib.parse.urlencode({"from": start, "to": start})
-try:
-    request(all_keys_csv)
-except urllib.error.HTTPError as error:
-    error_text = error.read().decode()
-    assert error.code == 400 and "请选择一个密钥" in error_text, (error.code, error_text)
-else:
-    raise AssertionError("CSV export without key_id should be rejected")
+assert "请选择一个密钥" in request(all_keys_csv, expected_status=400)
 
+assert key_summaries(tomorrow) == []
 empty = key_usage(key_a_id, tomorrow, tomorrow)
 assert empty["requests"] == 0 and empty["records"] == [], empty
 dashboard = request("/dashboard")
 assert 'id="key-usage-key"' in dashboard and 'id="key-usage-export"' in dashboard
-print("通过：双密钥真实请求、仪表盘筛选、统计、模型分布、明细、日期范围、CSV 和密钥脱敏")
+print("通过：双密钥真实请求、仪表盘筛选、令牌与估算费用、模型分布、明细、日期范围、CSV 和密钥脱敏")
 PY

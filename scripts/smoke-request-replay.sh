@@ -9,7 +9,7 @@ if [[ -z "${OPENAI_BASE_URL:-}" || -z "${OPENAI_API_KEY:-}" ]]; then
   exit 0
 fi
 
-scratch="$(mktemp -d "$workspace_root/.request-replay-smoke.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/request-replay-smoke.XXXXXX")"
 gateway_pid=
 cleanup() {
   if [[ -n "$gateway_pid" ]]; then
@@ -19,14 +19,14 @@ cleanup() {
   rm -rf "$scratch"
 }
 trap cleanup EXIT INT TERM
-validation_dir="$workspace_root/.tmp-request-replay-validation"
+validation_dir="$scratch/validation"
 mkdir -p "$scratch/tmp" "$scratch/xdg-cache" "$scratch/xdg-config" "$scratch/xdg-data" "$validation_dir"
 mkdir -p "$scratch/go-mod-cache" "$scratch/go-cache"
 export TMPDIR="$scratch/tmp"
 export XDG_CACHE_HOME="$scratch/xdg-cache"
 export XDG_CONFIG_HOME="$scratch/xdg-config"
 export XDG_DATA_HOME="$scratch/xdg-data"
-export GOMODCACHE="$scratch/go-mod-cache"
+export GOMODCACHE="${GOMODCACHE:-$scratch/go-mod-cache}"
 export GOCACHE="$scratch/go-cache"
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
@@ -81,12 +81,45 @@ with open(config_path, "w", encoding="utf-8") as stream:
     json.dump(config, stream)
 PY
 
-mkdir -p "$scratch/npm-cache"
-npm_config_cache="$scratch/npm-cache" npm install --prefix "$scratch/browser" --no-save --no-audit --no-fund playwright >/dev/null
-browser_path="$scratch/browsers"
-mkdir -p "$browser_path"
-PLAYWRIGHT_BROWSERS_PATH="$browser_path" npm_config_cache="$scratch/npm-cache" \
-  "$scratch/browser/node_modules/.bin/playwright" install --only-shell chromium >/dev/null
+browser_path="${PLAYWRIGHT_BROWSERS_PATH:-$scratch/browsers}"
+playwright_module=""
+playwright_cli=""
+if [[ -n "${REPLAY_SMOKE_PLAYWRIGHT:-}" ]]; then
+  playwright_module="$REPLAY_SMOKE_PLAYWRIGHT"
+elif node -e 'require.resolve("playwright")' >/dev/null 2>&1; then
+  playwright_module="playwright"
+elif python3 -c 'import playwright' >/dev/null 2>&1 && \
+  [[ -f "$(python3 -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package/index.js")')" ]]; then
+  playwright_module="$(python3 -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')"
+else
+  npm_cache="$scratch/npm-cache"
+  mkdir -p "$npm_cache"
+  NPM_CONFIG_CACHE="$npm_cache" npm_config_cache="$npm_cache" \
+    npm install --prefix "$scratch/browser" --no-save --no-audit --no-fund playwright >/dev/null
+  playwright_module="$scratch/browser/node_modules/playwright"
+  playwright_cli="$scratch/browser/node_modules/.bin/playwright"
+fi
+if ! PLAYWRIGHT_BROWSERS_PATH="$browser_path" node - "$playwright_module" <<'JS'
+const { chromium } = require(process.argv[2]);
+const fs = require('node:fs');
+process.exit(fs.existsSync(chromium.executablePath()) ? 0 : 1);
+JS
+then
+  if [[ "$browser_path" == "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
+    echo "预装 Playwright Chromium 与当前驱动不匹配，拒绝重复下载浏览器。" >&2
+    exit 1
+  fi
+  if [[ -z "$playwright_cli" ]]; then
+    npm_cache="$scratch/npm-cache"
+    mkdir -p "$npm_cache"
+    NPM_CONFIG_CACHE="$npm_cache" npm_config_cache="$npm_cache" \
+      npm install --prefix "$scratch/browser" --no-save --no-audit --no-fund playwright >/dev/null
+    playwright_module="$scratch/browser/node_modules/playwright"
+    playwright_cli="$scratch/browser/node_modules/.bin/playwright"
+  fi
+  PLAYWRIGHT_BROWSERS_PATH="$browser_path" \
+    "$playwright_cli" install --only-shell chromium >/dev/null
+fi
 
 go build -o "$scratch/llm-router" ./cmd/llm-router
 OPENAI_API_KEY="$OPENAI_API_KEY" "$scratch/llm-router" --config "$scratch/config.yaml" >"$scratch/gateway.log" 2>&1 &
@@ -112,7 +145,7 @@ fi
 REPLAY_SMOKE_URL="$base_url" \
 REPLAY_SMOKE_ARTIFACT_DIR="$validation_dir" \
 PLAYWRIGHT_BROWSERS_PATH="$browser_path" \
-REPLAY_SMOKE_PLAYWRIGHT="$scratch/browser/node_modules/playwright" \
+REPLAY_SMOKE_PLAYWRIGHT="$playwright_module" \
 node <<'JS'
 const { chromium } = require(process.env.REPLAY_SMOKE_PLAYWRIGHT);
 const fs = require('node:fs');

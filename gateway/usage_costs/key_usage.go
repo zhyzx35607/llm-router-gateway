@@ -14,12 +14,17 @@ type KeySummary struct {
 	Label    string `json:"label"`
 	Requests int    `json:"requests"`
 	LastSeen string `json:"last_seen"`
+	KeyUsageTotals
 }
 
 type KeyUsageTotals struct {
-	InputTokens       *int64 `json:"input_tokens"`
-	OutputTokens      *int64 `json:"output_tokens"`
-	CachedInputTokens *int64 `json:"cached_input_tokens"`
+	InputTokens           *int64   `json:"input_tokens"`
+	OutputTokens          *int64   `json:"output_tokens"`
+	CachedInputTokens     *int64   `json:"cached_input_tokens"`
+	EstimatedCostUSD      *float64 `json:"estimated_cost_usd"`
+	KnownEstimatedCostUSD *float64 `json:"known_estimated_cost_usd"`
+	UnknownUsageRequests  int      `json:"unknown_usage_requests"`
+	UnpricedRequests      int      `json:"unpriced_requests"`
 }
 
 type KeyModelUsage struct {
@@ -42,14 +47,17 @@ type KeyRecordTokens struct {
 }
 
 type KeyUsageRecord struct {
-	ID         string           `json:"id"`
-	Time       string           `json:"time"`
-	KeyLabel   string           `json:"key_label"`
-	Model      string           `json:"model"`
-	Provider   string           `json:"provider,omitempty"`
-	Status     string           `json:"status,omitempty"`
-	StatusCode int              `json:"status_code,omitempty"`
-	Tokens     *KeyRecordTokens `json:"tokens"`
+	ID               string           `json:"id"`
+	Time             string           `json:"time"`
+	KeyLabel         string           `json:"key_label"`
+	Model            string           `json:"model"`
+	Provider         string           `json:"provider,omitempty"`
+	Status           string           `json:"status,omitempty"`
+	StatusCode       int              `json:"status_code,omitempty"`
+	Tokens           *KeyRecordTokens `json:"tokens"`
+	EstimatedCostUSD *float64         `json:"estimated_cost_usd"`
+	UnknownUsage     bool             `json:"unknown_usage"`
+	Unpriced         bool             `json:"unpriced"`
 }
 
 type KeyUsageResult struct {
@@ -64,10 +72,32 @@ type KeyUsageResult struct {
 
 // KeyUsageKeys returns pseudonymous caller identities and their latest request.
 func (s *Store) KeyUsageKeys() []KeySummary {
+	keys, _ := s.KeyUsageKeysInRange("", "")
+	return keys
+}
+
+// KeyUsageKeysInRange returns caller summaries filtered by inclusive UTC dates.
+func (s *Store) KeyUsageKeysInRange(from, to string) ([]KeySummary, error) {
+	start, err := parseDate(from)
+	if err != nil {
+		return nil, fmt.Errorf("invalid from date: %w", err)
+	}
+	end, err := parseDate(to)
+	if err != nil {
+		return nil, fmt.Errorf("invalid to date: %w", err)
+	}
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return nil, errors.New("from date must not be after to date")
+	}
+
 	s.mu.RLock()
 	records := make([]Record, len(s.records))
 	for i := range s.records {
 		records[i] = cloneRecord(s.records[i])
+	}
+	prices := make(map[string]Price, len(s.prices))
+	for key, price := range s.prices {
+		prices[key] = clonePrice(price)
 	}
 	s.mu.RUnlock()
 
@@ -78,6 +108,11 @@ func (s *Store) KeyUsageKeys() []KeySummary {
 		if err != nil {
 			continue
 		}
+		day := createdAt.UTC().Format("2006-01-02")
+		date, _ := time.Parse("2006-01-02", day)
+		if (!start.IsZero() && date.Before(start)) || (!end.IsZero() && date.After(end)) {
+			continue
+		}
 		id := effectiveKeyID(record.KeyID)
 		row := byID[id]
 		if row == nil {
@@ -85,6 +120,9 @@ func (s *Store) KeyUsageKeys() []KeySummary {
 			byID[id] = row
 		}
 		row.Requests++
+		addRecordTotals(&row.KeyUsageTotals, record.Usage)
+		cost, unknownUsage, unpriced := estimateCost(record, prices)
+		addRecordCost(&row.KeyUsageTotals, cost, unknownUsage, unpriced)
 		if createdAt.After(lastSeenAt[id]) {
 			lastSeenAt[id] = createdAt
 			row.LastSeen = createdAt.UTC().Format(time.RFC3339Nano)
@@ -93,6 +131,7 @@ func (s *Store) KeyUsageKeys() []KeySummary {
 
 	result := make([]KeySummary, 0, len(byID))
 	for _, row := range byID {
+		finalizeKeyUsageTotals(&row.KeyUsageTotals)
 		result = append(result, *row)
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -103,7 +142,7 @@ func (s *Store) KeyUsageKeys() []KeySummary {
 		}
 		return firstSeen.After(secondSeen)
 	})
-	return result
+	return result, nil
 }
 
 // KeyUsage returns detail and rollups for a caller key and inclusive UTC dates.
@@ -129,6 +168,10 @@ func (s *Store) KeyUsage(keyID, from, to string) (KeyUsageResult, error) {
 	records := make([]Record, len(s.records))
 	for i := range s.records {
 		records[i] = cloneRecord(s.records[i])
+	}
+	prices := make(map[string]Price, len(s.prices))
+	for key, price := range s.prices {
+		prices[key] = clonePrice(price)
 	}
 	s.mu.RUnlock()
 
@@ -176,6 +219,9 @@ func (s *Store) KeyUsage(keyID, from, to string) (KeyUsageResult, error) {
 		dayRow.Requests++
 		addRecordTotals(&models[modelKey].KeyUsageTotals, record.Usage)
 		addRecordTotals(&days[day].KeyUsageTotals, record.Usage)
+		cost, unknownUsage, unpriced := estimateCost(record, prices)
+		addRecordCost(&models[modelKey].KeyUsageTotals, cost, unknownUsage, unpriced)
+		addRecordCost(&days[day].KeyUsageTotals, cost, unknownUsage, unpriced)
 
 		var tokens *KeyRecordTokens
 		if record.Usage != nil {
@@ -189,16 +235,19 @@ func (s *Store) KeyUsage(keyID, from, to string) (KeyUsageResult, error) {
 			row: KeyUsageRecord{
 				ID: record.ID, Time: record.CreatedAt, KeyLabel: key_usage.Label(recordKeyID),
 				Model: record.Model, Provider: record.Provider, Status: record.Status,
-				StatusCode: record.StatusCode, Tokens: tokens,
+				StatusCode: record.StatusCode, Tokens: tokens, EstimatedCostUSD: cost,
+				UnknownUsage: unknownUsage, Unpriced: unpriced,
 			},
 			at: createdAt,
 		})
 	}
 
 	for _, row := range models {
+		finalizeKeyUsageTotals(&row.KeyUsageTotals)
 		result.Models = append(result.Models, *row)
 	}
 	for _, row := range days {
+		finalizeKeyUsageTotals(&row.KeyUsageTotals)
 		result.Daily = append(result.Daily, *row)
 	}
 	sort.Slice(result.Models, func(i, j int) bool {
@@ -237,4 +286,32 @@ func addRecordTotals(totals *KeyUsageTotals, usage *Usage) {
 	addKnown(&totals.InputTokens, usage.InputTokens)
 	addKnown(&totals.OutputTokens, usage.OutputTokens)
 	addKnown(&totals.CachedInputTokens, usage.CachedInputTokens)
+}
+
+func addRecordCost(totals *KeyUsageTotals, cost *float64, unknownUsage, unpriced bool) {
+	if unknownUsage {
+		totals.UnknownUsageRequests++
+		return
+	}
+	if unpriced {
+		totals.UnpricedRequests++
+		return
+	}
+	if cost == nil {
+		return
+	}
+	if totals.KnownEstimatedCostUSD == nil {
+		knownCost := *cost
+		totals.KnownEstimatedCostUSD = &knownCost
+		return
+	}
+	*totals.KnownEstimatedCostUSD += *cost
+}
+
+func finalizeKeyUsageTotals(totals *KeyUsageTotals) {
+	if totals.KnownEstimatedCostUSD == nil || totals.UnknownUsageRequests > 0 || totals.UnpricedRequests > 0 {
+		return
+	}
+	cost := *totals.KnownEstimatedCostUSD
+	totals.EstimatedCostUSD = &cost
 }
