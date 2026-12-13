@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <title>模型网关</title>
+    <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/dashboard.css">
     <link rel="stylesheet" href="/model-compare.css">
     <link rel="stylesheet" href="/provider-latency.css">
@@ -993,21 +994,31 @@
         <div class="usage-summary" aria-label="请求用量摘要">
           <div><span>请求次数</span><strong id="request-insights-total">—</strong><small id="request-insights-outcomes">成功 — · 失败 —</small></div>
           <div><span>成功率</span><strong id="request-insights-success-rate">—</strong><small>按筛选结果计算</small></div>
-          <div><span>平均延迟</span><strong id="request-insights-average-latency">—</strong><small id="request-insights-latency-range">最小 — · 最大 —</small></div>
+          <div><span>平均总延迟</span><strong id="request-insights-average-latency">—</strong><small id="request-insights-latency-range">最小 — · 最大 —</small></div>
+          <div><span>平均首 Token 延迟</span><strong id="request-insights-average-first-token">—</strong><small id="request-insights-first-token-range">最小 — · 最大 —</small></div>
+        </div>
+        <div class="usage-requests-heading">
+          <div><h3>按模型延迟中位数</h3><p class="usage-request-count">仅受日期和模型筛选影响，不受状态和关键词筛选影响；每项仅统计有效测量值</p></div>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table request-insights-model-table">
+            <thead><tr><th>模型</th><th>首 Token 中位数</th><th>有效样本</th><th>总延迟中位数</th><th>有效样本</th></tr></thead>
+            <tbody id="request-insights-model-timings"><tr><td colspan="5" class="table-empty">暂无请求数据。</td></tr></tbody>
+          </table>
         </div>
         <div class="usage-requests-heading">
           <div><h3>失败明细 <span id="request-insights-failure-count" class="usage-request-count"></span></h3><p class="usage-request-count">当前筛选范围内的失败请求</p></div>
         </div>
         <div class="usage-table-wrap">
           <table class="usage-table usage-request-table">
-            <thead><tr><th>时间</th><th>请求 ID</th><th>模型</th><th>服务商</th><th>状态码</th><th>延迟</th></tr></thead>
-            <tbody id="request-insights-failures"><tr><td colspan="6" class="table-empty">暂无失败请求。</td></tr></tbody>
+            <thead><tr><th>时间</th><th>请求 ID</th><th>模型</th><th>服务商</th><th>状态码</th><th>总延迟</th><th>首 Token</th></tr></thead>
+            <tbody id="request-insights-failures"><tr><td colspan="7" class="table-empty">暂无失败请求。</td></tr></tbody>
           </table>
         </div>
         <div class="requests-table-wrap">
           <table class="requests-table">
-        <thead><tr><th>时间</th><th>配置</th><th>请求模型</th><th>服务商</th><th>路由模型</th><th>延迟</th><th>令牌</th><th>估算费用</th><th>备用路由</th><th>状态</th><th></th></tr></thead>
-        <tbody id="requests-body"><tr><td colspan="11" class="table-empty">暂无请求。发送一条消息即可开始。</td></tr></tbody>
+        <thead><tr><th>时间</th><th>配置</th><th>请求模型</th><th>服务商</th><th>路由模型</th><th>总延迟</th><th>首 Token</th><th>令牌</th><th>估算费用</th><th>备用路由</th><th>状态</th><th></th></tr></thead>
+        <tbody id="requests-body"><tr><td colspan="12" class="table-empty">暂无请求。发送一条消息即可开始。</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -1139,8 +1150,8 @@
         </div>
         <div class="usage-table-wrap">
           <table class="usage-table usage-request-table">
-            <thead><tr><th>时间（UTC）</th><th>模型 / 服务商</th><th>状态</th><th>输入令牌</th><th>输出令牌</th><th>估算费用（USD）</th><th>详情</th></tr></thead>
-            <tbody id="usage-request-body"><tr><td class="table-empty" colspan="7">正在加载请求记录…</td></tr></tbody>
+            <thead><tr><th>时间（UTC）</th><th>模型 / 服务商</th><th>状态</th><th>总延迟</th><th>首 Token</th><th>输入令牌</th><th>输出令牌</th><th>估算费用（USD）</th><th>详情</th></tr></thead>
+            <tbody id="usage-request-body"><tr><td class="table-empty" colspan="9">正在加载请求记录…</td></tr></tbody>
           </table>
         </div>
 

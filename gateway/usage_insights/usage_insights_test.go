@@ -29,10 +29,19 @@ func TestQueryFiltersAndSummarizesRequests(t *testing.T) {
 	if result.Summary.AverageLatencyMS == nil || *result.Summary.AverageLatencyMS != 25 || result.Summary.MinLatencyMS == nil || *result.Summary.MinLatencyMS != 20 || result.Summary.MaxLatencyMS == nil || *result.Summary.MaxLatencyMS != 30 {
 		t.Fatalf("summary latency = %+v", result.Summary)
 	}
+	if result.Summary.AverageFirstTokenMS == nil || *result.Summary.AverageFirstTokenMS != 20 || result.Summary.MinFirstTokenMS == nil || *result.Summary.MinFirstTokenMS != 10 || result.Summary.MaxFirstTokenMS == nil || *result.Summary.MaxFirstTokenMS != 30 {
+		t.Fatalf("summary first-token latency = %+v", result.Summary)
+	}
+	if len(result.FirstTokenByModel) != 1 || result.FirstTokenByModel[0].Model != "alpha" || result.FirstTokenByModel[0].FirstTokenSamples != 2 || result.FirstTokenByModel[0].MedianFirstTokenMS == nil || *result.FirstTokenByModel[0].MedianFirstTokenMS != 20 {
+		t.Fatalf("model first-token summary = %+v", result.FirstTokenByModel)
+	}
+	if len(result.LatencyByModel) != 1 || result.LatencyByModel[0].Model != "alpha" || result.LatencyByModel[0].LatencySamples != 2 || result.LatencyByModel[0].MedianLatencyMS == nil || *result.LatencyByModel[0].MedianLatencyMS != 25 {
+		t.Fatalf("model total-latency summary = %+v", result.LatencyByModel)
+	}
 	if len(result.Requests) != 3 || result.Requests[0].ID != "fail-http" || len(result.Failures) != 2 {
 		t.Fatalf("request ordering or failures = %+v", result)
 	}
-	if result.Requests[0].Status != StatusFailure || result.Requests[0].LatencyMS != nil {
+	if result.Requests[0].Status != StatusFailure || result.Requests[0].LatencyMS != nil || result.Requests[0].FirstTokenMS != nil {
 		t.Fatalf("HTTP error mapping or missing latency = %+v", result.Requests[0])
 	}
 
@@ -46,13 +55,106 @@ func TestQueryFiltersAndSummarizesRequests(t *testing.T) {
 	if len(filtered.Requests) != 1 || filtered.Requests[0].ID != "fail-explicit" || len(filtered.Failures) != 1 {
 		t.Fatalf("combined filters = %+v", filtered)
 	}
+	if len(filtered.FirstTokenByModel) != 1 || filtered.FirstTokenByModel[0].FirstTokenSamples != 2 || filtered.FirstTokenByModel[0].MedianFirstTokenMS == nil || *filtered.FirstTokenByModel[0].MedianFirstTokenMS != 20 {
+		t.Fatalf("model first-token summary should ignore status and keyword filters: %+v", filtered.FirstTokenByModel)
+	}
+	if len(filtered.LatencyByModel) != 1 || filtered.LatencyByModel[0].LatencySamples != 2 || filtered.LatencyByModel[0].MedianLatencyMS == nil || *filtered.LatencyByModel[0].MedianLatencyMS != 25 {
+		t.Fatalf("model total-latency summary should ignore status and keyword filters: %+v", filtered.LatencyByModel)
+	}
+
+	unfiltered, err := Query(store.Snapshot(), Filter{From: "2026-12-10", To: "2026-12-10"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unfiltered.FirstTokenByModel) != 2 || unfiltered.FirstTokenByModel[0].Model != "alpha" || unfiltered.FirstTokenByModel[1].Model != "beta" || unfiltered.FirstTokenByModel[1].FirstTokenSamples != 0 || unfiltered.FirstTokenByModel[1].MedianFirstTokenMS != nil {
+		t.Fatalf("model first-token summaries without samples = %+v", unfiltered.FirstTokenByModel)
+	}
+	if len(unfiltered.LatencyByModel) != 2 || unfiltered.LatencyByModel[0].Model != "alpha" || unfiltered.LatencyByModel[1].Model != "beta" || unfiltered.LatencyByModel[1].LatencySamples != 0 || unfiltered.LatencyByModel[1].MedianLatencyMS != nil {
+		t.Fatalf("model total-latency summaries without samples = %+v", unfiltered.LatencyByModel)
+	}
+}
+
+func TestSummarizeModelFirstTokensUsesMedian(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		values   []int64
+		samples  int
+		medianMS *float64
+	}{
+		{name: "odd sample count", values: []int64{10, 100, 30}, samples: 3, medianMS: floatPointer(30)},
+		{name: "even sample count", values: []int64{10, 30}, samples: 2, medianMS: floatPointer(20)},
+		{name: "no samples", values: nil, samples: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := summarizeModelFirstTokens("alpha", test.values)
+			if got.FirstTokenSamples != test.samples {
+				t.Fatalf("sample count = %d, want %d", got.FirstTokenSamples, test.samples)
+			}
+			if test.medianMS == nil {
+				if got.MedianFirstTokenMS != nil {
+					t.Fatalf("median = %v, want nil", *got.MedianFirstTokenMS)
+				}
+				return
+			}
+			if got.MedianFirstTokenMS == nil || *got.MedianFirstTokenMS != *test.medianMS {
+				t.Fatalf("median = %v, want %v", got.MedianFirstTokenMS, *test.medianMS)
+			}
+		})
+	}
+}
+
+func TestSummarizeModelLatenciesUsesMedian(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		values   []int64
+		samples  int
+		medianMS *float64
+	}{
+		{name: "odd sample count", values: []int64{10, 100, 30}, samples: 3, medianMS: floatPointer(30)},
+		{name: "even sample count", values: []int64{10, 30}, samples: 2, medianMS: floatPointer(20)},
+		{name: "no samples", values: nil, samples: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := summarizeModelLatencies("alpha", test.values)
+			if got.LatencySamples != test.samples {
+				t.Fatalf("sample count = %d, want %d", got.LatencySamples, test.samples)
+			}
+			if test.medianMS == nil {
+				if got.MedianLatencyMS != nil {
+					t.Fatalf("median = %v, want nil", *got.MedianLatencyMS)
+				}
+				return
+			}
+			if got.MedianLatencyMS == nil || *got.MedianLatencyMS != *test.medianMS {
+				t.Fatalf("median = %v, want %v", got.MedianLatencyMS, *test.medianMS)
+			}
+		})
+	}
+}
+
+func TestModelTimingSummariesKeepMissingMeasurementsNull(t *testing.T) {
+	latencyNonStream, latencyEmptyStream := int64(12), int64(20)
+	result, err := Query([]usage_costs.Record{
+		{ID: "legacy", CreatedAt: "2026-12-10T01:00:00Z", Model: "gamma", Status: "completed", StatusCode: 200},
+		{ID: "non-stream", CreatedAt: "2026-12-10T02:00:00Z", Model: "gamma", Status: "completed", StatusCode: 200, LatencyMS: &latencyNonStream},
+		{ID: "empty-stream-failure", CreatedAt: "2026-12-10T03:00:00Z", Model: "gamma", Status: "failed", StatusCode: 502, LatencyMS: &latencyEmptyStream},
+	}, Filter{From: "2026-12-10", To: "2026-12-10", Model: "gamma"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.FirstTokenByModel) != 1 || result.FirstTokenByModel[0].FirstTokenSamples != 0 || result.FirstTokenByModel[0].MedianFirstTokenMS != nil {
+		t.Fatalf("missing first-token measurements should remain unavailable: %+v", result.FirstTokenByModel)
+	}
+	if len(result.LatencyByModel) != 1 || result.LatencyByModel[0].LatencySamples != 2 || result.LatencyByModel[0].MedianLatencyMS == nil || *result.LatencyByModel[0].MedianLatencyMS != 16 {
+		t.Fatalf("valid total-latency measurements = %+v", result.LatencyByModel)
+	}
 }
 
 func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	handler := NewHandler(testStore(t))
 	query := url.Values{
 		"from": {"2026-12-10"}, "to": {"2026-12-10"},
-		"status": {StatusFailure}, "keyword": {"proxy"},
+		"model": {"alpha"}, "status": {StatusFailure}, "keyword": {"proxy"},
 	}
 	jsonResponse := serve(handler, "/dashboard/api/usage-insights?"+query.Encode())
 	if jsonResponse.Code != 200 || !strings.Contains(jsonResponse.Header().Get("Content-Type"), "application/json") {
@@ -72,13 +174,26 @@ func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	if _, ok := encoded["summary"].(map[string]any)["average_latency_ms"]; !ok {
 		t.Fatal("summary must include average_latency_ms")
 	}
+	encodedSummary := encoded["summary"].(map[string]any)
+	if encodedSummary["average_first_token_ms"] != float64(30) || encodedSummary["min_first_token_ms"] != float64(30) || encodedSummary["max_first_token_ms"] != float64(30) {
+		t.Fatalf("JSON first-token summary = %#v", encodedSummary)
+	}
+	if got := result.Requests[0].FirstTokenMS; got == nil || *got != 30 {
+		t.Fatalf("JSON first-token request latency = %v", got)
+	}
+	if len(result.FirstTokenByModel) != 1 || result.FirstTokenByModel[0].Model != "alpha" || result.FirstTokenByModel[0].FirstTokenSamples != 2 || result.FirstTokenByModel[0].MedianFirstTokenMS == nil || *result.FirstTokenByModel[0].MedianFirstTokenMS != 20 {
+		t.Fatalf("JSON model first-token summary = %+v", result.FirstTokenByModel)
+	}
+	if len(result.LatencyByModel) != 1 || result.LatencyByModel[0].Model != "alpha" || result.LatencyByModel[0].LatencySamples != 2 || result.LatencyByModel[0].MedianLatencyMS == nil || *result.LatencyByModel[0].MedianLatencyMS != 25 {
+		t.Fatalf("JSON model total-latency summary = %+v", result.LatencyByModel)
+	}
 
 	csvResponse := serve(handler, "/dashboard/api/usage-insights/export.csv?"+query.Encode())
-	if csvResponse.Code != 200 || !strings.Contains(csvResponse.Header().Get("Content-Type"), "text/csv") || !strings.Contains(csvResponse.Body.String(), "fail-explicit") || strings.Contains(csvResponse.Body.String(), "fail-http") {
+	if csvResponse.Code != 200 || !strings.Contains(csvResponse.Header().Get("Content-Type"), "text/csv") || !strings.Contains(csvResponse.Body.String(), "首 Token 延迟（毫秒）") || !strings.Contains(csvResponse.Body.String(), "fail-explicit") || !strings.Contains(csvResponse.Body.String(), ",30") || strings.Contains(csvResponse.Body.String(), "fail-http") {
 		t.Fatalf("CSV export did not match filter: %d %q", csvResponse.Code, csvResponse.Body.String())
 	}
 	markdownResponse := serve(handler, "/dashboard/api/usage-insights/export.md?"+query.Encode())
-	if markdownResponse.Code != 200 || !strings.Contains(markdownResponse.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(markdownResponse.Body.String(), "fail-explicit") || strings.Contains(markdownResponse.Body.String(), "fail-http") {
+	if markdownResponse.Code != 200 || !strings.Contains(markdownResponse.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(markdownResponse.Body.String(), "平均首 Token 延迟：30.00 ms") || !strings.Contains(markdownResponse.Body.String(), "首 Token 延迟（毫秒）") || !strings.Contains(markdownResponse.Body.String(), "fail-explicit") || !strings.Contains(markdownResponse.Body.String(), "| fail-explicit | 2026-12-10T02:00:00Z | alpha | proxy-x | failure | 200 | 30 | 30 |") || strings.Contains(markdownResponse.Body.String(), "fail-http") {
 		t.Fatalf("Markdown export did not match filter: %d %q", markdownResponse.Code, markdownResponse.Body.String())
 	}
 }
@@ -95,10 +210,11 @@ func testStore(t *testing.T) *usage_costs.Store {
 	t.Helper()
 	store := usage_costs.NewMemory()
 	latencySuccess, latencyFailure := int64(20), int64(30)
+	firstTokenSuccess, firstTokenFailure, firstTokenNegative := int64(10), int64(30), int64(-1)
 	for _, record := range []usage_costs.Record{
-		{ID: "success", CreatedAt: "2026-12-10T01:00:00Z", Model: "alpha", Status: "completed", StatusCode: 200, LatencyMS: &latencySuccess},
-		{ID: "fail-explicit", CreatedAt: "2026-12-10T02:00:00Z", Model: "alpha", Provider: "proxy-x", Status: "failed", StatusCode: 200, LatencyMS: &latencyFailure},
-		{ID: "fail-http", CreatedAt: "2026-12-10T03:00:00Z", Model: "alpha", Provider: "other", Status: "completed", StatusCode: 502},
+		{ID: "success", CreatedAt: "2026-12-10T01:00:00Z", Model: "alpha", Status: "completed", StatusCode: 200, LatencyMS: &latencySuccess, FirstTokenMS: &firstTokenSuccess},
+		{ID: "fail-explicit", CreatedAt: "2026-12-10T02:00:00Z", Model: "alpha", Provider: "proxy-x", Status: "failed", StatusCode: 200, LatencyMS: &latencyFailure, FirstTokenMS: &firstTokenFailure},
+		{ID: "fail-http", CreatedAt: "2026-12-10T03:00:00Z", Model: "alpha", Provider: "other", Status: "completed", StatusCode: 502, FirstTokenMS: &firstTokenNegative},
 		{ID: "beta-success", CreatedAt: "2026-12-10T04:00:00Z", Model: "beta", StatusCode: 204},
 		{ID: "outside-utc-day", CreatedAt: "2026-12-10T00:30:00+02:00", Model: "alpha", StatusCode: 200},
 	} {
@@ -107,6 +223,10 @@ func testStore(t *testing.T) *usage_costs.Store {
 		}
 	}
 	return store
+}
+
+func floatPointer(value float64) *float64 {
+	return &value
 }
 
 func serve(handler http.Handler, target string) *httptest.ResponseRecorder {

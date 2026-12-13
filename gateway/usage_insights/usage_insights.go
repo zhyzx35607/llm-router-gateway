@@ -37,37 +37,58 @@ type Filter struct {
 	Keyword string
 }
 
-// Summary reports outcomes and non-negative recorded latency samples.
-// SuccessRate is a ratio in the inclusive range 0–1. Latency fields are null
-// when there are no usable latency samples.
+// Summary reports outcomes and non-negative recorded total and first-token
+// latency samples. SuccessRate is a ratio in the inclusive range 0–1. Latency
+// fields are null when there are no usable samples of that type.
 type Summary struct {
-	Requests         int      `json:"requests"`
-	Successes        int      `json:"successes"`
-	Failures         int      `json:"failures"`
-	SuccessRate      float64  `json:"success_rate"`
-	AverageLatencyMS *float64 `json:"average_latency_ms"`
-	MinLatencyMS     *int64   `json:"min_latency_ms"`
-	MaxLatencyMS     *int64   `json:"max_latency_ms"`
+	Requests            int      `json:"requests"`
+	Successes           int      `json:"successes"`
+	Failures            int      `json:"failures"`
+	SuccessRate         float64  `json:"success_rate"`
+	AverageLatencyMS    *float64 `json:"average_latency_ms"`
+	MinLatencyMS        *int64   `json:"min_latency_ms"`
+	MaxLatencyMS        *int64   `json:"max_latency_ms"`
+	AverageFirstTokenMS *float64 `json:"average_first_token_ms"`
+	MinFirstTokenMS     *int64   `json:"min_first_token_ms"`
+	MaxFirstTokenMS     *int64   `json:"max_first_token_ms"`
 }
 
 // Request is the report-safe view of one historical gateway request.
 type Request struct {
-	ID         string `json:"id"`
-	CreatedAt  string `json:"created_at"`
-	Model      string `json:"model"`
-	Provider   string `json:"provider"`
-	Status     string `json:"status"`
-	StatusCode int    `json:"status_code"`
-	LatencyMS  *int64 `json:"latency_ms"`
+	ID           string `json:"id"`
+	CreatedAt    string `json:"created_at"`
+	Model        string `json:"model"`
+	Provider     string `json:"provider"`
+	Status       string `json:"status"`
+	StatusCode   int    `json:"status_code"`
+	LatencyMS    *int64 `json:"latency_ms"`
+	FirstTokenMS *int64 `json:"first_token_ms"`
+}
+
+// ModelFirstTokenSummary reports the median and usable sample count for one model.
+type ModelFirstTokenSummary struct {
+	Model              string   `json:"model"`
+	MedianFirstTokenMS *float64 `json:"median_first_token_ms"`
+	FirstTokenSamples  int      `json:"first_token_samples"`
+}
+
+// ModelLatencySummary reports the median and usable sample count for one model.
+type ModelLatencySummary struct {
+	Model           string   `json:"model"`
+	MedianLatencyMS *float64 `json:"median_latency_ms"`
+	LatencySamples  int      `json:"latency_samples"`
 }
 
 // Result contains the summary and details matching all active filters.
-// Failures is the failure-only subset of Requests.
+// Failures is the failure-only subset of Requests. Model timing summaries are
+// scoped to the date and model filters, independently of status and keyword filters.
 type Result struct {
-	Summary  Summary   `json:"summary"`
-	Models   []string  `json:"models"`
-	Requests []Request `json:"requests"`
-	Failures []Request `json:"failures"`
+	Summary           Summary                  `json:"summary"`
+	Models            []string                 `json:"models"`
+	FirstTokenByModel []ModelFirstTokenSummary `json:"first_token_by_model"`
+	LatencyByModel    []ModelLatencySummary    `json:"latency_by_model"`
+	Requests          []Request                `json:"requests"`
+	Failures          []Request                `json:"failures"`
 }
 
 // Query derives the report directly from persisted usage records. Model
@@ -85,11 +106,15 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 	model := strings.TrimSpace(filter.Model)
 	keyword := strings.ToLower(strings.TrimSpace(filter.Keyword))
 	result := Result{
-		Models:   make([]string, 0),
-		Requests: make([]Request, 0),
-		Failures: make([]Request, 0),
+		Models:            make([]string, 0),
+		FirstTokenByModel: make([]ModelFirstTokenSummary, 0),
+		LatencyByModel:    make([]ModelLatencySummary, 0),
+		Requests:          make([]Request, 0),
+		Failures:          make([]Request, 0),
 	}
 	models := make(map[string]struct{})
+	modelFirstTokens := make(map[string][]int64)
+	modelLatencies := make(map[string][]int64)
 	type datedRequest struct {
 		request Request
 		created time.Time
@@ -106,9 +131,15 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 			continue
 		}
 		models[record.Model] = struct{}{}
-		request := requestFromRecord(record)
-		if model != "" && request.Model != model {
+		if model != "" && record.Model != model {
 			continue
+		}
+		request := requestFromRecord(record)
+		if request.FirstTokenMS != nil {
+			modelFirstTokens[record.Model] = append(modelFirstTokens[record.Model], *request.FirstTokenMS)
+		}
+		if request.LatencyMS != nil {
+			modelLatencies[record.Model] = append(modelLatencies[record.Model], *request.LatencyMS)
 		}
 		if status != StatusAll && request.Status != status {
 			continue
@@ -122,6 +153,14 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 		result.Models = append(result.Models, value)
 	}
 	sort.Strings(result.Models)
+	for _, value := range result.Models {
+		if model != "" && value != model {
+			continue
+		}
+		values := modelFirstTokens[value]
+		result.FirstTokenByModel = append(result.FirstTokenByModel, summarizeModelFirstTokens(value, values))
+		result.LatencyByModel = append(result.LatencyByModel, summarizeModelLatencies(value, modelLatencies[value]))
+	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].created.Equal(matched[j].created) {
 			return matched[i].request.ID < matched[j].request.ID
@@ -138,6 +177,31 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 	}
 	result.Summary = metrics.summary()
 	return result, nil
+}
+
+func summarizeModelFirstTokens(model string, values []int64) ModelFirstTokenSummary {
+	return ModelFirstTokenSummary{
+		Model: model, MedianFirstTokenMS: medianMS(values), FirstTokenSamples: len(values),
+	}
+}
+
+func summarizeModelLatencies(model string, values []int64) ModelLatencySummary {
+	return ModelLatencySummary{
+		Model: model, MedianLatencyMS: medianMS(values), LatencySamples: len(values),
+	}
+}
+
+func medianMS(values []int64) *float64 {
+	if len(values) == 0 {
+		return nil
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	middle := len(values) / 2
+	median := float64(values[middle])
+	if len(values)%2 == 0 {
+		median = float64(values[middle-1])/2 + float64(values[middle])/2
+	}
+	return &median
 }
 
 // NewHandler serves JSON and filtered CSV/Markdown exports from the usage log.
@@ -191,7 +255,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // WriteCSV writes the selected request details, including failed requests.
 func WriteCSV(w io.Writer, result Result) error {
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）"}); err != nil {
+	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）", "首 Token 延迟（毫秒）"}); err != nil {
 		return fmt.Errorf("write usage insights CSV header: %w", err)
 	}
 	for _, request := range result.Requests {
@@ -199,9 +263,13 @@ func WriteCSV(w io.Writer, result Result) error {
 		if request.LatencyMS != nil {
 			latency = strconv.FormatInt(*request.LatencyMS, 10)
 		}
+		firstToken := ""
+		if request.FirstTokenMS != nil {
+			firstToken = strconv.FormatInt(*request.FirstTokenMS, 10)
+		}
 		if err := writer.Write([]string{
 			request.ID, request.CreatedAt, request.Model, request.Provider,
-			request.Status, strconv.Itoa(request.StatusCode), latency,
+			request.Status, strconv.Itoa(request.StatusCode), latency, firstToken,
 		}); err != nil {
 			return fmt.Errorf("write usage insights CSV row: %w", err)
 		}
@@ -216,16 +284,18 @@ func WriteCSV(w io.Writer, result Result) error {
 // WriteMarkdown renders the same selected request details and their summary.
 func WriteMarkdown(result Result) string {
 	var builder strings.Builder
-	fmt.Fprintf(&builder, "# 用量洞察\n\n- 请求数：%d\n- 成功：%d\n- 失败：%d\n- 成功率：%.2f%%\n- 平均延迟：%s ms\n- 最小延迟：%s ms\n- 最大延迟：%s ms\n\n",
+	fmt.Fprintf(&builder, "# 用量洞察\n\n- 请求数：%d\n- 成功：%d\n- 失败：%d\n- 成功率：%.2f%%\n- 平均延迟：%s ms\n- 最小延迟：%s ms\n- 最大延迟：%s ms\n- 平均首 Token 延迟：%s ms\n- 最小首 Token 延迟：%s ms\n- 最大首 Token 延迟：%s ms\n\n",
 		result.Summary.Requests, result.Summary.Successes, result.Summary.Failures,
 		result.Summary.SuccessRate*100, floatString(result.Summary.AverageLatencyMS),
-		intString(result.Summary.MinLatencyMS), intString(result.Summary.MaxLatencyMS))
-	builder.WriteString("| 请求 ID | 时间 | 模型 | 服务商 | 状态 | HTTP 状态码 | 延迟（毫秒） |\n| --- | --- | --- | --- | --- | ---: | ---: |\n")
+		intString(result.Summary.MinLatencyMS), intString(result.Summary.MaxLatencyMS),
+		floatString(result.Summary.AverageFirstTokenMS), intString(result.Summary.MinFirstTokenMS), intString(result.Summary.MaxFirstTokenMS))
+	builder.WriteString("| 请求 ID | 时间 | 模型 | 服务商 | 状态 | HTTP 状态码 | 延迟（毫秒） | 首 Token 延迟（毫秒） |\n| --- | --- | --- | --- | --- | ---: | ---: | ---: |\n")
 	for _, request := range result.Requests {
 		latency := intString(request.LatencyMS)
-		fmt.Fprintf(&builder, "| %s | %s | %s | %s | %s | %d | %s |\n",
+		firstToken := intString(request.FirstTokenMS)
+		fmt.Fprintf(&builder, "| %s | %s | %s | %s | %s | %d | %s | %s |\n",
 			markdownCell(request.ID), markdownCell(request.CreatedAt), markdownCell(request.Model),
-			markdownCell(request.Provider), markdownCell(request.Status), request.StatusCode, latency)
+			markdownCell(request.Provider), markdownCell(request.Status), request.StatusCode, latency, firstToken)
 	}
 	return builder.String()
 }
@@ -239,10 +309,14 @@ func requestFromRecord(record usage_costs.Record) Request {
 	if latency != nil && *latency < 0 {
 		latency = nil
 	}
+	firstToken := record.FirstTokenMS
+	if firstToken != nil && *firstToken < 0 {
+		firstToken = nil
+	}
 	return Request{
 		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
 		Provider: record.Provider, Status: status, StatusCode: record.StatusCode,
-		LatencyMS: latency,
+		LatencyMS: latency, FirstTokenMS: firstToken,
 	}
 }
 
@@ -309,13 +383,17 @@ func dateAt(value time.Time) time.Time {
 }
 
 type accumulator struct {
-	requests   int
-	successes  int
-	failures   int
-	latencySum float64
-	latencyN   int
-	minLatency *int64
-	maxLatency *int64
+	requests      int
+	successes     int
+	failures      int
+	latencySum    float64
+	latencyN      int
+	minLatency    *int64
+	maxLatency    *int64
+	firstTokenSum float64
+	firstTokenN   int
+	minFirstToken *int64
+	maxFirstToken *int64
 }
 
 func (a *accumulator) add(request Request) {
@@ -325,19 +403,31 @@ func (a *accumulator) add(request Request) {
 	} else {
 		a.successes++
 	}
-	if request.LatencyMS == nil {
-		return
+	if request.LatencyMS != nil {
+		latency := *request.LatencyMS
+		a.latencySum += float64(latency)
+		a.latencyN++
+		if a.minLatency == nil || latency < *a.minLatency {
+			value := latency
+			a.minLatency = &value
+		}
+		if a.maxLatency == nil || latency > *a.maxLatency {
+			value := latency
+			a.maxLatency = &value
+		}
 	}
-	latency := *request.LatencyMS
-	a.latencySum += float64(latency)
-	a.latencyN++
-	if a.minLatency == nil || latency < *a.minLatency {
-		value := latency
-		a.minLatency = &value
-	}
-	if a.maxLatency == nil || latency > *a.maxLatency {
-		value := latency
-		a.maxLatency = &value
+	if request.FirstTokenMS != nil {
+		firstToken := *request.FirstTokenMS
+		a.firstTokenSum += float64(firstToken)
+		a.firstTokenN++
+		if a.minFirstToken == nil || firstToken < *a.minFirstToken {
+			value := firstToken
+			a.minFirstToken = &value
+		}
+		if a.maxFirstToken == nil || firstToken > *a.maxFirstToken {
+			value := firstToken
+			a.maxFirstToken = &value
+		}
 	}
 }
 
@@ -345,6 +435,7 @@ func (a accumulator) summary() Summary {
 	result := Summary{
 		Requests: a.requests, Successes: a.successes, Failures: a.failures,
 		MinLatencyMS: a.minLatency, MaxLatencyMS: a.maxLatency,
+		MinFirstTokenMS: a.minFirstToken, MaxFirstTokenMS: a.maxFirstToken,
 	}
 	if a.requests > 0 {
 		result.SuccessRate = float64(a.successes) / float64(a.requests)
@@ -352,6 +443,10 @@ func (a accumulator) summary() Summary {
 	if a.latencyN > 0 {
 		average := a.latencySum / float64(a.latencyN)
 		result.AverageLatencyMS = &average
+	}
+	if a.firstTokenN > 0 {
+		average := a.firstTokenSum / float64(a.firstTokenN)
+		result.AverageFirstTokenMS = &average
 	}
 	return result
 }

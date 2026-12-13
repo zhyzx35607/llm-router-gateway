@@ -26,11 +26,11 @@ func TestUsageBreakdownAPIFiltersAndExportsRequestDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inputA, outputA, latencyA := int64(100), int64(20), int64(30)
+	inputA, outputA, latencyA, firstTokenA := int64(100), int64(20), int64(30), int64(12)
 	inputB, outputB, latencyB := int64(50), int64(10), int64(50)
 	inputOther, outputOther, latencyOther := int64(200), int64(25), int64(70)
 	records := []usage_costs.Record{
-		{ID: "alpha-first-client-older", CreatedAt: "2026-12-10T09:00:00Z", KeyID: firstClient, Provider: "local", Model: "alpha", LatencyMS: &latencyA, Usage: &usage_costs.Usage{InputTokens: &inputA, OutputTokens: &outputA}},
+		{ID: "alpha-first-client-older", CreatedAt: "2026-12-10T09:00:00Z", KeyID: firstClient, Provider: "local", Model: "alpha", LatencyMS: &latencyA, FirstTokenMS: &firstTokenA, Usage: &usage_costs.Usage{InputTokens: &inputA, OutputTokens: &outputA}},
 		{ID: "alpha-first-client-newer", CreatedAt: "2026-12-10T10:00:00Z", KeyID: firstClient, Provider: "local", Model: "alpha", LatencyMS: &latencyB, Usage: &usage_costs.Usage{InputTokens: &inputB, OutputTokens: &outputB}},
 		{ID: "alpha-second-client", CreatedAt: "2026-12-10T11:00:00Z", KeyID: secondClient, Provider: "local", Model: "alpha", LatencyMS: &latencyOther, Usage: &usage_costs.Usage{InputTokens: &inputOther, OutputTokens: &outputOther}},
 		{ID: "beta-first-client", CreatedAt: "2026-12-10T12:00:00Z", KeyID: firstClient, Provider: "local", Model: "beta", LatencyMS: &latencyOther, Usage: &usage_costs.Usage{InputTokens: &inputOther, OutputTokens: &outputOther}},
@@ -104,6 +104,7 @@ func TestUsageBreakdownAPIFiltersAndExportsRequestDetails(t *testing.T) {
 	detailResponse.Body.Close()
 	if detailResponse.StatusCode != http.StatusOK || detail.Request.ID != "alpha-first-client-older" ||
 		detail.Request.Usage == nil || detail.Request.Usage.PromptTokens != 100 ||
+		detail.Request.FirstTokenMS == nil || *detail.Request.FirstTokenMS != 12 ||
 		detail.Request.EstimatedCostUSD == nil || math.Abs(*detail.Request.EstimatedCostUSD-0.0014) > 1e-12 {
 		t.Fatalf("persisted request detail does not match usage record: %+v", detail.Request)
 	}
