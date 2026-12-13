@@ -605,7 +605,7 @@ go run ./cmd/llm-router --config examples/demo.yaml
 python3 examples/stream_timing_demo.py
 ```
 
-演示需要 Python 3 和 Go 1.22 或更新版本，不需要额外 Python 包、API 密钥或外部模型服务。脚本会临时构建并启动网关及本地 OpenAI 兼容流式上游，自动发送两次受控请求后打印仪表盘“速度对比”与“流式调试台”地址；请选择 `quick-first-slower-stream` 和 `slow-first-fast-stream`，可看到首字更快的场景不一定总耗时更短。预设延迟仅用于演示指标解读，不是实际模型性能测试。脚本只输出模型别名和计时结果，不回显响应正文；正文仅在运行期间用于校验，临时配置和用量数据会在按 `Ctrl+C` 停止服务后清理。首次构建若本机未缓存 Go 模块，Go 工具链可能需要下载仓库声明的依赖。
+演示需要 Python 3 和 Go 1.22 或更新版本，不需要额外 Python 包、API 密钥或外部模型服务。脚本会在临时目录构建并启动网关及本地 OpenAI 兼容流式上游，分别向 `quick-first-slower-stream` 和 `slow-first-fast-stream` 发送两次流式请求，并向只返回角色、心跳及空内容的模型发送一次请求。它校验历史计时、筛选后的中位数和有效样本数、上下游 SSE 内容及事件节奏，并输出脱敏计时结果；预设延迟仅用于演示指标解读，不是实际模型性能测试。默认运行结束后自动停止服务并清理临时配置和用量数据库。需要通过浏览器检查请求历史时，使用 `python3 examples/stream_timing_demo.py --serve` 保持服务运行，按 `Ctrl+C` 停止并清理。脚本不回显请求或响应正文，正文仅在进程内用于校验。首次构建若本机未缓存 Go 模块，Go 工具链可能需要下载仓库声明的依赖。
 
 排查时可按以下顺序检查：
 
