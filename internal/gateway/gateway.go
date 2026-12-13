@@ -46,6 +46,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_calendar"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_dashboard"
+	usageinsights "github.com/zhyzx35607/llm-router-gateway/gateway/usage_insights"
 )
 
 //go:embed web/*
@@ -177,6 +178,7 @@ type Gateway struct {
 	usageCalendar      *usage_calendar.Calendar
 	usageCalendarPage  http.Handler
 	usageDashboard     http.Handler
+	usageInsights      http.Handler
 	projectUsage       http.Handler
 	previewProviders   []route_preview.Provider
 	routingProfiles    []routingpolicies.Profile
@@ -281,6 +283,7 @@ func New(config Config) *Gateway {
 		healthProviders:  healthProviders,
 	}
 	gateway.usageDashboard = usage_dashboard.NewHandler(gateway.usageCosts)
+	gateway.usageInsights = usageinsights.NewHandler(gateway.usageCosts)
 	gateway.usageCalendarPage = usage_calendar.NewHandler()
 	gateway.projectUsage = projectusage.NewHandler(gateway.usageCosts)
 	gateway.audioTranscription = audio_transcription.NewHandler(gateway.resolveAudioModels, gateway.client)
@@ -316,6 +319,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleUsageBreakdownRequestsExport(w, r)
 	case r.URL.Path == "/dashboard/api/usage-trends" || r.URL.Path == "/dashboard/api/usage-trends/export.csv":
 		g.usageDashboard.ServeHTTP(w, r)
+	case r.URL.Path == "/dashboard/api/usage-insights" || r.URL.Path == "/dashboard/api/usage-insights/export.csv" || r.URL.Path == "/dashboard/api/usage-insights/export.md":
+		g.usageInsights.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/project-usage":
 		g.projectUsage.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:
