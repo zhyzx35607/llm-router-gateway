@@ -1,7 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap');
-
 :root {
-  font-family: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  font-family: ui-sans-serif, system-ui, sans-serif;
   color: #e8edf2;
   background: #0b0e12;
   font-synthesis: none;
@@ -10,7 +8,7 @@
   --line: #252b33;
   --panel: #11151a;
   --accent: #b9f27c;
-  --mono: 'DM Mono', ui-monospace, monospace;
+  --mono: ui-monospace, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -472,7 +470,7 @@ textarea::placeholder { color: #66717c; }
 .batch-form { padding: 15px; border: 1px solid #252c33; border-radius: 7px; background: #0e1216; }
 .batch-form > input[type="file"], .batch-form > input[type="text"] { width: 100%; min-height: 38px; margin: 0 0 14px; padding: 8px 10px; color: #c5cdd3; border: 1px solid #303740; border-radius: 5px; background: #11161b; font-size: 11px; }
 .batch-form > input[type="file"] { padding: 7px; }
-.batch-form > input[type="file"]::file-selector-button { margin-right: 8px; padding: 5px 8px; color: #cad6c0; border: 1px solid #39472e; border-radius: 4px; background: #151c16; font: 10px 'DM Sans', sans-serif; cursor: pointer; }
+.batch-form > input[type="file"]::file-selector-button { margin-right: 8px; padding: 5px 8px; color: #cad6c0; border: 1px solid #39472e; border-radius: 4px; background: #151c16; font: 10px ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
 .batch-form > select { margin-bottom: 14px; }
 .batch-map-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .batch-map-fields select { margin-bottom: 14px; }
@@ -500,7 +498,7 @@ textarea::placeholder { color: #66717c; }
 .batch-list-open { display: block; width: 100%; overflow: hidden; padding: 0; color: #dce4e9; border: 0; background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; }
 .batch-list-open:hover { color: var(--accent); }
 .batch-list-meta, .batch-empty-note { display: block; margin: 5px 0 0; color: #77828d; font: 9px var(--mono); line-height: 1.5; }
-.batch-empty-note { margin: 5px 0; font-family: 'DM Sans', sans-serif; font-size: 10px; }
+.batch-empty-note { margin: 5px 0; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 10px; }
 .batch-results { margin-top: 21px; padding-top: 19px; border-top: 1px solid #252b33; }
 .batch-results[hidden] { display: none; }
 .batch-results-heading { align-items: flex-start; }
