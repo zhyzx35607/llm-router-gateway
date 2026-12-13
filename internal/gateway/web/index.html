@@ -30,6 +30,7 @@
           <a class="health-link" href="/model-playground/">模型试用</a>
           <a class="health-link" href="#chat-workspace">对话</a>
           <a class="health-link" href="#request-curl">代码示例</a>
+          <a class="health-link request-templates-link" href="#request-templates">请求模板管理</a>
           <a class="health-link" href="#prompt-templates">提示词模板</a>
           <a class="health-link" href="#prompt-batches">批量提示词</a>
           <a class="health-link" href="#playground">请求调试台</a>
@@ -957,6 +958,56 @@
         </div>
         <p id="health-message" class="health-message" role="status" aria-live="polite"></p>
         <div id="provider-health-list" class="provider-health-list"></div>
+      </section>
+
+      <section class="request-templates panel" id="request-templates" aria-labelledby="request-templates-heading" lang="zh-CN">
+        <div class="panel-heading request-template-heading">
+          <div>
+            <p class="eyebrow">保存、检查与复用完整请求</p>
+            <h2 id="request-templates-heading">请求模板</h2>
+            <p class="request-template-intro">管理聊天请求 JSON 模板。载入后可在请求重放编辑器中核对、修改，再决定是否发送。</p>
+          </div>
+          <div class="request-template-toolbar">
+            <button id="request-template-new" class="send-button" type="button"><span>新建模板</span><span aria-hidden="true">＋</span></button>
+          </div>
+        </div>
+        <p class="request-template-warning" role="note"><strong>安全与费用提醒</strong> 模板不会保存服务商密钥或其他凭据。保存前请仔细检查请求内容；凭据字段会在保存前清理。载入后发送会发起真实模型请求，可能产生服务商费用。</p>
+        <div class="request-template-layout">
+          <aside class="request-template-library" aria-labelledby="request-template-library-heading">
+            <div class="request-template-library-heading">
+              <h3 id="request-template-library-heading">已保存的模板</h3>
+              <span id="request-template-count" class="count-pill">—</span>
+            </div>
+            <p id="request-template-list-status" class="request-template-list-status" role="status" aria-live="polite">正在加载请求模板…</p>
+            <div id="request-template-list" class="request-template-list" aria-label="请求模板列表"></div>
+          </aside>
+          <form id="request-template-form" class="request-template-editor">
+            <p id="request-template-status" class="request-template-status" role="status" aria-live="polite"></p>
+            <label class="request-template-field" for="request-template-name">
+              <span class="field-label">模板名称</span>
+              <input id="request-template-name" name="name" type="text" maxlength="120" placeholder="例如：客服对话（流式）" required>
+            </label>
+            <label class="request-template-field" for="request-template-description">
+              <span class="field-label">说明 <span class="request-template-optional">可选</span></span>
+              <textarea id="request-template-description" name="description" rows="2" maxlength="1000" placeholder="记录这个请求模板的用途"></textarea>
+            </label>
+            <label class="request-template-field" for="request-template-json">
+              <span class="field-label">请求 JSON</span>
+              <textarea id="request-template-json" name="request" rows="16" spellcheck="false" placeholder="{
+  &quot;model&quot;: &quot;模型别名&quot;,
+  &quot;messages&quot;: [{ &quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;你好&quot; }]
+}" required></textarea>
+              <span class="request-template-help">请输入完整请求对象；保存前请确认模型、消息和参数符合预期。</span>
+            </label>
+            <div class="request-template-actions">
+              <button id="request-template-delete" class="text-button request-template-delete" type="button" disabled>删除</button>
+              <div class="request-template-primary-actions">
+                <button id="request-template-load" class="text-button" type="button" disabled>载入到请求重放</button>
+                <button id="request-template-save" class="send-button" type="submit"><span>保存模板</span><span aria-hidden="true">✓</span></button>
+              </div>
+            </div>
+          </form>
+        </div>
       </section>
 
       <section class="activity panel" id="requests" aria-label="最近请求">

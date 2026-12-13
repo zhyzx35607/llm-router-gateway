@@ -751,9 +751,9 @@ bash scripts/smoke-request-replay.sh
 
 ## 完整请求模板
 
-请求模板可保存一份完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段，方便之后复用。在主仪表盘打开“请求模板”管理区，可以新建、编辑、载入或删除模板；载入模板会将其请求内容填入编辑区，再发送到 `/v1/chat/completions`，由网关按当前路由及上游配置发起真实请求。真实发送可能产生服务商费用。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。
+请求模板保存一份完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。在主仪表盘打开“请求模板”管理区，选择已有模板可查看内容；新建模板时填写名称、说明和请求 JSON，再保存。选择模板后可载入请求编辑区，核对或修改内容后提交；也可以编辑、复制或删除模板。提交会向 `/v1/chat/completions` 发起真实请求，由网关按当前路由及上游配置处理，可能产生服务商费用。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。
 
-也可以从“请求记录”中真实调用的详情保存请求模板。保存时沿用历史记录中的可重放请求内容（模型、消息和生成参数），再按需编辑后复用；历史详情没有可重放输入时无法据此创建完整模板。
+也可以从“请求记录”复用历史调用：展开一条请求的详情，使用保存为模板的操作，以该请求的模型、消息和生成参数创建模板，再到“请求模板”中按需编辑或载入。只有网关保存了可重放输入快照的记录才能这样复用；没有快照的记录（例如输入超过 1 MiB）无法创建完整请求模板。
 
 默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
 
@@ -761,7 +761,9 @@ bash scripts/smoke-request-replay.sh
 request_templates: data/request-templates.json
 ```
 
-首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含任何服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息。请勿把密钥写进请求 JSON。
+首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息，带有凭据字段的请求会被拒绝。保存前仍应检查消息和自定义字段，移除个人信息、业务机密及其他不应长期留存或共享的内容。请勿把密钥写进请求 JSON。
+
+载入、编辑和预览模板本身不会调用模型；只有提交请求才会访问真实上游。提交可能产生费用或消耗配额，请先核对目标模型、消息内容、输出长度等参数，并确认当前路由和服务商配置符合预期。
 
 以下为脱敏后的请求模板 JSON 结构示例：
 
@@ -784,7 +786,7 @@ request_templates: data/request-templates.json
 }
 ```
 
-无需 API 密钥即可运行本地冒烟验证。该命令会启动临时网关和本地兼容测试上游，验证从历史保存请求内容、模板创建/编辑/列表、重启后的持久化，以及载入请求的真实网关提交和历史记录：
+无需外部 API 密钥即可运行本地冒烟验证。该命令会启动临时网关和本地兼容测试上游，验证从历史记录取得请求内容、模板创建/编辑/列表、重启后的持久化，以及通过网关再次提交请求并写入新历史记录；它不访问真实服务商，也不会产生真实服务商费用：
 
 ```sh
 bash scripts/smoke-request-templates.sh
@@ -844,6 +846,7 @@ bash scripts/smoke-model-compare.sh
 bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
 bash scripts/smoke-request-preview.sh
+bash scripts/smoke-request-templates.sh
 if ! python3 -Es -c 'import requests' 2>/dev/null; then
   request_curl_env="$(mktemp -d)"
   python3 -m venv "$request_curl_env"

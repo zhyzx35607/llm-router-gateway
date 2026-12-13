@@ -113,7 +113,7 @@ request_payload = {
 }
 
 
-def request(path, method="GET", value=None):
+def request_status(path, method="GET", value=None):
     headers = {"Accept": "application/json"}
     body = None
     if value is not None:
@@ -123,12 +123,50 @@ def request(path, method="GET", value=None):
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
             data = response.read()
-            return json.loads(data) if data else {}
+            return response.status, data
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {path} returned HTTP {error.code}: {detail}") from None
+        return error.code, detail.encode()
     except urllib.error.URLError as error:
         raise RuntimeError(f"{method} {path} failed: {error.reason}") from None
+
+
+def request(path, method="GET", value=None):
+    status, data = request_status(path, method, value)
+    if status < 200 or status >= 300:
+        detail = data.decode("utf-8", errors="replace")
+        raise RuntimeError(f"{method} {path} returned HTTP {status}: {detail}")
+    return json.loads(data) if data else {}
+
+
+def check_dashboard_asset(path, content_type, expected_content=()):
+    req = urllib.request.Request(base_url + path, headers={"Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            body = response.read().decode("utf-8", errors="replace")
+            actual_type = response.headers.get("Content-Type", "")
+            if response.status != 200:
+                raise RuntimeError(f"GET {path} returned HTTP {response.status}")
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"GET {path} returned HTTP {error.code}") from None
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"GET {path} failed: {error.reason}") from None
+    if not actual_type.startswith(content_type):
+        raise RuntimeError(f"GET {path} returned unexpected Content-Type: {actual_type!r}")
+    if not body.strip():
+        raise RuntimeError(f"GET {path} returned an empty dashboard asset")
+    for content in expected_content:
+        if content not in body:
+            raise RuntimeError(f"GET {path} did not contain expected content: {content!r}")
+
+
+check_dashboard_asset(
+    "/dashboard/",
+    "text/html",
+    ('href="/dashboard.css"', 'src="/dashboard.js"'),
+)
+check_dashboard_asset("/dashboard.js", "text/javascript")
+check_dashboard_asset("/dashboard.css", "text/css")
 
 
 for attempt in range(80):
@@ -206,7 +244,7 @@ scratch = Path(os.environ["REQUEST_TEMPLATE_SMOKE_DIR"])
 template_id = (scratch / "template-id").read_text(encoding="utf-8")
 
 
-def request(path, method="GET", value=None):
+def request_status(path, method="GET", value=None):
     headers = {"Accept": "application/json"}
     body = None
     if value is not None:
@@ -216,10 +254,20 @@ def request(path, method="GET", value=None):
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
             data = response.read()
-            return json.loads(data) if data else {}
+            return response.status, data
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {path} returned HTTP {error.code}: {detail}") from None
+        return error.code, detail.encode()
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"{method} {path} failed: {error.reason}") from None
+
+
+def request(path, method="GET", value=None):
+    status, data = request_status(path, method, value)
+    if status < 200 or status >= 300:
+        detail = data.decode("utf-8", errors="replace")
+        raise RuntimeError(f"{method} {path} returned HTTP {status}: {detail}")
+    return json.loads(data) if data else {}
 
 
 templates = request("/dashboard/api/request-templates").get("templates", [])
@@ -257,6 +305,43 @@ for key in ("model", "messages", "temperature", "max_tokens"):
     if replay.get(key) != payload.get(key):
         raise RuntimeError(f"submitted request did not retain {key}: {replay}")
 
-print("Request-template smoke test passed: history capture, create/update/list, restart persistence, and replay.")
+status, _ = request_status(f"/dashboard/api/request-templates/{template_id}", "DELETE")
+if status != 204:
+    raise RuntimeError(f"template delete returned HTTP {status}, expected 204")
+status, _ = request_status(f"/dashboard/api/request-templates/{template_id}")
+if status != 404:
+    raise RuntimeError(f"deleted template GET returned HTTP {status}, expected 404")
+templates = request("/dashboard/api/request-templates").get("templates", [])
+if any(item.get("id") == template_id for item in templates):
+    raise RuntimeError("deleted template was still present in the template list")
+
+print("Request-template smoke test passed: dashboard assets, history capture, create/update/list, restart persistence, replay, and delete.")
 print(f"Local provider response: {answer}")
+PY
+
+kill "$gateway_pid" 2>/dev/null || true
+wait "$gateway_pid" 2>/dev/null || true
+gateway_pid=
+start_gateway
+
+REQUEST_TEMPLATE_SMOKE_URL="$gateway_url" REQUEST_TEMPLATE_SMOKE_DIR="$tmp_dir" python3 <<'PY'
+import json
+import os
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+base_url = os.environ["REQUEST_TEMPLATE_SMOKE_URL"].rstrip("/")
+template_id = (Path(os.environ["REQUEST_TEMPLATE_SMOKE_DIR"]) / "template-id").read_text(encoding="utf-8")
+req = urllib.request.Request(base_url + "/dashboard/api/request-templates", headers={"Accept": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=30) as response:
+        templates = json.loads(response.read()).get("templates", [])
+except urllib.error.HTTPError as error:
+    detail = error.read().decode("utf-8", errors="replace")
+    raise RuntimeError(f"GET /dashboard/api/request-templates returned HTTP {error.code}: {detail}") from None
+
+if any(item.get("id") == template_id for item in templates):
+    raise RuntimeError("deleted template reappeared after gateway restart")
+print("Request-template delete persisted across a gateway restart.")
 PY
