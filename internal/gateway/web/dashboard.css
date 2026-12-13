@@ -166,6 +166,13 @@ textarea::placeholder { color: #66717c; }
 .request-detail-attempt { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 9px; border: 1px solid rgba(255,255,255,.08); color: #cbd3d9; font: 10px/1.5 var(--mono); }
 .request-detail-attempt-result { color: #8dc7a3; }
 .request-detail-attempt-result.failed { color: #e6bd78; }
+.route-journey { margin: 14px 0; padding: 12px; border: 1px solid #303a2c; border-radius: 6px; background: #101610; white-space: normal; overflow-wrap: anywhere; }
+.route-journey-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.route-journey-heading h4 { margin: 0; color: #dce4e9; font-size: 12px; }
+.route-journey-summary { color: #9cb87b; font-size: 11px; }
+.route-journey-summary.failed { color: #e6bd78; }
+.route-journey-request-id, .route-journey-final { margin: 8px 0; color: #97a38f; font: 10px/1.6 var(--mono); }
+.route-journey-reason { flex-basis: 100%; color: #e6bd78; }
 .request-detail-reason { flex-basis: 100%; }
 .info-panel { padding: 19px 21px 17px; background: linear-gradient(135deg, #151a15, #11151a 70%); }
 .info-glyph { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-bottom: 12px; color: var(--accent); border: 1px solid #3a4930; border-radius: 5px; font-size: 13px; }
@@ -412,6 +419,8 @@ textarea::placeholder { color: #66717c; }
 .request-template-list-item-name { display: block; overflow: hidden; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .request-template-list-item-description { display: -webkit-box; overflow: hidden; margin: 5px 0 0; color: #77828d; font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .request-template-editor { display: grid; gap: 12px; }
+.request-template-replay { margin-top: 18px; }
+.request-template-replay h3 { color: #dce4e9; font-size: 13px; }
 .request-template-status { min-height: 0; margin: 0; color: #9cac91; font-size: 10px; line-height: 1.5; }
 .request-template-status:empty { display: none; }
 .request-template-status.error { color: #ef9785; }
