@@ -20,6 +20,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_library"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/prompt_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_health"
+	requesttemplates "github.com/zhyzx35607/llm-router-gateway/gateway/request_templates"
 	routingplayground "github.com/zhyzx35607/llm-router-gateway/gateway/routing_playground"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
 	routingpresets "github.com/zhyzx35607/llm-router-gateway/gateway/routing_presets"
@@ -28,21 +29,22 @@ import (
 )
 
 type Config struct {
-	Address             string
-	Providers           []Provider
-	RoutingProfiles     []routingpolicies.Profile
-	RoutingPresetStore  *routingpresets.Store
-	RoutingRuleStore    *routingplayground.Store
-	PresetStore         *model_presets.Store
-	ModelFallbackStore  *modelfallback.Store
-	ChatStore           *chat_workspace.Store
-	ChatSessionStore    *chat_sessions.Store
-	PromptBatchStore    *prompt_batches.Store
-	PromptLibraryStore  *prompt_library.Store
-	PromptTemplateStore *prompt_templates.Store
-	UsageCostsStore     *usage_costs.Store
-	ModelAliasStore     *modelaliases.Store
-	ModelFavoritesStore *modelfavorites.Store
+	Address               string
+	Providers             []Provider
+	RoutingProfiles       []routingpolicies.Profile
+	RoutingPresetStore    *routingpresets.Store
+	RoutingRuleStore      *routingplayground.Store
+	PresetStore           *model_presets.Store
+	ModelFallbackStore    *modelfallback.Store
+	ChatStore             *chat_workspace.Store
+	ChatSessionStore      *chat_sessions.Store
+	PromptBatchStore      *prompt_batches.Store
+	PromptLibraryStore    *prompt_library.Store
+	PromptTemplateStore   *prompt_templates.Store
+	RequestTemplatesStore *requesttemplates.Store
+	UsageCostsStore       *usage_costs.Store
+	ModelAliasStore       *modelaliases.Store
+	ModelFavoritesStore   *modelfavorites.Store
 }
 
 type Provider struct {
@@ -79,6 +81,7 @@ type fileConfig struct {
 	PromptBatches     string     `yaml:"prompt_batches"`
 	PromptLibrary     string     `yaml:"prompt_library"`
 	PromptTemplates   string     `yaml:"prompt_templates"`
+	RequestTemplates  string     `yaml:"request_templates"`
 	UsageCosts        string     `yaml:"usage_costs"`
 	KeyUsage          string     `yaml:"key_usage"`
 }
@@ -316,6 +319,20 @@ func LoadConfig(path string) (Config, error) {
 	if err := promptTemplates.SeedExamples(); err != nil {
 		return Config{}, fmt.Errorf("seed prompt templates: %w", err)
 	}
+	requestTemplatesPath := raw.RequestTemplates
+	if requestTemplatesPath == "" {
+		requestTemplatesPath = "request-templates.json"
+	}
+	if !filepath.IsAbs(requestTemplatesPath) {
+		requestTemplatesPath = filepath.Join(filepath.Dir(path), requestTemplatesPath)
+	}
+	requestTemplates, err := requesttemplates.Open(requestTemplatesPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("open request templates: %w", err)
+	}
+	if err := requestTemplates.SeedExamples(firstConfiguredModelAlias(raw.Providers)); err != nil {
+		return Config{}, fmt.Errorf("seed request templates: %w", err)
+	}
 	usageCostsPath := raw.UsageCosts
 	if usageCostsPath == "" {
 		usageCostsPath = "usage-costs.json"
@@ -358,7 +375,16 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases, ModelFavoritesStore: modelFavorites}, nil
+	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, RequestTemplatesStore: requestTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases, ModelFavoritesStore: modelFavorites}, nil
+}
+
+func firstConfiguredModelAlias(providers []Provider) string {
+	for _, provider := range providers {
+		if len(provider.Models) > 0 {
+			return provider.Models[0].Alias
+		}
+	}
+	return ""
 }
 
 func validateModelAliasReferences(aliases []modelaliases.Alias, providers []Provider) error {

@@ -385,6 +385,57 @@ textarea::placeholder { color: #66717c; }
 .template-editor textarea { min-height: 150px; font: 11px/1.55 var(--mono); }
 .template-hint { margin-left: 7px; color: #77828d; font-size: 9px; font-weight: 400; }
 .template-editor-actions { justify-content: space-between; margin-top: 5px; }
+.request-templates-link { padding: 6px 8px; color: #d8e8cb; border: 1px solid #526342; border-radius: 5px; background: #151c16; }
+.request-templates-link:hover { color: var(--accent); border-color: #849c6d; }
+.request-templates { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.request-template-heading { align-items: center; margin-bottom: 16px; }
+.request-template-heading .eyebrow { margin-bottom: 7px; }
+.request-template-intro { margin: 7px 0 0; color: #909aa4; font-size: 11px; line-height: 1.55; }
+.request-template-toolbar, .request-template-primary-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.request-template-toolbar .send-button, .request-template-primary-actions .send-button { height: 34px; gap: 10px; font-size: 10px; }
+.request-template-warning { margin: 0 0 16px; padding: 10px 12px; color: #d2bb8b; border: 1px solid #4b4029; border-radius: 6px; background: #1b1811; font-size: 10px; line-height: 1.6; }
+.request-template-warning strong { margin-right: 5px; color: #f0ce87; }
+.request-template-layout { display: grid; grid-template-columns: minmax(200px, 265px) minmax(0, 1fr); gap: 17px; align-items: stretch; }
+.request-template-library, .request-template-editor { min-width: 0; padding: 14px; border: 1px solid #252c33; border-radius: 7px; background: #0e1216; }
+.request-template-library-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.request-template-library-heading h3 { margin: 0; color: #e1e7eb; font-size: 13px; font-weight: 600; letter-spacing: -.02em; }
+.request-template-list-status { margin: 12px 0 8px; color: #77828d; font-size: 10px; line-height: 1.5; }
+.request-template-list-status:empty { display: none; }
+.request-template-list { display: grid; gap: 6px; margin-top: 10px; }
+.request-template-list-item { min-width: 0; padding: 9px 10px; color: #dce4e9; border: 1px solid #252c33; border-radius: 6px; background: #11161b; text-align: left; }
+.request-template-list-item:hover { border-color: #526342; }
+.request-template-list-item.active { border-color: #526342; background: #151c16; }
+.request-template-list-item-name { display: block; overflow: hidden; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.request-template-list-item-description { display: -webkit-box; overflow: hidden; margin: 5px 0 0; color: #77828d; font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.request-template-editor { display: grid; gap: 12px; }
+.request-template-status { min-height: 0; margin: 0; color: #9cac91; font-size: 10px; line-height: 1.5; }
+.request-template-status:empty { display: none; }
+.request-template-status.error { color: #ef9785; }
+.request-template-field { display: block; min-width: 0; }
+.request-template-field .field-label { margin-bottom: 6px; }
+.request-template-optional { color: #77828d; font-size: 9px; font-weight: 400; }
+.request-template-field input, .request-template-field textarea { width: 100%; min-width: 0; padding: 9px 10px; color: #e3e8ec; border: 1px solid #303740; border-radius: 6px; background: #0c1014; font-size: 11px; }
+.request-template-field input { min-height: 37px; }
+.request-template-field textarea { min-height: 58px; resize: vertical; }
+.request-template-field textarea[name="request"] { min-height: 260px; font: 11px/1.55 var(--mono); white-space: pre; }
+.request-template-field input:focus, .request-template-field textarea:focus { border-color: #71885b; }
+.request-template-help { display: block; margin-top: 6px; color: #77828d; font-size: 9px; line-height: 1.5; }
+.request-template-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 12px; border-top: 1px solid #252b33; }
+.request-template-delete { color: #dc9b8e; border-color: #57332e; background: #201513; }
+.request-template-delete:hover:not(:disabled) { color: #ffc2b3; border-color: #8a5148; }
+.request-template-actions button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 800px) {
+  .request-template-layout { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .request-templates { padding: 18px 14px; }
+  .request-template-heading { display: block; }
+  .request-template-toolbar { justify-content: flex-start; margin-top: 13px; }
+  .request-template-layout { grid-template-columns: 1fr; }
+  .request-template-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .request-template-actions { align-items: flex-start; }
+  .request-template-primary-actions { justify-content: flex-start; }
+}
 @media (max-width: 800px) {
   .template-layout { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
   .template-run-settings { grid-template-columns: 1fr; }
