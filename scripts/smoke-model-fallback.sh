@@ -158,6 +158,11 @@ import json
 import sys
 from pathlib import Path
 
+def latency_ms(attempt):
+    latency = attempt.get("latency_ms")
+    assert type(latency) is int and latency >= 0, attempt
+    return latency
+
 preferred_response, fallback_response, direct_response, history = (
     json.loads(Path(path).read_text()) for path in sys.argv[1:5]
 )
@@ -187,23 +192,26 @@ preferred = next(row for row in rows if row["content"] == preferred_content)
 fallback = next(row for row in rows if row["content"] == fallback_content)
 assert preferred["provider"] == "preferred-provider" and preferred["model"] == "preferred", preferred
 assert preferred["fallback"] is False and preferred["status_code"] == 200, preferred
+preferred_latency = latency_ms(preferred["attempts"][0])
 assert preferred["attempts"] == [{
     "model": "preferred", "provider": "preferred-provider", "upstream_model": "demo-preferred",
-    "status_code": 200, "outcome": "completed",
+    "status_code": 200, "outcome": "completed", "latency_ms": preferred_latency,
 }], preferred
 assert fallback["provider"] == "backup-provider" and fallback["model"] == "backup", fallback
 assert fallback["fallback"] is True and fallback["status_code"] == 200, fallback
 assert fallback.get("fallback_reason"), fallback
+fallback_latencies = [latency_ms(attempt) for attempt in fallback["attempts"]]
 assert fallback["attempts"] == [
-    {"model": "preferred", "provider": "preferred-provider", "upstream_model": "demo-preferred", "status_code": 503, "outcome": "failed", "reason": "上游返回 HTTP 503"},
-    {"model": "backup", "provider": "backup-provider", "upstream_model": "demo-backup", "status_code": 200, "outcome": "completed"},
+    {"model": "preferred", "provider": "preferred-provider", "upstream_model": "demo-preferred", "status_code": 503, "outcome": "failed", "reason": "上游返回 HTTP 503", "latency_ms": fallback_latencies[0]},
+    {"model": "backup", "provider": "backup-provider", "upstream_model": "demo-backup", "status_code": 200, "outcome": "completed", "latency_ms": fallback_latencies[1]},
 ], fallback
 direct = next(row for row in history["requests"] if row.get("requested_model") == "direct")
 assert direct["provider"] == "preferred-provider" and direct["model"] == "direct", direct
 assert direct["fallback"] is False and direct["status_code"] == 200, direct
+direct_latency = latency_ms(direct["attempts"][0])
 assert direct["attempts"] == [{
     "model": "direct", "provider": "preferred-provider", "upstream_model": "demo-direct",
-    "status_code": 200, "outcome": "completed",
+    "status_code": 200, "outcome": "completed", "latency_ms": direct_latency,
 }], direct
 print("HTTP 冒烟通过：正常请求与无备用模型均直达主模型；首选返回 503 后按顺序尝试备用并成功响应")
 PY

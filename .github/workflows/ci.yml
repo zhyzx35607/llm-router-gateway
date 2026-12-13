@@ -27,6 +27,7 @@ jobs:
       - name: Check dashboard JavaScript
         run: |
           node --check internal/gateway/web/dashboard.js
+          node --check internal/gateway/web/request-templates.js
           node --check internal/gateway/web/model-compare.js
           node --check internal/gateway/web/provider-latency.js
           node --check internal/gateway/web/usage-trends.js
@@ -51,9 +52,9 @@ jobs:
             python3 -m pip install 'requests>=2,<3'
           fi
           bash scripts/smoke-request-curl.sh
-      - name: Install Playwright for template cURL smoke
+      - name: Install Playwright for browser smoke tests
         run: |
-          if python3 -B -c 'from pathlib import Path; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); ok=Path(p.chromium.executable_path).is_file(); p.stop(); raise SystemExit(0 if ok else 1)' 2>/dev/null; then
+          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
             echo "Playwright Chromium is already available."
           else
             python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
@@ -67,6 +68,24 @@ jobs:
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
           bash scripts/smoke_template_curl.sh
+      - name: Smoke test browser routing journey
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export ROUTE_JOURNEY_ARTIFACT_DIR="$RUNNER_TEMP/routing-journey-artifacts"
+          bash scripts/smoke_route_journey.sh
+          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
+          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
+          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-journey-browser-smoke
+          path: |
+            ${{ runner.temp }}/routing-journey-artifacts/direct.png
+            ${{ runner.temp }}/routing-journey-artifacts/fallback.png
+            ${{ runner.temp }}/routing-journey-artifacts/failed-route.png
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh

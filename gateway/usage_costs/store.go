@@ -9,12 +9,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_journey"
 )
 
 // Usage keeps absent upstream token fields absent. CachedInputTokens is a
@@ -40,6 +42,8 @@ type Record struct {
 	KeyID            string `json:"key_id,omitempty"`
 	Status           string `json:"status,omitempty"`
 	StatusCode       int    `json:"status_code,omitempty"`
+
+	Attempts []route_journey.Attempt `json:"attempts,omitempty"`
 }
 
 // Price rates are USD per 1,000 tokens. A missing cached rate uses the input
@@ -256,6 +260,9 @@ func legacyKeyID(id string) string {
 }
 
 func mergeRecord(current, update Record) Record {
+	if len(update.Attempts) == 0 {
+		update.Attempts = slices.Clone(current.Attempts)
+	}
 	if strings.TrimSpace(update.Project) == "" {
 		update.Project = current.Project
 	}
@@ -435,8 +442,8 @@ func (s *Store) Summary(from, to string) ([]DailyModel, error) {
 	return result, nil
 }
 
-// Requests returns individual records in an inclusive UTC date range. Empty
-// date bounds and model select all values. Equal timestamps retain append order.
+// Requests returns billing records without route attempts in an inclusive UTC
+// date range. Empty bounds and model select all values. Ties retain append order.
 func (s *Store) Requests(from, to, model string) ([]RequestDetail, error) {
 	start, err := parseDate(from)
 	if err != nil {
@@ -452,8 +459,9 @@ func (s *Store) Requests(from, to, model string) ([]RequestDetail, error) {
 
 	s.mu.RLock()
 	records := make([]Record, len(s.records))
-	for i := range s.records {
-		records[i] = cloneRecord(s.records[i])
+	for index, record := range s.records {
+		record.Attempts = nil
+		records[index] = cloneRecord(record)
 	}
 	prices := make(map[string]Price, len(s.prices))
 	for key, price := range s.prices {
@@ -661,6 +669,7 @@ func cloneRecord(record Record) Record {
 	record.LatencyMS = cloneInt64(record.LatencyMS)
 	record.FirstTokenMS = cloneInt64(record.FirstTokenMS)
 	record.OutputDurationMS = cloneInt64(record.OutputDurationMS)
+	record.Attempts = slices.Clone(record.Attempts)
 	if record.Usage != nil {
 		usage := *record.Usage
 		usage.InputTokens = cloneInt64(usage.InputTokens)

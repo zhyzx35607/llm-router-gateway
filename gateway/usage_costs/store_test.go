@@ -2,12 +2,16 @@ package usage_costs
 
 import (
 	"bytes"
+	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/key_usage"
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_journey"
 )
 
 func TestPersistentSummaryRepricesHistoryAndExportsUnknownUsage(t *testing.T) {
@@ -102,8 +106,8 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	if len(first) != 2 || first[0].Project != "平台A" || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].FirstTokenMS == nil || *first[0].FirstTokenMS != 11 || first[0].OutputDurationMS == nil || *first[0].OutputDurationMS != 21 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
 		t.Fatalf("restored record = %#v", first)
 	}
-	if first[1].ID != "request-unknown" || first[1].OutputDurationMS != nil {
-		t.Fatalf("unknown output duration should remain nil, got %#v", first[1])
+	if first[1].ID != "request-unknown" || first[1].OutputDurationMS != nil || first[1].Attempts != nil {
+		t.Fatalf("missing output duration and attempts should remain nil, got %#v", first[1])
 	}
 	*first[0].LatencyMS = 999
 	*first[0].FirstTokenMS = 999
@@ -112,6 +116,127 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	second := store.Snapshot()
 	if *second[0].LatencyMS != 32 || *second[0].FirstTokenMS != 11 || *second[0].OutputDurationMS != 21 || *second[0].Usage.InputTokens != 5 {
 		t.Fatalf("snapshot shares mutable data with store: %#v", second[0])
+	}
+}
+
+func TestAttemptsPersistAcrossReopenAndSurvivePartialUpdates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage-costs.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []route_journey.Attempt{
+		{Model: "primary", Provider: "provider-a", UpstreamModel: "upstream-a", LatencyMS: 17, StatusCode: 503, Outcome: "failed", Reason: "上游返回 HTTP 503"},
+		{Model: "backup", Provider: "provider-b", UpstreamModel: "upstream-b", LatencyMS: 45, StatusCode: 200, Outcome: "completed"},
+	}
+	record := Record{
+		ID: "attempted-request", CreatedAt: "2026-12-06T10:00:00Z", Model: "backup",
+		Attempts: slices.Clone(want),
+	}
+	if err := store.Append(record); err != nil {
+		t.Fatal(err)
+	}
+	record.Attempts[0].Model = "mutated-source"
+	if got := store.Snapshot()[0].Attempts; !slices.Equal(got, want) {
+		t.Fatalf("append shares attempt data with caller: %+v", got)
+	}
+	record.Attempts = nil
+	record.Status = "completed"
+	if err := store.Append(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.Requests("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Attempts != nil {
+		t.Fatalf("billing list should omit attempts: %+v", rows)
+	}
+	encodedRows, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encodedRows), `"attempts"`) {
+		t.Fatalf("billing JSON should omit attempts: %s", encodedRows)
+	}
+	records := store.Snapshot()
+	if len(records) != 1 || records[0].Status != "completed" || !slices.Equal(records[0].Attempts, want) {
+		t.Fatalf("reopened attempts were lost or changed by a partial update: %+v", records)
+	}
+	records[0].Attempts[0].Model = "mutated-snapshot"
+	detail, found := store.RequestByID(record.ID)
+	if !found || !slices.Equal(detail.Attempts, want) {
+		t.Fatalf("request detail missing attempts or affected by snapshot mutation: %+v", detail)
+	}
+	var exported bytes.Buffer
+	if err := WriteRequestCSV(&exported, []RequestDetail{detail}); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"upstream-a", "upstream-b", "上游返回 HTTP 503"} {
+		if strings.Contains(string(encodedRows), marker) || strings.Contains(exported.String(), marker) {
+			t.Fatalf("billing JSON or CSV contains route attempt data %q", marker)
+		}
+	}
+	detail.Attempts[0].Model = "mutated-detail"
+	if got := store.Snapshot()[0].Attempts; !slices.Equal(got, want) {
+		t.Fatalf("request detail shares attempt data with store: %+v", got)
+	}
+}
+
+func TestLegacyRecordsWithoutAttemptsRemainAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage-costs.json")
+	legacy := `{"id":"legacy-request","created_at":"2026-12-06T10:00:00Z","model":"backup","provider":"provider-b","status":"completed","status_code":200,"latency_ms":99,"usage":{"input_tokens":10,"output_tokens":5}}` + "\n"
+	if err := os.WriteFile(recordsPath(path), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if records := store.Snapshot(); len(records) != 1 || records[0].Attempts != nil {
+		t.Fatalf("legacy snapshot must not invent attempts: %+v", records)
+	}
+	detail, found := store.RequestByID("legacy-request")
+	if !found || detail.Attempts != nil {
+		t.Fatalf("legacy detail must not invent attempts: %+v", detail)
+	}
+	encoded, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"attempts"`) {
+		t.Fatalf("legacy detail must omit attempts: %s", encoded)
+	}
+	if err := store.Append(detail.Record); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if detail, found := store.RequestByID("legacy-request"); !found || detail.Attempts != nil {
+		t.Fatalf("reopened legacy detail must not invent attempts: %+v", detail)
+	}
+	persisted, err := os.ReadFile(recordsPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(persisted), `"attempts"`) {
+		t.Fatalf("legacy persistence must omit attempts: %s", persisted)
 	}
 }
 

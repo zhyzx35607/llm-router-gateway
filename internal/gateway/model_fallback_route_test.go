@@ -7,9 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
 type fallbackRoundTripper func(*http.Request) (*http.Response, error)
@@ -78,13 +82,18 @@ func TestConfiguredModelFallbackRetriesTransportFailure(t *testing.T) {
 	if request.RequestedModel != "preferred" || request.Model != "backup" || request.Provider != "backup-provider" || !request.Fallback || request.FallbackReason != "上游网络请求失败" || request.Content != "backup response" {
 		t.Fatalf("fallback request record = %+v", request)
 	}
+	if len(request.Attempts) != 2 || request.Attempts[0].StatusCode != 0 || request.Attempts[0].Outcome != "failed" || request.Attempts[0].Reason != "上游网络请求失败" {
+		t.Fatalf("transport failure attempts = %+v", request.Attempts)
+	}
 }
 
 func TestConfiguredModelFallbackRetriesStreamReadFailureBeforeResponse(t *testing.T) {
+	const preferredDelay, backupDelay = 20 * time.Millisecond, 10 * time.Millisecond
 	preferred := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
+		time.Sleep(preferredDelay)
 		panic(http.ErrAbortHandler)
 	}))
 	defer preferred.Close()
@@ -104,11 +113,20 @@ func TestConfiguredModelFallbackRetriesStreamReadFailureBeforeResponse(t *testin
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"backup stream\"}}]}\n\ndata: [DONE]\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"backup stream\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(backupDelay)
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer backup.Close()
 
-	gateway := httptest.NewServer(New(Config{Providers: []Provider{
+	path := filepath.Join(t.TempDir(), "prices.json")
+	store, err := usage_costs.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	gateway := httptest.NewServer(New(Config{UsageCostsStore: store, Providers: []Provider{
 		{Name: "preferred-provider", BaseURL: preferred.URL + "/v1", Models: []ModelConfig{{Alias: "preferred", Model: "preferred-model", FallbackModels: []string{"backup"}}}},
 		{Name: "backup-provider", BaseURL: backup.URL + "/v1", Models: []ModelConfig{{Alias: "backup", Model: "backup-model"}}},
 	}}))
@@ -144,6 +162,47 @@ func TestConfiguredModelFallbackRetriesStreamReadFailureBeforeResponse(t *testin
 	request := history.Requests[0]
 	if request.RequestedModel != "preferred" || request.Model != "backup" || request.Provider != "backup-provider" || !request.Fallback || request.FallbackReason != "上游响应读取失败" || request.Content != "backup stream" {
 		t.Fatalf("fallback request record = %+v", request)
+	}
+	if len(request.Attempts) != 2 {
+		t.Fatalf("stream attempts = %+v", request.Attempts)
+	}
+	first, second := request.Attempts[0], request.Attempts[1]
+	if first.Model != "preferred" || first.Provider != "preferred-provider" || first.UpstreamModel != "preferred-model" ||
+		first.StatusCode != http.StatusOK || first.Outcome != "failed" || first.Reason != "上游响应读取失败" {
+		t.Fatalf("failed stream attempt = %+v", first)
+	}
+	if second.Model != "backup" || second.Provider != "backup-provider" || second.UpstreamModel != "backup-model" ||
+		second.StatusCode != http.StatusOK || second.Outcome != "completed" || second.Reason != "" {
+		t.Fatalf("successful stream attempt = %+v", second)
+	}
+	if first.LatencyMS < preferredDelay.Milliseconds() || second.LatencyMS < backupDelay.Milliseconds() || first.LatencyMS+second.LatencyMS > request.LatencyMS {
+		t.Fatalf("attempt latencies = %dms + %dms, request = %dms", first.LatencyMS, second.LatencyMS, request.LatencyMS)
+	}
+
+	gateway.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := usage_costs.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	restarted := New(Config{UsageCostsStore: reopened})
+	result := httptest.NewRecorder()
+	restarted.ServeHTTP(result, httptest.NewRequest(http.MethodGet, "/api/requests/"+request.ID, nil))
+	if result.Code != http.StatusOK {
+		t.Fatalf("request detail after restart: %d %s", result.Code, result.Body)
+	}
+	var detail struct {
+		Request RequestRecord `json:"request"`
+	}
+	if err := json.NewDecoder(result.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	restored := detail.Request
+	if restored.ID != request.ID || !restored.Fallback || restored.FallbackReason != first.Reason || restored.UpstreamModel != second.UpstreamModel || !slices.Equal(restored.Attempts, request.Attempts) {
+		t.Fatalf("request detail after restart = %+v", restored)
 	}
 }
 
