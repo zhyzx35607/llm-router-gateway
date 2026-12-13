@@ -2,6 +2,8 @@
 
 这是一个轻量级 OpenAI 兼容模型网关。应用只需连接一个接口，即可调用已配置的模型；仪表盘提供请求记录、模型路由、对话工作区，以及按 API 客户端、日期和模型查看调用用量与估算费用。
 
+首次体验可以[手动查看路由经过](#本地运行示例)，也可以[用浏览器自动验收](#路由经过浏览器验收)。两种方式都不需要 API 密钥，也不用下载模型。
+
 ## 功能
 
 - 通过 `POST /v1/chat/completions` 调用多个上游模型，支持路由策略及按模型配置的有序故障切换。
@@ -134,27 +136,49 @@ curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
   -d '{"model":"preferred","router_profile":"fallback-check"}'
 ```
 
-真实请求成功后，响应头 `X-LLM-Router-Requested-Model`、`X-LLM-Router-Model` 和 `X-LLM-Router-Fallback` 分别表示请求别名、最终响应模型和是否发生切换。请求详情中的“模型尝试顺序”会列出实际调用的模型、服务商和结果；切换后的记录以最终成功模型作为 `model`、`provider` 和 `upstream_model`，并通过 `fallback_reason` 记录切换原因。普通直接模型别名请求若带有 `X-Router-Provider`，网关会固定到指定服务商并跳过备用模型；要验证自动切换，请求中不要设置此请求头。
+真实请求成功后，响应头 `X-LLM-Router-Requested-Model`、`X-LLM-Router-Model` 和 `X-LLM-Router-Fallback` 分别表示请求别名、最终响应模型和是否发生切换。请求详情中的“路由经过”按实际调用顺序列出模型、服务商和结果；切换后的记录以最终成功模型作为 `model`、`provider` 和 `upstream_model`，并通过 `fallback_reason` 记录切换原因。普通直接模型别名请求若带有 `X-Router-Provider`，网关会固定到指定服务商并跳过备用模型；要验证自动切换，请求中不要设置此请求头。
 
 ### 本地运行示例
 
-无需 API 密钥即可验证首选模型成功和失败后的自动切换。打开三个终端，在前两个终端分别启动本地兼容上游：
+准备 Go 1.22 或更新版本和 Python 3，无需 API 密钥。在仓库根目录打开三个终端，在前两个终端分别启动本地 HTTP 上游：
 
 ```sh
 python3 examples/model_fallback/provider.py --name 首选模型 --port 9011 --fail-if 触发备用
 ```
 
 ```sh
-python3 examples/model_fallback/provider.py --name 备用模型 --port 9012
+python3 examples/model_fallback/provider.py --name 备用模型 --port 9012 --fail-if 全部失败
 ```
 
-第三个终端启动示例配置：
+在第三个终端用临时配置启动网关，仅监听本机。按 `Ctrl+C` 停止网关后，临时配置、模板和请求记录会一并清理，不会改动仓库里的示例：
 
 ```sh
-go run ./cmd/llm-router --config examples/model_fallback/config.yaml
+(
+  set -e
+  demo_dir="$(mktemp -d)"
+  trap 'rm -rf "$demo_dir"' EXIT
+  sed 's/address: ":8080"/address: "127.0.0.1:8080"/' examples/model_fallback/config.yaml > "$demo_dir/config.yaml"
+  go run ./cmd/llm-router --config "$demo_dir/config.yaml"
+)
 ```
 
-首选服务正常时，请求返回“首选模型 已处理模型 demo-preferred”：
+打开仪表盘的[请求模板](http://127.0.0.1:8080/#request-templates)，点击“新建模板”，填写“模板名称”，把“请求 JSON”替换为：
+
+```json
+{"model":"preferred","messages":[{"role":"user","content":"正常请求"}]}
+```
+
+点击“保存模板”→“载入到请求重放”→“发送请求”。在重放区修改“提示词”即可再次发送。查看结果中的“路由经过”，再到[最近请求](http://127.0.0.1:8080/#requests)展开对应行的详情，按同一请求 ID 核对调用顺序：
+
+| 提示词 | 实际调用顺序与结果 |
+| --- | --- |
+| `正常请求` | 直接成功：仅调用 `preferred`（`demo-preferred`）。 |
+| `触发备用` | 切换后成功：`preferred` 返回 503，改由 `backup`（`demo-backup`）回答。 |
+| `触发备用 全部失败` | 全部失败：`preferred`、`backup` 依次返回 503，没有成功模型。 |
+
+未保存尝试明细的旧记录会提示无明细，不能据此判断首选模型直接成功。
+
+也可用 cURL 验证。首选服务正常时，请求返回“首选模型 已处理模型 demo-preferred”：
 
 ```sh
 curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
@@ -170,13 +194,36 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"preferred","messages":[{"role":"user","content":"请触发备用"}]}'
 ```
 
-在仪表盘的请求记录中打开第二次请求，可查看首选模型、切换结果、实际使用的备用模型和最终响应。示例上游仅用于本地演示；生产配置请改为你已开通的 OpenAI 兼容服务商地址与密钥。
+在“最近请求”中打开第二次请求，可查看首选模型、切换结果、实际使用的备用模型和最终响应。演示结束后在三个终端分别按 `Ctrl+C` 停止服务。示例上游仅用于本地演示；生产配置请改为你已开通的 OpenAI 兼容服务商地址与密钥。
 
 也可以运行一键端到端冒烟验收。脚本会启动两个本地可控模型端点和真实网关进程，保存备用顺序、重启网关确认配置持久化，预览路由，并验证首选模型返回 503 后由备用模型成功响应；同时检查未配置备用模型的请求仍直达首选模型：
 
 ```sh
 bash scripts/smoke-model-fallback.sh
 ```
+
+### 路由经过浏览器验收
+
+需要 Bash、Go 1.22 或更新版本、Python 3、Python Playwright 和 Chromium。已有可用的 Playwright Chromium 时，在仓库根目录直接运行，无需重新安装，也不必先启动上面的演示服务：
+
+```sh
+bash scripts/smoke_route_journey.sh
+```
+
+若缺少 Playwright，先在临时目录创建虚拟环境（需要 `venv` 和 `pip`，以下以 Linux 为例）：
+
+```sh
+pw_dir="$(mktemp -d)"
+python3 -m venv "$pw_dir/venv"
+. "$pw_dir/venv/bin/activate"
+python3 -m pip install playwright
+```
+
+仅在缺少匹配的浏览器时运行 `python3 -m playwright install chromium`，然后在同一终端运行 `bash scripts/smoke_route_journey.sh`。CI 也优先复用能启动的 Chromium。
+
+脚本用临时配置启动两个本地 HTTP 上游和真实网关，无需 API 密钥。Playwright 在 Chromium 中保存请求模板、载入到请求重放并发送，按请求 ID 对照直接成功和切换后成功的重放结果与历史详情；另检查全部失败的历史详情及旧记录的“未记录”提示。
+
+脚本将“路由经过”的三张截图保存在临时目录并打印路径：`direct.png`（直接成功）、`fallback.png`（切换后成功）、`failed-route.png`（全部失败）。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录。CI 将三张截图上传为 `routing-journey-browser-smoke`。
 
 ## 安装与一键启动
 
@@ -824,7 +871,7 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-以下检查与 `.github/workflows/ci.yml` 一致，包含格式、Go 测试、前端语法和本地冒烟验收：
+以下检查与 `.github/workflows/ci.yml` 一致。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -835,6 +882,7 @@ fi
 go vet ./...
 go test ./...
 node --check internal/gateway/web/dashboard.js
+node --check internal/gateway/web/request-templates.js
 node --check internal/gateway/web/model-compare.js
 node --check internal/gateway/web/provider-latency.js
 node --check internal/gateway/web/usage-trends.js
@@ -851,16 +899,23 @@ bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
 bash scripts/smoke-request-preview.sh
 bash scripts/smoke-request-templates.sh
-if ! python3 -Es -c 'import requests' 2>/dev/null; then
-  request_curl_env="$(mktemp -d)"
-  python3 -m venv "$request_curl_env"
-  . "$request_curl_env/bin/activate"
-  python3 -m pip install 'requests>=2,<3'
-fi
-bash scripts/smoke-request-curl.sh
+(
+  set -e
+  if ! python3 -Es -c 'import requests' 2>/dev/null; then
+    requests_dir="$(mktemp -d)"
+    trap 'rm -rf "$requests_dir"' EXIT
+    python3 -m venv "$requests_dir/venv"
+    . "$requests_dir/venv/bin/activate"
+    python3 -m pip install 'requests>=2,<3'
+  fi
+  bash scripts/smoke-request-curl.sh
+)
+bash scripts/smoke_template_curl.sh
+bash scripts/smoke_route_journey.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
+bash scripts/smoke_usage_insights.sh
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
@@ -868,7 +923,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 依赖 Python `requests`；上面的命令在当前 Python 环境没有该依赖时创建虚拟环境并安装 `requests>=2,<3`。请求重放冒烟脚本会启动真实网关进程，并通过 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置的真实上游发送请求，再用浏览器从历史记录恢复、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。该冒烟会产生真实上游调用。账单和调用趋势验收脚本会启动真实网关进程及本地 OpenAI 兼容测试上游，分别发送普通、流式或趋势测试请求，并检查用量汇总、耗时与令牌趋势以及 CSV 导出；它们验证网关记录和管理页面 API，不代替真实模型验收。要使用真实模型验证独立用量页面，请先启动本机 Ollama 并准备至少一个模型，再运行。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。`smoke_template_curl.sh` 和 `smoke_route_journey.sh` 共用 Playwright 和 Chromium。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 

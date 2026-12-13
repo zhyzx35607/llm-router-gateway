@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_journey"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
@@ -171,6 +172,9 @@ func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	if err := json.Unmarshal(jsonResponse.Body.Bytes(), &encoded); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(jsonResponse.Body.String(), `"attempts"`) || strings.Contains(jsonResponse.Body.String(), "upstream-alpha") || strings.Contains(jsonResponse.Body.String(), "上游响应读取失败") {
+		t.Fatalf("JSON response should omit route attempts: %q", jsonResponse.Body.String())
+	}
 	if _, ok := encoded["summary"].(map[string]any)["average_latency_ms"]; !ok {
 		t.Fatal("summary must include average_latency_ms")
 	}
@@ -195,6 +199,11 @@ func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	markdownResponse := serve(handler, "/dashboard/api/usage-insights/export.md?"+query.Encode())
 	if markdownResponse.Code != 200 || !strings.Contains(markdownResponse.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(markdownResponse.Body.String(), "平均首 Token 延迟：30.00 ms") || !strings.Contains(markdownResponse.Body.String(), "首 Token 等待（毫秒）") || !strings.Contains(markdownResponse.Body.String(), "首字后输出耗时（毫秒）") || !strings.Contains(markdownResponse.Body.String(), "fail-explicit") || !strings.Contains(markdownResponse.Body.String(), "| fail-explicit | 2026-12-10T02:00:00Z | alpha | proxy-x | failure | 200 | 30 | 30 | 0 |") || strings.Contains(markdownResponse.Body.String(), "fail-http") {
 		t.Fatalf("Markdown export did not match filter: %d %q", markdownResponse.Code, markdownResponse.Body.String())
+	}
+	for _, body := range []string{csvResponse.Body.String(), markdownResponse.Body.String()} {
+		if strings.Contains(body, "upstream-alpha") || strings.Contains(body, "上游响应读取失败") {
+			t.Fatalf("export should omit route attempts: %q", body)
+		}
 	}
 }
 
@@ -241,7 +250,14 @@ func testStore(t *testing.T) *usage_costs.Store {
 	outputDurationFailure := int64(0)
 	for _, record := range []usage_costs.Record{
 		{ID: "success", CreatedAt: "2026-12-10T01:00:00Z", Model: "alpha", Status: "completed", StatusCode: 200, LatencyMS: &latencySuccess, FirstTokenMS: &firstTokenSuccess},
-		{ID: "fail-explicit", CreatedAt: "2026-12-10T02:00:00Z", Model: "alpha", Provider: "proxy-x", Status: "failed", StatusCode: 200, LatencyMS: &latencyFailure, FirstTokenMS: &firstTokenFailure, OutputDurationMS: &outputDurationFailure},
+		{
+			ID: "fail-explicit", CreatedAt: "2026-12-10T02:00:00Z", Model: "alpha", Provider: "proxy-x",
+			Status: "failed", StatusCode: 200, LatencyMS: &latencyFailure, FirstTokenMS: &firstTokenFailure, OutputDurationMS: &outputDurationFailure,
+			Attempts: []route_journey.Attempt{{
+				Model: "alpha", Provider: "proxy-x", UpstreamModel: "upstream-alpha",
+				LatencyMS: 27, StatusCode: 200, Outcome: "failed", Reason: "上游响应读取失败",
+			}},
+		},
 		{ID: "fail-http", CreatedAt: "2026-12-10T03:00:00Z", Model: "alpha", Provider: "other", Status: "completed", StatusCode: 502, FirstTokenMS: &firstTokenNegative},
 		{ID: "beta-success", CreatedAt: "2026-12-10T04:00:00Z", Model: "beta", StatusCode: 204},
 		{ID: "outside-utc-day", CreatedAt: "2026-12-10T00:30:00+02:00", Model: "alpha", StatusCode: 200},

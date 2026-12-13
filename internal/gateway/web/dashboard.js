@@ -129,6 +129,7 @@ const requestTemplateCurl = document.querySelector('#request-template-curl');
 const requestTemplateCurlText = document.querySelector('#request-template-curl-text');
 const requestTemplateCurlStatus = document.querySelector('#request-template-curl-status');
 const requestTemplateCopyCurl = document.querySelector('#request-template-copy-curl');
+const requestTemplateReplay = document.querySelector('#request-template-replay');
 const conversationModel = document.querySelector('#conversation-model');
 const conversationTitle = document.querySelector('#conversation-title');
 const systemInstruction = document.querySelector('#system-instruction');
@@ -270,6 +271,7 @@ let requestsCache = [];
 let linkedRequestLookupStarted = false;
 let linkedRequestFocused = false;
 const requestReplayStates = new Map();
+let requestTemplateReplayState = null;
 let providerHealth = null;
 let savedConversations = [];
 let activeConversation = null;
@@ -2631,27 +2633,58 @@ const replayNumberFields = [
 ];
 const replaySimpleFields = [...replayNumberFields.map(([name]) => name), 'stop', 'stream'];
 
+function createReplayState() {
+  return {
+    opened: false,
+    loading: false,
+    busy: false,
+    status: '',
+    error: false,
+    originalPayload: null,
+    draft: null,
+    result: null,
+    newRecord: null,
+    replayCurlController: null,
+    replayCurlVersion: 0,
+    replayCurlCommand: '',
+    replayCurlStatus: '',
+    replayCurlError: false,
+    replayCurlGenerating: false,
+  };
+}
+
 function replayState(request) {
-  if (!requestReplayStates.has(request.id)) {
-    requestReplayStates.set(request.id, {
-      opened: false,
-      loading: false,
-      busy: false,
-      status: '',
-      error: false,
-      originalPayload: null,
-      draft: null,
-      result: null,
-      newRecord: null,
-      replayCurlController: null,
-      replayCurlVersion: 0,
-      replayCurlCommand: '',
-      replayCurlStatus: '',
-      replayCurlError: false,
-      replayCurlGenerating: false,
-    });
-  }
+  if (!requestReplayStates.has(request.id)) requestReplayStates.set(request.id, createReplayState());
   return requestReplayStates.get(request.id);
+}
+
+function loadTemplateReplay(payload) {
+  if (requestTemplateReplayState) invalidateReplayCurl(requestTemplateReplayState);
+  requestTemplateReplayState = payload ? createReplayState() : null;
+  if (requestTemplateReplayState) {
+    initializeReplayDraft(requestTemplateReplayState, payload);
+    requestTemplateReplayState.opened = true;
+  }
+  renderTemplateReplay();
+}
+
+function renderTemplateReplay() {
+  const state = requestTemplateReplayState;
+  requestTemplateReplay.replaceChildren();
+  requestTemplateReplay.hidden = !state?.opened;
+  if (!state?.opened) return;
+  requestTemplateReplay.append(element('h3', '', '请求重放'));
+  requestTemplateReplay.append(createReplayEditor('template', state));
+  if (state.newRecord) requestTemplateReplay.append(createRouteJourney(state.newRecord));
+  if (state.result) {
+    requestTemplateReplay.append(element('div', 'request-detail-label', '响应内容'));
+    requestTemplateReplay.append(element('p', 'request-detail-content', state.result.content || '模型未返回文本内容。'));
+  }
+}
+
+function renderReplayState(state) {
+  if (state === requestTemplateReplayState) renderTemplateReplay();
+  else renderRequests(requestsCache);
 }
 
 function invalidateReplayCurl(state) {
@@ -2849,7 +2882,7 @@ function createReplayEditor(id, state) {
   close.disabled = state.busy;
   close.addEventListener('click', () => {
     state.opened = false;
-    renderRequests(requestsCache);
+    renderReplayState(state);
   });
   actions.append(status, send, close);
   form.append(actions);
@@ -2985,7 +3018,7 @@ async function sendReplayRequest(event, id, state) {
   } catch (error) {
     state.status = error.message;
     state.error = true;
-    renderRequests(requestsCache);
+    renderReplayState(state);
     return;
   }
   const originalModel = typeof state.originalPayload.model === 'string' ? state.originalPayload.model : '';
@@ -2994,11 +3027,14 @@ async function sendReplayRequest(event, id, state) {
     : '';
   delete body.router_provider;
   const started = performance.now();
+  let requestID = '';
   invalidateReplayCurl(state);
   state.busy = true;
+  state.result = null;
+  state.newRecord = null;
   state.status = '正在通过网关发送请求…';
   state.error = false;
-  renderRequests(requestsCache);
+  renderReplayState(state);
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
@@ -3009,30 +3045,27 @@ async function sendReplayRequest(event, id, state) {
       },
       body: JSON.stringify(body),
     });
-    const requestID = result.headers.get('X-LLM-Router-Request-ID');
+    requestID = result.headers.get('X-LLM-Router-Request-ID');
     const replayed = await replayResponse(result, body.stream);
     state.result = { ...replayed, latencyMs: performance.now() - started, submittedModel: body.model, request: body };
-    state.newRecord = null;
+    state.status = '请求完成，新记录已写入请求历史。';
+    state.error = false;
+  } catch (error) {
+    state.status = error.message || '无法完成此请求。';
+    state.error = true;
+  } finally {
     if (requestID) {
       try {
         const detail = await fetch(`/api/requests/${encodeURIComponent(requestID)}`, { headers: { Accept: 'application/json' } });
         if (detail.ok) state.newRecord = (await detail.json()).request || null;
       } catch {
-        // 响应已完成，记录暂时不可用时仍展示本次返回的内容与用量。
+        state.newRecord = null;
       }
     }
-    state.status = '请求完成，新记录已写入请求历史。';
-    state.error = false;
-    state.busy = false;
     const items = await loadRequests();
     state.newRecord ||= items.find((request) => request.id === requestID) || null;
-    renderRequests(items);
-  } catch (error) {
-    state.status = error.message || '无法完成此请求。';
-    state.error = true;
     state.busy = false;
-    renderRequests(requestsCache);
-    await loadRequests();
+    renderReplayState(state);
   }
 }
 
@@ -3053,6 +3086,7 @@ function renderReplayComparison(original, state) {
     if (Number.isFinite(usage?.completion_tokens)) facts.append(element('span', '', `输出 ${usage.completion_tokens.toLocaleString('zh-CN')}`));
     facts.append(element('span', '', `费用 ${formatCost(record?.estimated_cost_usd)}`));
     section.append(facts);
+    if (title === '新请求' && record) section.append(createRouteJourney(record));
     section.append(element('p', 'request-detail-content', content || '模型未返回文本内容。'));
     if (title === '新请求') {
       const replayResult = state.result;
@@ -3156,6 +3190,38 @@ function replayComparisonMarkdown(original, state) {
   ].join('\n');
 }
 
+function createRouteJourney(request) {
+  const journey = element('section', 'route-journey');
+  journey.dataset.requestId = request.id;
+  const attempts = Array.isArray(request.attempts) ? request.attempts : [];
+  const final = attempts[attempts.length - 1];
+  const succeeded = final?.outcome === 'completed';
+  const summary = !attempts.length ? '未记录' : (succeeded ? (attempts.length > 1 ? '切换后成功' : '直接成功') : '全部失败');
+  const heading = element('div', 'route-journey-heading');
+  heading.append(element('h4', '', '路由经过'));
+  heading.append(element('span', `route-journey-summary${attempts.length && !succeeded ? ' failed' : ''}`, summary));
+  journey.append(heading, element('p', 'route-journey-request-id', `请求 ID：${request.id}`));
+  const list = element('ol', 'request-detail-attempts');
+  for (const [index, attempt] of attempts.entries()) {
+    const item = element('li', 'request-detail-attempt route-journey-attempt');
+    item.append(element('span', 'request-detail-attempt-model', `${index + 1}. 模型 ${attempt.model || '—'} · 服务商 ${attempt.provider || '—'} · 实际模型 ${attempt.upstream_model || '—'}`));
+    const code = Number(attempt.status_code);
+    const latency = Number(attempt.latency_ms);
+    const status = code > 0 ? `HTTP ${code}` : '未收到响应';
+    const duration = Number.isFinite(latency) && latency >= 0 ? `${latency} ms` : '耗时未记录';
+    const completed = attempt.outcome === 'completed';
+    item.append(element('span', `request-detail-attempt-result${completed ? '' : ' failed'}`, `${completed ? '成功' : '失败'} · ${status} · ${duration}`));
+    if (attempt.reason) item.append(element('span', 'route-journey-reason', attempt.reason));
+    list.append(item);
+  }
+  journey.append(list);
+  const outcome = !attempts.length
+    ? '旧记录未保存尝试明细，无法判断路由结果。'
+    : (succeeded ? `最终服务商：${final.provider || '—'} · 响应模型：${final.model || '—'}` : '无成功服务商。');
+  journey.append(element('p', 'route-journey-final', outcome));
+  return journey;
+}
+
 function requestDetail(request) {
   const row = element('tr', 'request-detail-row');
   const cell = element('td');
@@ -3184,22 +3250,7 @@ function requestDetail(request) {
   addFact('后续输出耗时', requestOutputDuration(request.output_duration_ms));
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
-  const attempts = Array.isArray(request.attempts) ? request.attempts : [];
-  if (attempts.length) {
-    detail.append(element('div', 'request-detail-label', '模型尝试顺序'));
-    const attemptList = element('ol', 'request-detail-attempts');
-    for (const attempt of attempts) {
-      const item = element('li', 'request-detail-attempt');
-      const model = attempt.model || '未知模型';
-      const provider = attempt.provider ? `（${attempt.provider}）` : '';
-      const code = Number(attempt.status_code);
-      const result = attempt.reason || (Number.isFinite(code) && code > 0 ? `HTTP ${code}` : '未收到响应');
-      item.append(element('span', 'request-detail-attempt-model', `${model}${provider}`));
-      item.append(element('span', `request-detail-attempt-result${attempt.outcome === 'failed' ? ' failed' : ''}`, result));
-      attemptList.append(item);
-    }
-    detail.append(attemptList);
-  }
+  detail.append(createRouteJourney(request));
   const replay = replayState(request);
   detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
