@@ -16,17 +16,120 @@ const (
 
 // Message is one chat-completion message.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string                     `json:"role"`
+	Content          any                        `json:"content"`
+	AdditionalFields map[string]json.RawMessage `json:"-"`
+}
+
+func (message *Message) UnmarshalJSON(data []byte) error {
+	type messageFields Message
+	var decoded messageFields
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		if isMessageField(key) {
+			delete(fields, key)
+		}
+	}
+	if len(fields) == 0 {
+		fields = nil
+	}
+	decoded.AdditionalFields = fields
+	*message = Message(decoded)
+	return nil
+}
+
+func (message Message) MarshalJSON() ([]byte, error) {
+	type messageFields Message
+	data, err := json.Marshal(messageFields(message))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range message.AdditionalFields {
+		if !isMessageField(key) {
+			fields[key] = value
+		}
+	}
+	return json.Marshal(fields)
+}
+
+func isMessageField(key string) bool {
+	switch strings.ToLower(key) {
+	case "role", "content":
+		return true
+	default:
+		return false
+	}
 }
 
 // Request contains the chat-completion fields used by the generated examples.
 type Request struct {
-	Model       string    `json:"model"`
-	Messages    []Message `json:"messages"`
-	Temperature *float64  `json:"temperature,omitempty"`
-	MaxTokens   *int      `json:"max_tokens,omitempty"`
-	Stream      bool      `json:"stream"`
+	Model            string                     `json:"model"`
+	Messages         []Message                  `json:"messages"`
+	Temperature      *float64                   `json:"temperature,omitempty"`
+	MaxTokens        *int                       `json:"max_tokens,omitempty"`
+	Stream           bool                       `json:"stream"`
+	AdditionalFields map[string]json.RawMessage `json:"-"`
+}
+
+func (req *Request) UnmarshalJSON(data []byte) error {
+	type requestFields Request
+	var decoded requestFields
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		if isRequestField(key) {
+			delete(fields, key)
+		}
+	}
+	if len(fields) == 0 {
+		fields = nil
+	}
+	decoded.AdditionalFields = fields
+	*req = Request(decoded)
+	return nil
+}
+
+func (req Request) MarshalJSON() ([]byte, error) {
+	type requestFields Request
+	data, err := json.Marshal(requestFields(req))
+	if err != nil {
+		return nil, err
+	}
+	fields := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range req.AdditionalFields {
+		if !isRequestField(key) {
+			fields[key] = value
+		}
+	}
+	return json.Marshal(fields)
+}
+
+func isRequestField(key string) bool {
+	switch strings.ToLower(key) {
+	case "model", "messages", "temperature", "max_tokens", "stream":
+		return true
+	default:
+		return false
+	}
 }
 
 // Examples contains equivalent requests in three commonly used languages.

@@ -100,6 +100,67 @@ func TestGenerateNonStreamingUsesJSONResponses(t *testing.T) {
 	}
 }
 
+func TestGeneratePreservesAdditionalRequestFields(t *testing.T) {
+	requestJSON := []byte(`{"model":"example","messages":[{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"tool_choice":{"type":"function","function":{"name":"lookup"}},"response_format":{"type":"json_schema","json_schema":{"name":"answer","strict":true}},"vendor_options":{"reasoning_effort":"high","metadata":{"trace":true}}}`)
+	var request Request
+	if err := json.Unmarshal(requestJSON, &request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+
+	examples, err := Generate("https://gateway.example", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(examples.Curl, "--data-raw "+shellQuote(string(wantBody))) {
+		t.Errorf("cURL example dropped additional request fields:\n%s", examples.Curl)
+	}
+	for language, body := range map[string]string{
+		"Python":     decodedStringLiteral(t, examples.Python, "payload = json.loads(", ")"),
+		"JavaScript": decodedStringLiteral(t, examples.JavaScript, "    body: ", ","),
+	} {
+		if body != string(wantBody) {
+			t.Errorf("%s body dropped additional request fields\n got: %s\nwant: %s", language, body, wantBody)
+		}
+	}
+	for _, expected := range []string{
+		`"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`,
+		`"tool_choice":{"type":"function","function":{"name":"lookup"}}`,
+		`"response_format":{"type":"json_schema","json_schema":{"name":"answer","strict":true}}`,
+		`"vendor_options":{"reasoning_effort":"high","metadata":{"trace":true}}`,
+	} {
+		if !strings.Contains(string(wantBody), expected) {
+			t.Errorf("generated request body does not contain preserved field %s: %s", expected, wantBody)
+		}
+	}
+}
+
+func TestGeneratePreservesStructuredMessageContentAndFields(t *testing.T) {
+	requestJSON := []byte(`{"model":"example","messages":[{"role":"user","content":[{"type":"text","text":"你好：'单引号' 和 \"双引号\"\n第二行"},{"type":"image_url","image_url":{"url":"https://example.test/image.png","detail":"high"}}],"name":"caller","tool_call_id":"call-1","metadata":{"source":"dashboard"}}]}`)
+	var request Request
+	if err := json.Unmarshal(requestJSON, &request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+
+	examples, err := Generate("https://gateway.example", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(examples.Curl, "--data-raw "+shellQuote(string(wantBody))) {
+		t.Errorf("cURL example dropped structured content or message fields:\n%s", examples.Curl)
+	}
+	if strings.Contains(string(wantBody), `"Role"`) || strings.Contains(string(wantBody), `"Content"`) {
+		t.Errorf("message field aliases were duplicated: %s", wantBody)
+	}
+}
+
 func TestGenerateRejectsInvalidBaseURLsAndIncompleteRequests(t *testing.T) {
 	request := Request{Model: "example", Messages: []Message{{Role: "user", Content: "hello"}}}
 	for _, baseURL := range []string{

@@ -11,7 +11,7 @@ import (
 func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) {
 	const providerSecret = "configured-provider-secret-do-not-return"
 	g := New(testConfig("http://upstream.invalid", providerSecret))
-	requestBody := `{"model":"local","messages":[{"role":"user","content":"hello"}],"temperature":0,"max_tokens":32,"stream":true}`
+	requestBody := `{"model":"local","messages":[{"role":"user","content":"hello"}],"temperature":0,"max_tokens":32,"stream":true,"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"response_format":{"type":"json_object"},"vendor_options":{"reasoning_effort":"high","metadata":{"trace":true}}}`
 	request := httptest.NewRequest(http.MethodPost, "http://internal:8080/dashboard/api/request-curl", strings.NewReader(requestBody))
 	request.Header.Set("X-Forwarded-Host", "gateway.example")
 	request.Header.Set("X-Forwarded-Proto", "https")
@@ -37,6 +37,9 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 		"https://gateway.example/v1/chat/completions",
 		"GATEWAY_API_KEY", `"model":"local"`, `"temperature":0`,
 		`"max_tokens":32`, `"stream":true`,
+		`"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`,
+		`"response_format":{"type":"json_object"}`,
+		`"vendor_options":{"reasoning_effort":"high","metadata":{"trace":true}}`,
 	} {
 		if !strings.Contains(allExamples, expected) {
 			t.Errorf("generated examples do not contain %q:\n%s", expected, allExamples)
@@ -76,6 +79,9 @@ func TestRequestCurlAPIValidatesChatInput(testingContext *testing.T) {
 		{"system only", `{"model":"local","messages":[{"role":"system","content":"hello"}]}`, http.StatusBadRequest},
 		{"missing content", `{"model":"local","messages":[{"role":"user"}]}`, http.StatusBadRequest},
 		{"blank user message", `{"model":"local","messages":[{"role":"user","content":" \t\n"}]}`, http.StatusBadRequest},
+		{"empty user content parts", `{"model":"local","messages":[{"role":"user","content":[]}]}`, http.StatusBadRequest},
+		{"invalid numeric user content", `{"model":"local","messages":[{"role":"user","content":1}]}`, http.StatusBadRequest},
+		{"valid structured user content", `{"model":"local","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`, http.StatusOK},
 		{"low temperature", `{"model":"local","messages":[` + userMessage + `],"temperature":-0.1}`, http.StatusBadRequest},
 		{"high temperature", `{"model":"local","messages":[` + userMessage + `],"temperature":2.1}`, http.StatusBadRequest},
 		{"zero tokens", `{"model":"local","messages":[` + userMessage + `],"max_tokens":0}`, http.StatusBadRequest},

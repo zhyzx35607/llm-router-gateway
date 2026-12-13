@@ -51,6 +51,22 @@ jobs:
             python3 -m pip install 'requests>=2,<3'
           fi
           bash scripts/smoke-request-curl.sh
+      - name: Install Playwright for template cURL smoke
+        run: |
+          if python3 -B -c 'from pathlib import Path; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); ok=Path(p.chromium.executable_path).is_file(); p.stop(); raise SystemExit(0 if ok else 1)' 2>/dev/null; then
+            echo "Playwright Chromium is already available."
+          else
+            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+            python3 -m pip install playwright
+            python3 -m playwright install --with-deps chromium
+          fi
+      - name: Smoke test generated template cURL
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          bash scripts/smoke_template_curl.sh
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh

@@ -751,19 +751,23 @@ bash scripts/smoke-request-replay.sh
 
 ## 完整请求模板
 
-请求模板保存一份完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。在主仪表盘打开“请求模板”管理区，选择已有模板可查看内容；新建模板时填写名称、说明和请求 JSON，再保存。选择模板后可载入请求编辑区，核对或修改内容后提交；也可以编辑、复制或删除模板。提交会向 `/v1/chat/completions` 发起真实请求，由网关按当前路由及上游配置处理，可能产生服务商费用。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。
-
-也可以从“请求记录”复用历史调用：展开一条请求的详情，使用保存为模板的操作，以该请求的模型、消息和生成参数创建模板，再到“请求模板”中按需编辑或载入。只有网关保存了可重放输入快照的记录才能这样复用；没有快照的记录（例如输入超过 1 MiB）无法创建完整请求模板。
-
-默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
+请求模板用于保存完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。仪表盘的“请求模板”区支持新建、编辑、复制和删除模板，也可将模板载入请求重放编辑器进行检查或修改。选中模板后点击“查看命令”可生成对应的 cURL 命令，再点击“复制 curl”复制。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
 
 ```yaml
 request_templates: data/request-templates.json
 ```
 
+要为已保存的模板生成命令，可在“请求模板”区选中模板并点击“查看命令”，然后点击“复制 curl”。如需生成 cURL、Python 或 JavaScript 示例，或在仪表盘直接试运行请求，则使用主仪表盘的“代码示例”区：选择模型并填写消息，点击“生成示例”；“试运行”会发送请求，切换到 cURL 标签并点击“复制代码”则可复制命令。执行复制的命令前，先设置网关客户端标识：
+
+```sh
+export GATEWAY_API_KEY='local-demo'
+```
+
+执行 cURL 命令会通过网关发送真实请求，可能产生费用。`GATEWAY_API_KEY` 仅用于识别网关客户端和统计用量，不要填入上游服务商密钥。可运行 [`bash scripts/smoke_template_curl.sh`](scripts/smoke_template_curl.sh) 使用本地测试上游验证模板 UI 生成、复制并执行 JSON 与 SSE cURL 命令，同时检查中文、换行、单双引号、请求参数及响应；该脚本依赖 Bash、Go、Python 3、Python Playwright、已安装的 Playwright Chromium 和 `curl`，不调用真实服务商。脚本把配置、浏览器用户数据和 Go 构建缓存放入自动清理的临时目录。CI 会在可用时复用 Playwright Chromium，否则安装后运行该 smoke。代码示例区的生成与执行可通过 [`bash scripts/smoke-request-curl.sh`](scripts/smoke-request-curl.sh) 验证；请求模板的保存、读取和重放 API 可通过 [`bash scripts/smoke-request-templates.sh`](scripts/smoke-request-templates.sh) 验证。这些本地冒烟测试不调用真实服务商。
+
 首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息，带有凭据字段的请求会被拒绝。保存前仍应检查消息和自定义字段，移除个人信息、业务机密及其他不应长期留存或共享的内容。请勿把密钥写进请求 JSON。
 
-载入、编辑和预览模板本身不会调用模型；只有提交请求才会访问真实上游。提交可能产生费用或消耗配额，请先核对目标模型、消息内容、输出长度等参数，并确认当前路由和服务商配置符合预期。
+保存或读取模板本身不会调用模型；通过网关提交其中的请求才会访问真实上游，并可能产生费用或消耗配额。提交前请核对目标模型、消息内容、输出长度等参数，并确认当前路由和服务商配置符合预期。
 
 以下为脱敏后的请求模板 JSON 结构示例：
 

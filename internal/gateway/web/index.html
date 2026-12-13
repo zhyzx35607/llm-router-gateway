@@ -1003,9 +1003,22 @@
               <button id="request-template-delete" class="text-button request-template-delete" type="button" disabled>删除</button>
               <div class="request-template-primary-actions">
                 <button id="request-template-load" class="text-button" type="button" disabled>载入到请求重放</button>
+                <button id="request-template-view-curl" class="text-button" type="button" disabled>查看命令</button>
                 <button id="request-template-save" class="send-button" type="submit"><span>保存模板</span><span aria-hidden="true">✓</span></button>
               </div>
             </div>
+            <section id="request-template-curl" class="request-template-curl template-preview" aria-label="请求 curl 命令" hidden>
+              <div class="request-template-curl-heading template-preview-heading">
+                <h4>请求 curl 命令</h4>
+                <button id="request-template-copy-curl" class="text-button" type="button" disabled>复制 curl</button>
+              </div>
+              <label class="request-template-field" for="request-template-curl-text">
+                <span class="field-label">curl 命令</span>
+                <textarea id="request-template-curl-text" rows="8" spellcheck="false" readonly aria-describedby="request-template-curl-help"></textarea>
+                <span id="request-template-curl-help" class="request-template-help">如果复制失败，可在此文本框中选择命令并手动复制。</span>
+              </label>
+              <p id="request-template-curl-status" class="request-template-status" role="status" aria-live="polite"></p>
+            </section>
           </form>
         </div>
       </section>

@@ -36,7 +36,7 @@ func (g *Gateway) handleRequestCurl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hasUserMessage := slices.ContainsFunc(input.Messages, func(message requestcurl.Message) bool {
-		return message.Role == "user" && strings.TrimSpace(message.Content) != ""
+		return message.Role == "user" && hasRequestMessageContent(message.Content)
 	})
 	if !hasUserMessage {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入用户消息"})
@@ -57,6 +57,19 @@ func (g *Gateway) handleRequestCurl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, examples)
+}
+
+func hasRequestMessageContent(content any) bool {
+	switch value := content.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(value) != ""
+	case []any:
+		return len(value) > 0
+	default:
+		return false
+	}
 }
 
 func (g *Gateway) hasConfiguredModelAlias(alias string) bool {

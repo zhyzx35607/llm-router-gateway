@@ -123,6 +123,12 @@ const requestCurlResponseCode = document.querySelector('#request-curl-response-c
 const requestCurlResponseMeta = document.querySelector('#request-curl-response-meta');
 const requestCurlCopy = document.querySelector('#request-curl-copy');
 const requestCurlTabs = [...document.querySelectorAll('[data-request-curl-language]')];
+const requestTemplateJSON = document.querySelector('#request-template-json');
+const requestTemplateViewCurl = document.querySelector('#request-template-view-curl');
+const requestTemplateCurl = document.querySelector('#request-template-curl');
+const requestTemplateCurlText = document.querySelector('#request-template-curl-text');
+const requestTemplateCurlStatus = document.querySelector('#request-template-curl-status');
+const requestTemplateCopyCurl = document.querySelector('#request-template-copy-curl');
 const conversationModel = document.querySelector('#conversation-model');
 const conversationTitle = document.querySelector('#conversation-title');
 const systemInstruction = document.querySelector('#system-instruction');
@@ -273,6 +279,8 @@ let promptTemplates = [];
 let selectedPromptTemplateID = '';
 let editingPromptTemplateID = '';
 let requestCurlExamples = { curl: '', python: '', javascript: '' };
+let requestTemplateCurlController = null;
+let requestTemplateCurlVersion = 0;
 let requestCurlLanguage = 'curl';
 let requestCurlRequest = null;
 let requestCurlController = null;
@@ -688,6 +696,93 @@ async function copyText(text) {
     input.remove();
     return copied;
   }
+}
+
+async function generateRequestCurlCommand(request, signal) {
+  const result = await fetch('/dashboard/api/request-curl', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!result.ok) throw new Error(await responseError(result, '无法生成 cURL 命令'));
+  const payload = await result.json();
+  if (!payload || typeof payload.curl !== 'string' || !payload.curl) {
+    throw new Error('网关返回的 cURL 命令格式无效。');
+  }
+  return payload.curl;
+}
+
+function invalidateRequestTemplateCurl() {
+  requestTemplateCurlVersion++;
+  requestTemplateCurlController?.abort();
+  requestTemplateCurlController = null;
+  requestTemplateViewCurl.disabled = !requestTemplateJSON.value.trim();
+  requestTemplateCurl.hidden = true;
+  requestTemplateCurlText.value = '';
+  requestTemplateCopyCurl.disabled = true;
+  requestTemplateCurlStatus.textContent = '';
+  requestTemplateCurlStatus.classList.remove('error');
+}
+
+async function viewRequestTemplateCurl() {
+  const version = requestTemplateCurlVersion + 1;
+  invalidateRequestTemplateCurl();
+  requestTemplateCurl.hidden = false;
+  requestTemplateViewCurl.disabled = true;
+  requestTemplateCurlStatus.textContent = '正在生成 cURL 命令…';
+
+  let request;
+  try {
+    request = JSON.parse(requestTemplateJSON.value);
+  } catch {
+    requestTemplateCurlStatus.textContent = '请求内容必须是有效的 JSON。';
+    requestTemplateCurlStatus.classList.add('error');
+    requestTemplateViewCurl.disabled = !requestTemplateJSON.value.trim();
+    return;
+  }
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    requestTemplateCurlStatus.textContent = '请求内容必须是 JSON 对象。';
+    requestTemplateCurlStatus.classList.add('error');
+    requestTemplateViewCurl.disabled = !requestTemplateJSON.value.trim();
+    return;
+  }
+
+  const controller = new AbortController();
+  requestTemplateCurlController = controller;
+  try {
+    const command = await generateRequestCurlCommand(request, controller.signal);
+    if (controller.signal.aborted || version !== requestTemplateCurlVersion) return;
+    requestTemplateCurlText.value = command;
+    requestTemplateCopyCurl.disabled = false;
+    requestTemplateCurlStatus.textContent = 'cURL 命令已生成。';
+  } catch (error) {
+    if (!controller.signal.aborted && version === requestTemplateCurlVersion) {
+      requestTemplateCurlStatus.textContent = error.message || '无法生成 cURL 命令。';
+      requestTemplateCurlStatus.classList.add('error');
+    }
+  } finally {
+    if (version === requestTemplateCurlVersion) {
+      requestTemplateCurlController = null;
+      requestTemplateViewCurl.disabled = !requestTemplateJSON.value.trim();
+    }
+  }
+}
+
+async function copyRequestTemplateCurl() {
+  const command = requestTemplateCurlText.value;
+  const version = requestTemplateCurlVersion;
+  if (!command) return;
+  if (await copyText(command)) {
+    if (version === requestTemplateCurlVersion) requestTemplateCurlStatus.textContent = '已复制 cURL 命令。';
+    return;
+  }
+  if (version !== requestTemplateCurlVersion) return;
+  requestTemplateCurlText.focus();
+  requestTemplateCurlText.select();
+  requestTemplateCurlStatus.textContent = '无法自动复制；命令已选中，可手动复制。';
+  requestTemplateCurlStatus.classList.add('error');
 }
 
 async function copyCurrentRequest() {
@@ -2548,9 +2643,76 @@ function replayState(request) {
       draft: null,
       result: null,
       newRecord: null,
+      replayCurlController: null,
+      replayCurlVersion: 0,
+      replayCurlCommand: '',
+      replayCurlStatus: '',
+      replayCurlError: false,
+      replayCurlGenerating: false,
     });
   }
   return requestReplayStates.get(request.id);
+}
+
+function invalidateReplayCurl(state) {
+  state.replayCurlVersion++;
+  state.replayCurlController?.abort();
+  state.replayCurlController = null;
+  state.replayCurlCommand = '';
+  state.replayCurlStatus = '';
+  state.replayCurlError = false;
+  state.replayCurlGenerating = false;
+}
+
+async function viewReplayCurl(state, replayResult) {
+  if (state.busy || state.result !== replayResult || state.replayCurlCommand) return;
+  state.replayCurlController?.abort();
+  const version = ++state.replayCurlVersion;
+  const controller = new AbortController();
+  state.replayCurlController = controller;
+  state.replayCurlCommand = '';
+  state.replayCurlStatus = '正在生成 cURL 命令…';
+  state.replayCurlError = false;
+  state.replayCurlGenerating = true;
+  try {
+    const command = await generateRequestCurlCommand(replayResult.request, controller.signal);
+    if (controller.signal.aborted || version !== state.replayCurlVersion || state.result !== replayResult) return;
+    state.replayCurlCommand = command;
+    state.replayCurlStatus = 'cURL 命令已生成。';
+  } catch (error) {
+    if (!controller.signal.aborted && version === state.replayCurlVersion && state.result === replayResult) {
+      state.replayCurlStatus = error.message || '无法生成 cURL 命令。';
+      state.replayCurlError = true;
+    }
+  } finally {
+    if (version === state.replayCurlVersion) {
+      state.replayCurlController = null;
+      state.replayCurlGenerating = false;
+      renderRequests(requestsCache);
+    }
+  }
+}
+
+async function copyReplayCurl(state, replayResult, requestID) {
+  const command = state.replayCurlCommand;
+  const version = state.replayCurlVersion;
+  if (!command || state.busy || state.result !== replayResult) return;
+  if (await copyText(command)) {
+    if (version !== state.replayCurlVersion || state.result !== replayResult) return;
+    state.replayCurlStatus = '已复制 cURL 命令。';
+    state.replayCurlError = false;
+  } else {
+    if (version !== state.replayCurlVersion || state.result !== replayResult) return;
+    state.replayCurlStatus = '无法自动复制；命令已选中，可手动复制。';
+    state.replayCurlError = true;
+  }
+  renderRequests(requestsCache);
+  if (state.replayCurlStatus === '无法自动复制；命令已选中，可手动复制。') {
+    const commandInput = [...document.querySelectorAll('[data-replay-curl-request]')]
+      .find((input) => input.dataset.replayCurlRequest === requestID);
+    commandInput?.focus();
+    commandInput?.select();
+  }
 }
 
 function initializeReplayDraft(state, payload) {
@@ -2832,6 +2994,7 @@ async function sendReplayRequest(event, id, state) {
     : '';
   delete body.router_provider;
   const started = performance.now();
+  invalidateReplayCurl(state);
   state.busy = true;
   state.status = '正在通过网关发送请求…';
   state.error = false;
@@ -2891,6 +3054,35 @@ function renderReplayComparison(original, state) {
     facts.append(element('span', '', `费用 ${formatCost(record?.estimated_cost_usd)}`));
     section.append(facts);
     section.append(element('p', 'request-detail-content', content || '模型未返回文本内容。'));
+    if (title === '新请求') {
+      const replayResult = state.result;
+      const curl = element('div', 'request-replay-curl');
+      const curlActions = element('div', 'request-replay-curl-actions');
+      const viewCurl = element('button', 'text-button', state.replayCurlGenerating ? '正在生成…' : '查看 cURL');
+      viewCurl.type = 'button';
+      viewCurl.disabled = state.busy || state.replayCurlGenerating || Boolean(state.replayCurlCommand);
+      viewCurl.addEventListener('click', () => viewReplayCurl(state, replayResult));
+      const copyCurl = element('button', 'text-button', '复制 cURL');
+      copyCurl.type = 'button';
+      copyCurl.disabled = state.busy || !state.replayCurlCommand;
+      copyCurl.addEventListener('click', () => copyReplayCurl(state, replayResult, original.id));
+      curlActions.append(viewCurl, copyCurl);
+      curl.append(curlActions);
+      const command = element('textarea');
+      command.rows = 5;
+      command.readOnly = true;
+      command.spellcheck = false;
+      command.value = state.replayCurlCommand;
+      command.hidden = !state.replayCurlCommand;
+      command.dataset.replayCurlRequest = original.id;
+      command.setAttribute('aria-label', '重放请求 cURL 命令');
+      curl.append(command);
+      const curlStatus = element('p', `request-replay-status${state.replayCurlError ? ' error' : ''}`, state.replayCurlStatus);
+      curlStatus.setAttribute('role', 'status');
+      curlStatus.setAttribute('aria-live', 'polite');
+      curl.append(curlStatus);
+      section.append(curl);
+    }
     return section;
   };
   comparison.append(card('原请求', original.content || '', original, 0));
@@ -5060,6 +5252,9 @@ requestCurlTabs.forEach((tab) => {
 });
 requestCurlCopy.addEventListener('click', copyRequestCurlExample);
 requestCurlRun.addEventListener('click', runRequestCurlExample);
+requestTemplateJSON.addEventListener('input', invalidateRequestTemplateCurl);
+requestTemplateViewCurl.addEventListener('click', viewRequestTemplateCurl);
+requestTemplateCopyCurl.addEventListener('click', copyRequestTemplateCurl);
 healthRefresh.addEventListener('click', checkProviders);
 modelListFavoritesFilter.addEventListener('click', () => {
   showingFavoriteModelsOnly = !showingFavoriteModelsOnly;
