@@ -36,6 +36,7 @@ import (
 	"github.com/zhyzx35607/llm-router-gateway/gateway/provider_latency"
 	requestcostestimator "github.com/zhyzx35607/llm-router-gateway/gateway/request_cost_estimator"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/request_replay"
+	requesttemplates "github.com/zhyzx35607/llm-router-gateway/gateway/request_templates"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
 	routingplayground "github.com/zhyzx35607/llm-router-gateway/gateway/routing_playground"
 	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
@@ -54,6 +55,8 @@ var dashboardFiles embed.FS
 
 var usageBreakdownPage = usagebreakdown.NewHandler()
 var requestCostEstimatorPage = requestcostestimator.NewHandler()
+
+const requestTemplatesAPIPath = "/dashboard/api/request-templates"
 
 type Usage struct {
 	PromptTokens     int  `json:"prompt_tokens,omitempty"`
@@ -173,6 +176,7 @@ type Gateway struct {
 	modelFallbacks     *modelfallback.Store
 	chats              *chat_workspace.Store
 	chatSessions       *chat_sessions.Store
+	requestTemplates   *requesttemplates.Store
 	promptBatches      *prompt_batches.Store
 	promptLibrary      *prompt_library.Store
 	promptTemplates    *prompt_templates.Store
@@ -234,6 +238,10 @@ func New(config Config) *Gateway {
 		config.PromptTemplateStore = prompt_templates.NewMemory()
 		_ = config.PromptTemplateStore.SeedExamples()
 	}
+	if config.RequestTemplatesStore == nil {
+		config.RequestTemplatesStore = requesttemplates.NewMemory()
+	}
+	_ = config.RequestTemplatesStore.SeedExamples(firstConfiguredModelAlias(config.Providers))
 	if config.UsageCostsStore == nil {
 		config.UsageCostsStore = usage_costs.NewMemory()
 	}
@@ -274,6 +282,7 @@ func New(config Config) *Gateway {
 		modelFallbacks:   config.ModelFallbackStore,
 		chats:            config.ChatStore,
 		chatSessions:     config.ChatSessionStore,
+		requestTemplates: config.RequestTemplatesStore,
 		promptBatches:    config.PromptBatchStore,
 		promptLibrary:    config.PromptLibraryStore,
 		promptTemplates:  config.PromptTemplateStore,
@@ -372,6 +381,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelFallbacks(w, r)
 	case r.URL.Path == promptTemplatesPath || strings.HasPrefix(r.URL.Path, promptTemplatesPath+"/"):
 		g.handlePromptTemplates(w, r)
+	case r.URL.Path == requestTemplatesAPIPath || strings.HasPrefix(r.URL.Path, requestTemplatesAPIPath+"/"):
+		g.handleRequestTemplates(w, r)
 	case r.URL.Path == promptLibraryPath || strings.HasPrefix(r.URL.Path, promptLibraryPath+"/"):
 		g.handlePromptLibrary(w, r)
 	case r.URL.Path == "/dashboard/api/chats" || strings.HasPrefix(r.URL.Path, "/dashboard/api/chats/"):
@@ -401,6 +412,118 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.handleDashboard(w, r)
 	}
+}
+
+func (g *Gateway) handleRequestTemplates(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.EscapedPath(), requestTemplatesAPIPath)
+	if path == "" {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, map[string]any{"templates": g.requestTemplates.List()})
+		case http.MethodPost:
+			template, err := decodeRequestTemplate(w, r)
+			if err != nil {
+				writeRequestTemplateDecodeError(w, err)
+				return
+			}
+			created, err := g.requestTemplates.Create(template)
+			if err != nil {
+				writeRequestTemplateStoreError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, created)
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	if !strings.HasPrefix(path, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	encodedID := strings.TrimPrefix(path, "/")
+	if encodedID == "" || strings.Contains(encodedID, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := url.PathUnescape(encodedID)
+	if err != nil || strings.TrimSpace(id) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		template, exists := g.requestTemplates.Get(id)
+		if !exists {
+			writeRequestTemplateNotFound(w)
+			return
+		}
+		writeJSON(w, http.StatusOK, template)
+	case http.MethodPut:
+		template, err := decodeRequestTemplate(w, r)
+		if err != nil {
+			writeRequestTemplateDecodeError(w, err)
+			return
+		}
+		updated, err := g.requestTemplates.Update(id, template)
+		if err != nil {
+			writeRequestTemplateStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+	case http.MethodDelete:
+		if err := g.requestTemplates.Delete(id); err != nil {
+			writeRequestTemplateStoreError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Allow", "GET, PUT, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func decodeRequestTemplate(w http.ResponseWriter, r *http.Request) (requesttemplates.Template, error) {
+	var template requesttemplates.Template
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&template); err != nil {
+		return requesttemplates.Template{}, err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return requesttemplates.Template{}, errors.New("multiple JSON values")
+		}
+		return requesttemplates.Template{}, err
+	}
+	return template, nil
+}
+
+func writeRequestTemplateDecodeError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body is too large"})
+		return
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request template body"})
+}
+
+func writeRequestTemplateNotFound(w http.ResponseWriter) {
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "request template not found"})
+}
+
+func writeRequestTemplateStoreError(w http.ResponseWriter, err error) {
+	if errors.Is(err, requesttemplates.ErrNotFound) {
+		writeRequestTemplateNotFound(w)
+		return
+	}
+	if errors.Is(err, requesttemplates.ErrInvalid) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request template"})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save request template"})
 }
 
 func (g *Gateway) resolveAudioModels(r *http.Request, alias string) ([]audio_transcription.Model, error) {
