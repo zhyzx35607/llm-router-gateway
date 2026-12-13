@@ -137,6 +137,7 @@ type RequestRecord struct {
 	UpstreamModel    string          `json:"upstream_model"`
 	LatencyMS        int64           `json:"latency_ms"`
 	FirstTokenMS     *int64          `json:"first_token_ms,omitempty"`
+	OutputDurationMS *int64          `json:"output_duration_ms,omitempty"`
 	EstimatedCostUSD *float64        `json:"estimated_cost_usd"`
 	Fallback         bool            `json:"fallback"`
 	StatusCode       int             `json:"status_code"`
@@ -1422,6 +1423,7 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 			record.LatencyMS = *stored.LatencyMS
 		}
 		record.FirstTokenMS = stored.FirstTokenMS
+		record.OutputDurationMS = stored.OutputDurationMS
 		if stored.Usage != nil {
 			record.Usage = &Usage{}
 			if stored.Usage.InputTokens != nil {
@@ -2226,6 +2228,7 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 	content := strings.Builder{}
 	var usage *Usage
 	var firstTokenMS *int64
+	var firstContentAt time.Time
 	status := "completed"
 	for {
 		if len(line) > 0 {
@@ -2241,6 +2244,7 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 				if hasContent && firstTokenMS == nil {
 					elapsed := lineReadAt.Sub(started).Milliseconds()
 					firstTokenMS = &elapsed
+					firstContentAt = lineReadAt
 				}
 			}
 		}
@@ -2258,8 +2262,13 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 		last.Outcome = "failed"
 		last.Reason = "上游响应读取失败"
 	}
-	record := g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started))
+	finishedAt := time.Now()
+	record := g.newRecord(route, status, response.StatusCode, usage, content.String(), finishedAt.Sub(started))
 	record.FirstTokenMS = firstTokenMS
+	if !firstContentAt.IsZero() {
+		outputDurationMS := finishedAt.Sub(firstContentAt).Milliseconds()
+		record.OutputDurationMS = &outputDurationMS
+	}
 	g.addRecord(record)
 	return true
 }
@@ -2400,7 +2409,8 @@ func (g *Gateway) addRecord(record RequestRecord) {
 	if err := g.usageCosts.Append(usage_costs.Record{
 		ID: record.ID, CreatedAt: record.CreatedAt, Project: record.Project, Model: record.Model,
 		LatencyMS: &record.LatencyMS, FirstTokenMS: record.FirstTokenMS,
-		Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
+		OutputDurationMS: record.OutputDurationMS,
+		Provider:         record.Provider, Usage: usage, KeyID: record.KeyID,
 		Status: record.Status, StatusCode: record.StatusCode,
 	}); err != nil {
 		log.Printf("persist usage-cost record: %v", err)

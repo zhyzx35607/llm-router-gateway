@@ -28,17 +28,18 @@ type Usage struct {
 
 // Record is the billing-relevant part of a completed gateway request.
 type Record struct {
-	ID           string `json:"id"`
-	CreatedAt    string `json:"created_at"`
-	Model        string `json:"model"`
-	Project      string `json:"project,omitempty"`
-	LatencyMS    *int64 `json:"latency_ms,omitempty"`
-	FirstTokenMS *int64 `json:"first_token_ms,omitempty"`
-	Provider     string `json:"provider,omitempty"`
-	Usage        *Usage `json:"usage"`
-	KeyID        string `json:"key_id,omitempty"`
-	Status       string `json:"status,omitempty"`
-	StatusCode   int    `json:"status_code,omitempty"`
+	ID               string `json:"id"`
+	CreatedAt        string `json:"created_at"`
+	Model            string `json:"model"`
+	Project          string `json:"project,omitempty"`
+	LatencyMS        *int64 `json:"latency_ms,omitempty"`
+	FirstTokenMS     *int64 `json:"first_token_ms,omitempty"`
+	OutputDurationMS *int64 `json:"output_duration_ms,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	Usage            *Usage `json:"usage"`
+	KeyID            string `json:"key_id,omitempty"`
+	Status           string `json:"status,omitempty"`
+	StatusCode       int    `json:"status_code,omitempty"`
 }
 
 // Price rates are USD per 1,000 tokens. A missing cached rate uses the input
@@ -275,6 +276,9 @@ func mergeRecord(current, update Record) Record {
 	}
 	if update.FirstTokenMS == nil {
 		update.FirstTokenMS = cloneInt64(current.FirstTokenMS)
+	}
+	if update.OutputDurationMS == nil {
+		update.OutputDurationMS = cloneInt64(current.OutputDurationMS)
 	}
 	if update.Usage == nil {
 		update.Usage = current.Usage
@@ -656,6 +660,7 @@ func addKnown(total **int64, value *int64) {
 func cloneRecord(record Record) Record {
 	record.LatencyMS = cloneInt64(record.LatencyMS)
 	record.FirstTokenMS = cloneInt64(record.FirstTokenMS)
+	record.OutputDurationMS = cloneInt64(record.OutputDurationMS)
 	if record.Usage != nil {
 		usage := *record.Usage
 		usage.InputTokens = cloneInt64(usage.InputTokens)

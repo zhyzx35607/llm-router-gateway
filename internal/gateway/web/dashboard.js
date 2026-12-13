@@ -2967,7 +2967,7 @@ function replayComparisonMarkdown(original, state) {
 function requestDetail(request) {
   const row = element('tr', 'request-detail-row');
   const cell = element('td');
-  cell.colSpan = 12;
+  cell.colSpan = 13;
   const detail = element('div', 'request-detail');
   const requestedModel = request.requested_model || request.model || '—';
   const routedModel = request.routed_model || request.selected_model || request.model || '—';
@@ -2986,16 +2986,10 @@ function requestDetail(request) {
   addFact('最终响应模型', routedModel, didFallback ? 'fallback-used' : '');
   if (upstreamModel) addFact('实际模型 ID', upstreamModel);
   addFact('故障切换', didFallback ? '已切换' : '未切换', didFallback ? 'fallback-used' : '');
-  const latency = requestInsightsLatency(request.latency_ms);
   const firstTokenLatency = requestInsightsLatencyDetail(request.first_token_ms);
-  const latencyValue = requestLatencyValue(request.latency_ms);
-  const firstTokenValue = requestLatencyValue(request.first_token_ms);
-  const postFirstTokenLatency = latencyValue !== null && firstTokenValue !== null && latencyValue >= firstTokenValue
-    ? requestInsightsLatencyDetail(latencyValue - firstTokenValue)
-    : '未记录';
   addFact('总延迟', requestInsightsLatencyDetail(request.latency_ms));
   addFact('首 Token 等待', firstTokenLatency);
-  addFact('首 Token 后耗时', postFirstTokenLatency);
+  addFact('后续输出耗时', requestOutputDuration(request.output_duration_ms));
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
   const attempts = Array.isArray(request.attempts) ? request.attempts : [];
@@ -3096,7 +3090,7 @@ function renderRequests(items) {
   if (!items.length) {
     const row = element('tr');
     row.append(element('td', 'table-empty', '当前筛选范围内暂无请求。'));
-    row.firstChild.colSpan = 12;
+    row.firstChild.colSpan = 13;
     requestsBody.append(row);
     return;
   }
@@ -3115,6 +3109,7 @@ function renderRequests(items) {
     row.append(element('td', 'request-routed-model', request.routed_model || request.selected_model || request.model || '—'));
     row.append(element('td', 'request-latency', requestInsightsLatency(request.latency_ms)));
     row.append(element('td', 'request-latency', requestInsightsLatency(request.first_token_ms)));
+    row.append(element('td', 'request-latency', requestOutputDuration(request.output_duration_ms)));
     row.append(element('td', 'request-tokens', formatTokens(request.usage)));
     const hasCompleteUsage = request.usage && Number.isFinite(Number(request.usage.prompt_tokens)) && Number.isFinite(Number(request.usage.completion_tokens));
     row.append(element('td', 'request-cost', hasCompleteUsage ? formatCost(request.estimated_cost_usd) : '用量未知'));
@@ -3200,6 +3195,11 @@ function requestInsightsLatencyDetail(value) {
   return latency === null ? '未记录' : formatElapsed(latency);
 }
 
+function requestOutputDuration(value) {
+  const duration = requestLatencyValue(value);
+  return duration === null ? '暂无数据' : formatElapsed(duration);
+}
+
 function requestLatencyValue(value) {
   if (value === null || value === undefined || value === '') return null;
   const latency = Number(value);
@@ -3259,7 +3259,7 @@ function renderRequestInsightsFailureRows(failures) {
   if (!failures.length) {
     const row = element('tr');
     row.append(element('td', 'table-empty', '当前筛选范围内暂无失败请求。'));
-    row.firstChild.colSpan = 7;
+    row.firstChild.colSpan = 8;
     requestInsightsFailures.append(row);
     return;
   }
@@ -3273,6 +3273,7 @@ function renderRequestInsightsFailureRows(failures) {
     row.append(element('td', '', Number(failure.status_code) > 0 ? String(failure.status_code) : '—'));
     row.append(element('td', 'request-latency', requestInsightsLatency(failure.latency_ms)));
     row.append(element('td', 'request-latency', requestInsightsLatency(failure.first_token_ms)));
+    row.append(element('td', 'request-latency', requestOutputDuration(failure.output_duration_ms)));
     requestInsightsFailures.append(row);
   }
 }
@@ -3314,7 +3315,6 @@ async function loadRequests() {
     ]);
     if (!insightsResult.ok) throw new Error(`用量洞察读取失败（${insightsResult.status}）`);
     const insights = await insightsResult.json();
-    renderRequestInsights(insights);
 
     let history = [];
     if (historyResult?.ok) {
@@ -3322,6 +3322,14 @@ async function loadRequests() {
       history = Array.isArray(historyPayload.requests) ? historyPayload.requests : [];
     }
     const historyByID = new Map(history.map((request) => [String(request.id), request]));
+    const failures = Array.isArray(insights.failures) ? insights.failures : [];
+    insights.failures = failures.map((failure) => {
+      const historyRequest = historyByID.get(String(failure.id));
+      return historyRequest
+        ? { ...failure, ...historyRequest, id: failure.id }
+        : failure;
+    });
+    renderRequestInsights(insights);
     const insightRequests = Array.isArray(insights.requests) ? insights.requests : [];
     const requests = insightRequests.map((request) => {
       const historyRequest = historyByID.get(String(request.id));
@@ -3869,7 +3877,7 @@ function renderUsageRequests(requests) {
   usageRequestCount.textContent = `${requests.length.toLocaleString('zh-CN')} 条请求`;
   if (!requests.length) {
     const empty = element('td', 'table-empty', '所选日期和模型范围内暂无请求记录。');
-    empty.colSpan = 9;
+    empty.colSpan = 10;
     const row = element('tr');
     row.append(empty);
     usageRequestBody.append(row);
@@ -3892,6 +3900,7 @@ function renderUsageRequests(requests) {
       statusCell,
       element('td', 'request-latency', requestInsightsLatency(request.latency_ms)),
       element('td', 'request-latency', requestInsightsLatency(request.first_token_ms)),
+      element('td', 'request-latency', requestOutputDuration(request.output_duration_ms)),
       element('td', 'usage-token-count', tokens.input === null ? '未知' : tokens.input.toLocaleString('zh-CN')),
       element('td', 'usage-token-count', tokens.output === null ? '未知' : tokens.output.toLocaleString('zh-CN')),
       element('td', 'usage-cost-value', usageRequestCost(request)),
@@ -3910,12 +3919,7 @@ function renderUsageRequests(requests) {
     appendUsageRequestFact(facts, '状态', status.label);
     appendUsageRequestFact(facts, '总延迟', requestInsightsLatencyDetail(request.latency_ms));
     appendUsageRequestFact(facts, '首 Token 等待', requestInsightsLatencyDetail(request.first_token_ms));
-    const latency = requestLatencyValue(request.latency_ms);
-    const firstTokenLatency = requestLatencyValue(request.first_token_ms);
-    const postFirstTokenLatency = latency !== null && firstTokenLatency !== null && latency >= firstTokenLatency
-      ? requestInsightsLatencyDetail(latency - firstTokenLatency)
-      : '未记录';
-    appendUsageRequestFact(facts, '首 Token 后耗时', postFirstTokenLatency);
+    appendUsageRequestFact(facts, '后续输出耗时', requestOutputDuration(request.output_duration_ms));
     appendUsageRequestFact(facts, '输入令牌', tokens.input === null ? '用量未知' : tokens.input.toLocaleString('zh-CN'));
     appendUsageRequestFact(facts, '输出令牌', tokens.output === null ? '用量未知' : tokens.output.toLocaleString('zh-CN'));
     appendUsageRequestFact(facts, '缓存输入令牌', tokens.cached === null ? '未记录' : tokens.cached.toLocaleString('zh-CN'));
@@ -3926,7 +3930,7 @@ function renderUsageRequests(requests) {
     const detailRow = element('tr', 'usage-request-detail-row');
     detailRow.hidden = true;
     const detailCellContent = element('td');
-    detailCellContent.colSpan = 9;
+    detailCellContent.colSpan = 10;
     detailCellContent.append(facts);
     detailRow.append(detailCellContent);
     toggle.addEventListener('click', () => {
@@ -4101,7 +4105,7 @@ async function loadUsageCosts() {
     usageSummaryBody.append(row);
     usageRequestCount.textContent = '请求记录暂不可用';
     const requestEmpty = element('td', 'table-empty', '请求明细暂时无法读取，请刷新重试。');
-    requestEmpty.colSpan = 9;
+    requestEmpty.colSpan = 10;
     const requestRow = element('tr');
     requestRow.append(requestEmpty);
     usageRequestBody.replaceChildren(requestRow);

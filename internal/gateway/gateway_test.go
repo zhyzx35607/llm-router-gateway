@@ -596,8 +596,8 @@ func TestVisionImageContentPassesThroughAndStreamsText(t *testing.T) {
 	}
 }
 
-func TestStreamRecordsFirstContentLatencyOnly(t *testing.T) {
-	const preamble = ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+func TestStreamRecordsFirstContentAndOutputDuration(t *testing.T) {
+	const preamble = ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n"
 	const content = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n"
 	const done = "data: [DONE]\n\n"
 	const contentStream = preamble + content + done
@@ -609,7 +609,10 @@ func TestStreamRecordsFirstContentLatencyOnly(t *testing.T) {
 			_, _ = io.WriteString(w, preamble)
 			w.(http.Flusher).Flush()
 			time.Sleep(60 * time.Millisecond)
-			_, _ = io.WriteString(w, content+done)
+			_, _ = io.WriteString(w, content)
+			w.(http.Flusher).Flush()
+			time.Sleep(40 * time.Millisecond)
+			_, _ = io.WriteString(w, done)
 			return
 		}
 		_, _ = io.WriteString(w, emptyStream)
@@ -660,8 +663,11 @@ func TestStreamRecordsFirstContentLatencyOnly(t *testing.T) {
 	if contentRecord == nil || contentRecord.FirstTokenMS == nil || *contentRecord.FirstTokenMS < 30 || *contentRecord.FirstTokenMS > contentRecord.LatencyMS {
 		t.Fatalf("first content timing = %+v, want content latency after the delayed preamble", contentRecord)
 	}
-	if emptyRecord == nil || emptyRecord.FirstTokenMS != nil {
-		t.Fatalf("role-only stream should not have first-token timing: %+v", emptyRecord)
+	if contentRecord.OutputDurationMS == nil || *contentRecord.OutputDurationMS < 20 || *contentRecord.OutputDurationMS >= contentRecord.LatencyMS {
+		t.Fatalf("post-content output duration = %+v, want time distinct from total latency", contentRecord)
+	}
+	if emptyRecord == nil || emptyRecord.FirstTokenMS != nil || emptyRecord.OutputDurationMS != nil {
+		t.Fatalf("role-only stream should not have content timing: %+v", emptyRecord)
 	}
 }
 

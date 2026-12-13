@@ -77,11 +77,17 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	latency, firstToken, input, output, total := int64(32), int64(11), int64(5), int64(7), int64(12)
+	latency, firstToken, outputDuration, input, output, total := int64(32), int64(11), int64(21), int64(5), int64(7), int64(12)
 	if err := store.Append(Record{
-		ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha", Project: "平台A", LatencyMS: &latency, FirstTokenMS: &firstToken,
+		ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha", Project: "平台A", LatencyMS: &latency, FirstTokenMS: &firstToken, OutputDurationMS: &outputDuration,
 		Usage: &Usage{InputTokens: &input, OutputTokens: &output, TotalTokens: &total},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(Record{ID: "request-1", CreatedAt: "2026-12-10T08:00:00Z", Model: "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(Record{ID: "request-unknown", CreatedAt: "2026-12-10T08:01:00Z", Model: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -93,14 +99,18 @@ func TestSnapshotKeepsPersistedLatencyAndCopiesTrendMetrics(t *testing.T) {
 	}
 	defer store.Close()
 	first := store.Snapshot()
-	if len(first) != 1 || first[0].Project != "平台A" || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].FirstTokenMS == nil || *first[0].FirstTokenMS != 11 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
+	if len(first) != 2 || first[0].Project != "平台A" || first[0].LatencyMS == nil || *first[0].LatencyMS != 32 || first[0].FirstTokenMS == nil || *first[0].FirstTokenMS != 11 || first[0].OutputDurationMS == nil || *first[0].OutputDurationMS != 21 || first[0].Usage == nil || first[0].Usage.TotalTokens == nil || *first[0].Usage.TotalTokens != 12 {
 		t.Fatalf("restored record = %#v", first)
+	}
+	if first[1].ID != "request-unknown" || first[1].OutputDurationMS != nil {
+		t.Fatalf("unknown output duration should remain nil, got %#v", first[1])
 	}
 	*first[0].LatencyMS = 999
 	*first[0].FirstTokenMS = 999
+	*first[0].OutputDurationMS = 999
 	*first[0].Usage.InputTokens = 999
 	second := store.Snapshot()
-	if *second[0].LatencyMS != 32 || *second[0].FirstTokenMS != 11 || *second[0].Usage.InputTokens != 5 {
+	if *second[0].LatencyMS != 32 || *second[0].FirstTokenMS != 11 || *second[0].OutputDurationMS != 21 || *second[0].Usage.InputTokens != 5 {
 		t.Fatalf("snapshot shares mutable data with store: %#v", second[0])
 	}
 }
