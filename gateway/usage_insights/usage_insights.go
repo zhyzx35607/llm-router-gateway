@@ -55,14 +55,15 @@ type Summary struct {
 
 // Request is the report-safe view of one historical gateway request.
 type Request struct {
-	ID           string `json:"id"`
-	CreatedAt    string `json:"created_at"`
-	Model        string `json:"model"`
-	Provider     string `json:"provider"`
-	Status       string `json:"status"`
-	StatusCode   int    `json:"status_code"`
-	LatencyMS    *int64 `json:"latency_ms"`
-	FirstTokenMS *int64 `json:"first_token_ms"`
+	ID               string `json:"id"`
+	CreatedAt        string `json:"created_at"`
+	Model            string `json:"model"`
+	Provider         string `json:"provider"`
+	Status           string `json:"status"`
+	StatusCode       int    `json:"status_code"`
+	LatencyMS        *int64 `json:"latency_ms"`
+	FirstTokenMS     *int64 `json:"first_token_ms"`
+	OutputDurationMS *int64 `json:"output_duration_ms"`
 }
 
 // ModelFirstTokenSummary reports the median and usable sample count for one model.
@@ -255,7 +256,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // WriteCSV writes the selected request details, including failed requests.
 func WriteCSV(w io.Writer, result Result) error {
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）", "首 Token 延迟（毫秒）"}); err != nil {
+	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）", "首 Token 等待（毫秒）", "首字后输出耗时（毫秒）"}); err != nil {
 		return fmt.Errorf("write usage insights CSV header: %w", err)
 	}
 	for _, request := range result.Requests {
@@ -267,9 +268,13 @@ func WriteCSV(w io.Writer, result Result) error {
 		if request.FirstTokenMS != nil {
 			firstToken = strconv.FormatInt(*request.FirstTokenMS, 10)
 		}
+		outputDuration := ""
+		if request.OutputDurationMS != nil {
+			outputDuration = strconv.FormatInt(*request.OutputDurationMS, 10)
+		}
 		if err := writer.Write([]string{
 			request.ID, request.CreatedAt, request.Model, request.Provider,
-			request.Status, strconv.Itoa(request.StatusCode), latency, firstToken,
+			request.Status, strconv.Itoa(request.StatusCode), latency, firstToken, outputDuration,
 		}); err != nil {
 			return fmt.Errorf("write usage insights CSV row: %w", err)
 		}
@@ -289,13 +294,14 @@ func WriteMarkdown(result Result) string {
 		result.Summary.SuccessRate*100, floatString(result.Summary.AverageLatencyMS),
 		intString(result.Summary.MinLatencyMS), intString(result.Summary.MaxLatencyMS),
 		floatString(result.Summary.AverageFirstTokenMS), intString(result.Summary.MinFirstTokenMS), intString(result.Summary.MaxFirstTokenMS))
-	builder.WriteString("| 请求 ID | 时间 | 模型 | 服务商 | 状态 | HTTP 状态码 | 延迟（毫秒） | 首 Token 延迟（毫秒） |\n| --- | --- | --- | --- | --- | ---: | ---: | ---: |\n")
+	builder.WriteString("| 请求 ID | 时间 | 模型 | 服务商 | 状态 | HTTP 状态码 | 延迟（毫秒） | 首 Token 等待（毫秒） | 首字后输出耗时（毫秒） |\n| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |\n")
 	for _, request := range result.Requests {
 		latency := intString(request.LatencyMS)
 		firstToken := intString(request.FirstTokenMS)
-		fmt.Fprintf(&builder, "| %s | %s | %s | %s | %s | %d | %s | %s |\n",
+		outputDuration := intString(request.OutputDurationMS)
+		fmt.Fprintf(&builder, "| %s | %s | %s | %s | %s | %d | %s | %s | %s |\n",
 			markdownCell(request.ID), markdownCell(request.CreatedAt), markdownCell(request.Model),
-			markdownCell(request.Provider), markdownCell(request.Status), request.StatusCode, latency, firstToken)
+			markdownCell(request.Provider), markdownCell(request.Status), request.StatusCode, latency, firstToken, outputDuration)
 	}
 	return builder.String()
 }
@@ -313,10 +319,14 @@ func requestFromRecord(record usage_costs.Record) Request {
 	if firstToken != nil && *firstToken < 0 {
 		firstToken = nil
 	}
+	outputDuration := record.OutputDurationMS
+	if outputDuration != nil && *outputDuration < 0 {
+		outputDuration = nil
+	}
 	return Request{
 		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
 		Provider: record.Provider, Status: status, StatusCode: record.StatusCode,
-		LatencyMS: latency, FirstTokenMS: firstToken,
+		LatencyMS: latency, FirstTokenMS: firstToken, OutputDurationMS: outputDuration,
 	}
 }
 

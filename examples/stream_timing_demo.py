@@ -232,6 +232,8 @@ def run_demo_comparison(base_url, upstream):
             raise RuntimeError(f"{model_id} 的请求历史缺少首字延迟。")
         if not isinstance(latency_ms, int) or isinstance(latency_ms, bool):
             raise RuntimeError(f"{model_id} 的请求历史缺少总耗时。")
+        if latency_ms < first_token_ms:
+            raise RuntimeError(f"{model_id} 的总耗时小于首字延迟。")
         if first_token_ms < scenario["first_delay"] * 1000 - 50:
             raise RuntimeError(f"{model_id} 的角色信息或空内容心跳被误计为首字。")
         timings[model_id] = (first_token_ms, latency_ms, len(expected_content))
@@ -288,7 +290,8 @@ def run_demo_comparison(base_url, upstream):
     print("网关真实流式转发：两种场景均通过 SSE、上下游正文、请求历史和用量洞察核对。")
     for model_id, (ttft_ms, total_ms, content_length) in timings.items():
         print(
-            f"脱敏结果 {model_id}：首字 {ttft_ms} 毫秒，总耗时 {total_ms} 毫秒，"
+            f"脱敏结果 {model_id}：首字 {ttft_ms} 毫秒，首字后至结束 "
+            f"{total_ms - ttft_ms} 毫秒，总耗时 {total_ms} 毫秒，"
             f"正文核对通过（{content_length} 字符，未回显）。"
         )
 
@@ -325,6 +328,7 @@ def main():
             base_url = f"http://127.0.0.1:{gateway_port}"
             wait_for_gateway(base_url, gateway_process)
             print("本地网关和无密钥流式上游已启动。")
+            print("本地演示使用预设分段延迟，不代表真实模型性能；响应正文只用于进程内校验。")
             print(f"管理页：{base_url}/")
             print(f"流式聊天接口：{base_url}/v1/chat/completions")
             print(f"流式调试台：{base_url}/stream-playground/")
