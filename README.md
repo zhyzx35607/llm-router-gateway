@@ -753,6 +753,14 @@ bash scripts/smoke-request-replay.sh
 
 请求模板保存一份完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。在主仪表盘打开“请求模板”管理区，选择已有模板可查看内容；新建模板时填写名称、说明和请求 JSON，再保存。选择模板后可载入请求编辑区，核对或修改内容后提交；也可以编辑、复制或删除模板。提交会向 `/v1/chat/completions` 发起真实请求，由网关按当前路由及上游配置处理，可能产生服务商费用。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。
 
+最短使用流程：在“请求模板”中选择模板并点击“载入到请求重放”，核对请求后点击“发送请求”调试；成功后查看并复制页面提供的 `curl` 命令。运行前在终端设置客户端标识，再粘贴并执行复制的命令：
+
+```sh
+export GATEWAY_API_KEY='local-demo'
+```
+
+生成的 `curl` 仍向网关的 `/v1/chat/completions` 发请求，并由网关按当前路由及上游配置处理；命令只引用环境变量 `GATEWAY_API_KEY`，不包含密钥明文或上游服务商密钥。此命令会访问真实上游，可能产生费用。可运行 [`bash scripts/smoke_template_curl.sh`](scripts/smoke_template_curl.sh) 通过本地演示验证模板调试与 `curl` 命令流程；该演示不调用真实服务商。
+
 也可以从“请求记录”复用历史调用：展开一条请求的详情，使用保存为模板的操作，以该请求的模型、消息和生成参数创建模板，再到“请求模板”中按需编辑或载入。只有网关保存了可重放输入快照的记录才能这样复用；没有快照的记录（例如输入超过 1 MiB）无法创建完整请求模板。
 
 默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
