@@ -67,6 +67,7 @@ class Provider(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][-1]["content"]
         self.current_model = body["model"]
+        self.current_scenario = prompt.rsplit(" ", 1)[-1]
         with calls_lock:
             calls.append((name, body["model"], prompt))
         if self.headers.get("Authorization") != f"Bearer {keys[name]}":
@@ -91,6 +92,7 @@ class Provider(BaseHTTPRequestHandler):
                     "method": self.command,
                     "path": self.path,
                     "model": getattr(self, "current_model", ""),
+                    "scenario": getattr(self, "current_scenario", ""),
                     "status_code": status,
                 })
         payload = json.dumps(value).encode()
@@ -246,10 +248,14 @@ def smoke(page, usage_log):
         if code == 200:
             response = send_replay(page, summary, body)
             assert response.status == 200, f"{summary}：重放返回 HTTP {response.status}"
-            assert response.json()["choices"][0]["message"]["content"] == f"{reply_marker} {provider}", "回复不符"
+            response_body = response.json()
+            assert response_body["choices"][0]["message"]["content"] == f"{reply_marker} {provider}", "回复不符"
+            response_validation = "chat completion content matched; content redacted"
         else:
             response = page.request.post("/v1/chat/completions", data=body)
-            assert response.status == code and response.json()["error"]["message"] == error_marker, "上游错误不符"
+            response_body = response.json()
+            assert response.status == code and response_body["error"]["message"] == error_marker, "上游错误不符"
+            response_validation = "expected upstream error matched; message redacted"
         expected_calls.extend((name, models[name][1], prompt) for name, _ in route)
         with calls_lock:
             assert calls == expected_calls, f"{summary}：跨上游调用顺序、次数、模型或提示词不符"
@@ -261,7 +267,7 @@ def smoke(page, usage_log):
         observed_upstream = upstream_requests[upstream_start:]
         expected_upstream = [
             {"service": name, "method": "POST", "path": "/v1/chat/completions",
-             "model": models[name][1], "status_code": status}
+             "model": models[name][1], "scenario": summary, "status_code": status}
             for name, status in route
         ]
         assert observed_upstream == expected_upstream, f"{summary}：上游接收记录与实际路由尝试不符"
@@ -269,10 +275,14 @@ def smoke(page, usage_log):
             "scenario": summary,
             "request_id": request_id,
             "gateway_status_code": response.status,
+            "gateway_response_validation": response_validation,
+            "gateway_response_model": response_body.get("model", "") if code == 200 else "",
             "upstream_request_indices": list(range(upstream_start, len(upstream_requests))),
             "attempts": [
-                {"service": attempt["provider"], "model": attempt["upstream_model"],
-                 "status_code": attempt["status_code"], "outcome": attempt["outcome"]}
+                {"service": attempt["provider"], "model": attempt["model"],
+                 "upstream_model": attempt["upstream_model"],
+                 "status_code": attempt["status_code"], "outcome": attempt["outcome"],
+                 "reason": attempt.get("reason", ""), "latency_ms": attempt["latency_ms"]}
                 for attempt in attempts
             ],
         })
