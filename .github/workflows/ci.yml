@@ -82,10 +82,7 @@ jobs:
         if: always()
         with:
           name: routing-journey-browser-smoke
-          path: |
-            ${{ runner.temp }}/routing-journey-artifacts/direct.png
-            ${{ runner.temp }}/routing-journey-artifacts/fallback.png
-            ${{ runner.temp }}/routing-journey-artifacts/failed-route.png
+          path: ${{ runner.temp }}/routing-journey-artifacts/
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh

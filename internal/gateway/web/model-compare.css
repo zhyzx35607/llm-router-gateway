@@ -41,7 +41,7 @@
 .compare-results-heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 26px; padding-top: 19px; border-top: 1px solid #252b33; }
 .compare-results-heading .eyebrow { margin-bottom: 6px; }
 .compare-results-heading h3 { margin: 0; color: #dce4e9; font-size: 14px; font-weight: 600; }
-.compare-snapshot { margin: 12px 0 0; padding: 11px 12px; color: #aeb8c0; border: 1px solid #2a3138; border-radius: 6px; background: #0c1014; font: 10px/1.65 'DM Sans', ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compare-snapshot { margin: 12px 0 0; padding: 11px 12px; color: #aeb8c0; border: 1px solid #2a3138; border-radius: 6px; background: #0c1014; font: 10px/1.65 ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-snapshot[hidden] { display: none; }
 .compare-results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .compare-empty { grid-column: 1 / -1; padding: 25px 14px; color: #77828d; border: 1px dashed #2a3138; border-radius: 6px; text-align: center; font-size: 11px; }
@@ -60,7 +60,7 @@
 .compare-result-cost { overflow-wrap: anywhere; }
 .compare-result-error { margin: 9px 12px 0; padding: 8px; color: #efaa9b; border: 1px solid #49322e; border-radius: 4px; background: #211513; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-result-error[hidden] { display: none; }
-.compare-result-response { flex: 1 1 auto; max-height: 300px; overflow: auto; margin: 0; padding: 12px; color: #d0d7dc; font: 11px/1.65 'DM Sans', ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compare-result-response { flex: 1 1 auto; max-height: 300px; overflow: auto; margin: 0; padding: 12px; color: #d0d7dc; font: 11px/1.65 ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compare-result-response.is-placeholder { color: #68727c; }
 .compare-result-actions { display: flex; justify-content: flex-end; padding: 0 10px 10px; }
 .compare-copy-button:disabled { opacity: .5; cursor: not-allowed; }

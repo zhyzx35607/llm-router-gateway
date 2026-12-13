@@ -213,17 +213,19 @@ bash scripts/smoke_route_journey.sh
 若缺少 Playwright，先在临时目录创建虚拟环境（需要 `venv` 和 `pip`，以下以 Linux 为例）：
 
 ```sh
-pw_dir="$(mktemp -d)"
+pw_dir="$(mktemp -d "${TMPDIR:-/tmp}/route-journey-playwright.XXXXXX")"
 python3 -m venv "$pw_dir/venv"
 . "$pw_dir/venv/bin/activate"
 python3 -m pip install playwright
 ```
 
-仅在缺少匹配的浏览器时运行 `python3 -m playwright install chromium`，然后在同一终端运行 `bash scripts/smoke_route_journey.sh`。CI 也优先复用能启动的 Chromium。
+仅在 Chromium 缺失或无法启动时运行 `python3 -m playwright install chromium`，然后在同一终端运行 `bash scripts/smoke_route_journey.sh`。CI 也优先复用能启动的 Chromium。
 
 脚本用临时配置启动两个本地 HTTP 上游和真实网关，无需 API 密钥。Playwright 在 Chromium 中保存请求模板、载入到请求重放并发送，按请求 ID 对照直接成功和切换后成功的重放结果与历史详情；另检查全部失败的历史详情及旧记录的“未记录”提示。
 
-脚本将“路由经过”的三张截图保存在临时目录并打印路径：`direct.png`（直接成功）、`fallback.png`（切换后成功）、`failed-route.png`（全部失败）。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录。CI 将三张截图上传为 `routing-journey-browser-smoke`。
+成功时会输出 `路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。` 截图 `direct.png`（直接成功）、`fallback.png`（首个上游失败后切换成功）和 `failed-route.png`（全部失败），以及 `upstream-requests.json`、`route-results.json`、`browser-events.json`、`service.log`、`failure.log` 和 `exit-code.txt` 均保存在临时目录。`route-results.json` 中的上游请求序号可与 `upstream-requests.json` 对照；记录不包含提示词或密钥。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录，CI 会将完整验收目录上传为 `routing-journey-browser-smoke`。
+
+如果命令失败，先检查 `exit-code.txt`、`failure.log` 和 `browser-events.json`，再查看 `service.log` 中的网关启动日志；请求及上游接收明细分别见 `route-results.json` 和 `upstream-requests.json`。若提示找不到 `playwright`，请在安装它的虚拟环境中重跑；若 Chromium 无法启动，确认当前 Playwright 环境有可用 Chromium 及系统依赖。若页面导航超时，检查浏览器事件和服务日志中的失败资源与网关就绪情况，不要通过延长等待时间跳过问题。
 
 ## 安装与一键启动
 

@@ -2,7 +2,16 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-exec python3 -B - <<'PY'
+if [[ -n "${ROUTE_JOURNEY_ARTIFACT_DIR:-}" ]]; then
+  artifact_dir="$ROUTE_JOURNEY_ARTIFACT_DIR"
+else
+  artifact_dir="$(mktemp -d "${TMPDIR:-/tmp}/route-journey-artifacts.XXXXXX")"
+fi
+mkdir -p "$artifact_dir"
+export ROUTE_JOURNEY_ARTIFACT_DIR="$artifact_dir"
+set +e
+python3 -B - <<'PY'
+import atexit
 import json
 import os
 import re
@@ -13,11 +22,13 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -33,6 +44,14 @@ prompt_marker, reply_marker, error_marker = "PRIVATE_PROMPT", "PRIVATE_REPLY", "
 calls = []
 calls_lock = threading.Lock()
 legacy_id = "legacy-without-attempts"
+upstream_requests = []
+route_results = []
+browser_events = []
+browser_errors = []
+failure_records = []
+gateway_log_lines = []
+gateway_log_reader = None
+gateway_log_lock = threading.Lock()
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -47,6 +66,7 @@ class Provider(BaseHTTPRequestHandler):
         name = self.server.provider
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][-1]["content"]
+        self.current_model = body["model"]
         with calls_lock:
             calls.append((name, body["model"], prompt))
         if self.headers.get("Authorization") != f"Bearer {keys[name]}":
@@ -64,6 +84,15 @@ class Provider(BaseHTTPRequestHandler):
         })
 
     def send_json(self, status, value):
+        if self.command == "POST" and self.path == "/v1/chat/completions":
+            with calls_lock:
+                upstream_requests.append({
+                    "service": self.server.provider,
+                    "method": self.command,
+                    "path": self.path,
+                    "model": getattr(self, "current_model", ""),
+                    "status_code": status,
+                })
         payload = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -78,6 +107,47 @@ class Provider(BaseHTTPRequestHandler):
 def check_privacy(text, label):
     for marker in (prompt_marker, reply_marker, error_marker, *keys.values()):
         assert marker not in text, f"{label} 含有本不应展示或保存的私密内容"
+
+
+def sanitize_evidence(text):
+    text = text.replace(str(Path.cwd()), "[工作目录]")
+    text = text.replace(str(Path(tempfile.gettempdir()).resolve()), "[临时目录]")
+    text = re.sub(r"route-journey-smoke\.[^/\\\s]+", "[测试服务]", text)
+    text = re.sub(r"(?:127\.0\.0\.1|localhost):\d+", "[本地服务]", text)
+    for marker in (prompt_marker, reply_marker, error_marker, *keys.values()):
+        text = text.replace(marker, "[已脱敏]")
+    return text
+
+
+def record_uncaught_exception(exception_type, exception, traceback_object):
+    failure = sanitize_evidence("".join(traceback.format_exception(exception_type, exception, traceback_object)))
+    failure_records.append(failure)
+    sys.stderr.write(failure)
+
+
+def write_evidence():
+    artifacts = Path(os.environ["ROUTE_JOURNEY_ARTIFACT_DIR"])
+    artifacts.mkdir(parents=True, exist_ok=True)
+    if gateway_log_reader is not None:
+        gateway_log_reader.join(timeout=1)
+    with gateway_log_lock:
+        service_log = "".join(gateway_log_lines)
+    service_log = sanitize_evidence(service_log)
+    (artifacts / "service.log").write_text(service_log, encoding="utf-8")
+    (artifacts / "upstream-requests.json").write_text(
+        json.dumps(upstream_requests, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (artifacts / "route-results.json").write_text(
+        json.dumps(route_results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    browser_evidence = {
+        "errors": [sanitize_evidence(error) for error in browser_errors],
+        "events": [
+            {**event, "error": sanitize_evidence(event["error"])}
+            for event in browser_events
+        ],
+    }
+    (artifacts / "browser-events.json").write_text(
+        json.dumps(browser_evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (artifacts / "failure.log").write_text("".join(failure_records), encoding="utf-8")
 
 
 def send_replay(page, name, body):
@@ -122,7 +192,7 @@ def check_record(record, route):
 def check_view(container, request_id, summary, attempts, screenshot=None):
     view = container.locator(f'.route-journey[data-request-id="{request_id}"]')
     expect(view).to_be_visible(timeout=15000)
-    expect(view.locator(".route-journey-summary")).to_contain_text(summary)
+    expect(view.locator(".route-journey-summary")).to_have_text(summary)
     rows = view.locator(".route-journey-attempt")
     expect(rows).to_have_count(len(attempts))
     for row, attempt in zip(rows.all(), attempts):
@@ -134,9 +204,12 @@ def check_view(container, request_id, summary, attempts, screenshot=None):
         assert re.search(rf'(?<![\d.]){attempt["latency_ms"]}\s*(?:ms|毫秒)', text), "页面耗时与明细不符"
     final = view.locator(".route-journey-final")
     if attempts and attempts[-1]["outcome"] == "completed":
-        expect(final).to_contain_text(attempts[-1]["provider"])
+        expected_final = f'最终服务商：{attempts[-1]["provider"]} · 响应模型：{attempts[-1]["model"]}'
+    elif attempts:
+        expected_final = "无成功服务商。"
     else:
-        assert not any(name in text for text in final.all_inner_texts() for name in models), "误标最终服务商"
+        expected_final = "旧记录未保存尝试明细，无法判断路由结果。"
+    expect(final).to_have_text(expected_final)
     check_privacy(view.evaluate("element => element.outerHTML"), "路由经过组件")
     if screenshot:
         view.screenshot(path=artifacts / screenshot)
@@ -149,11 +222,16 @@ def history(page, request_id):
 
 
 def smoke(page, usage_log):
-    errors = []
+    errors = browser_errors
     page.set_default_timeout(12000)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
     page.on("response", lambda res: errors.append(f"HTTP {res.status} {res.url}") if res.status >= 500 else None)
+    page.on("requestfailed", lambda request: browser_events.append({
+        "type": "request_failed",
+        "resource": "local" if urlsplit(request.url).hostname in ("127.0.0.1", "localhost") else "external",
+        "error": request.failure or "unknown",
+    }))
     expected_calls = []
     details = {}
     for summary, route, screenshot in [
@@ -164,6 +242,7 @@ def smoke(page, usage_log):
         prompt = f"{prompt_marker} {summary}"
         body = {"model": models[primary][0], "messages": [{"role": "user", "content": prompt}], "stream": False}
         provider, code = route[-1]
+        upstream_start = len(upstream_requests)
         if code == 200:
             response = send_replay(page, summary, body)
             assert response.status == 200, f"{summary}：重放返回 HTTP {response.status}"
@@ -179,6 +258,24 @@ def smoke(page, usage_log):
         record = page.request.get(f"/api/requests/{request_id}").json()["request"]
         assert record["id"] == request_id, "详情与发送请求 ID 不符"
         attempts = details[request_id] = check_record(record, route)
+        observed_upstream = upstream_requests[upstream_start:]
+        expected_upstream = [
+            {"service": name, "method": "POST", "path": "/v1/chat/completions",
+             "model": models[name][1], "status_code": status}
+            for name, status in route
+        ]
+        assert observed_upstream == expected_upstream, f"{summary}：上游接收记录与实际路由尝试不符"
+        route_results.append({
+            "scenario": summary,
+            "request_id": request_id,
+            "gateway_status_code": response.status,
+            "upstream_request_indices": list(range(upstream_start, len(upstream_requests))),
+            "attempts": [
+                {"service": attempt["provider"], "model": attempt["upstream_model"],
+                 "status_code": attempt["status_code"], "outcome": attempt["outcome"]}
+                for attempt in attempts
+            ],
+        })
         if code == 200:
             replay = check_view(page.locator("#request-template-replay"), request_id, summary, attempts, screenshot)
         saved = check_view(history(page, request_id), request_id, summary, attempts, screenshot if code != 200 else None)
@@ -198,6 +295,8 @@ def smoke(page, usage_log):
     assert not errors, f"浏览器出现错误：{errors}"
 
 
+atexit.register(write_evidence)
+sys.excepthook = record_uncaught_exception
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 with tempfile.TemporaryDirectory(prefix="route-journey-smoke.") as tmp, ExitStack() as stack:
     root = Path(tmp).resolve()
@@ -227,7 +326,15 @@ with tempfile.TemporaryDirectory(prefix="route-journey-smoke.") as tmp, ExitStac
     legacy = {"id": legacy_id, "created_at": datetime.now(timezone.utc).isoformat(), "model": models[primary][0],
               "provider": primary, "status": "completed", "status_code": 200}
     usage_log.write_text(json.dumps(legacy) + "\n", encoding="utf-8")
-    gateway = stack.enter_context(subprocess.Popen([binary, "--config", config], cwd=root, env=env))
+    gateway = stack.enter_context(subprocess.Popen(
+        [binary, "--config", config], cwd=root, env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True))
+    def read_gateway_log():
+        for line in gateway.stdout:
+            with gateway_log_lock:
+                gateway_log_lines.append(line)
+    gateway_log_reader = threading.Thread(target=read_gateway_log, daemon=True)
+    gateway_log_reader.start()
     stack.callback(gateway.terminate)
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(100):
@@ -242,7 +349,15 @@ with tempfile.TemporaryDirectory(prefix="route-journey-smoke.") as tmp, ExitStac
         sys.exit("网关未能就绪")
     with sync_playwright() as playwright, playwright.chromium.launch() as browser:
         smoke(browser.new_page(base_url=gateway_url, viewport={"width": 1440, "height": 1050}), usage_log)
+    gateway.terminate()
+    gateway.wait(timeout=5)
+    gateway_log_reader.join(timeout=1)
+    write_evidence()
 
 print("路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。")
 print(f"脱敏截图：{artifacts / 'direct.png'}、{artifacts / 'fallback.png'}、{artifacts / 'failed-route.png'}")
+print(f"脱敏验收记录、服务日志、浏览器事件和退出码：{artifacts}")
 PY
+status=$?
+printf '%s\n' "$status" > "$ROUTE_JOURNEY_ARTIFACT_DIR/exit-code.txt"
+exit "$status"
