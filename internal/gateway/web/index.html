@@ -44,6 +44,7 @@
           <a class="health-link" href="#key-usage">密钥用量</a>
           <a class="health-link" href="#usage-trends">调用趋势</a>
           <a class="health-link" href="#project-usage">项目用量</a>
+          <a class="health-link" href="#requests">请求用量</a>
           <a class="health-link" href="/usage-calendar/">用量日历</a>
           <a class="health-link" href="/usage-breakdown/">用量与费用</a>
           <a class="health-link" href="/request-cost-estimator/">提示词费用估算</a>
@@ -962,15 +963,46 @@
         <div><p class="eyebrow">网关活动</p><h2>最近请求</h2></div>
           <div class="activity-tools">
           <span id="request-count" class="activity-count">等待请求</span>
-          <label class="range-filter" for="request-range">时间范围</label>
-          <select id="request-range" aria-label="请求时间范围">
-            <option value="1h">1 小时</option>
-            <option value="24h" selected>24 小时</option>
-            <option value="7d">7 天</option>
-            <option value="all">全部</option>
-            </select>
           <button id="refresh-requests" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
           </div>
+        </div>
+        <form id="request-insights-filters" class="usage-filters" aria-label="请求用量筛选">
+          <label for="request-insights-from">开始日期</label>
+          <input id="request-insights-from" type="date" required>
+          <label for="request-insights-to">结束日期</label>
+          <input id="request-insights-to" type="date" required>
+          <label for="request-insights-model">模型</label>
+          <select id="request-insights-model" aria-label="按模型筛选请求">
+            <option value="">全部模型</option>
+          </select>
+          <label for="request-insights-status">状态</label>
+          <select id="request-insights-status" aria-label="按请求状态筛选">
+            <option value="all">全部状态</option>
+            <option value="success">成功</option>
+            <option value="failure">失败</option>
+          </select>
+          <label for="request-insights-keyword">关键词</label>
+          <input id="request-insights-keyword" type="search" placeholder="请求 ID、模型或服务商">
+          <button id="request-insights-apply" class="text-button" type="submit">应用筛选</button>
+          <div class="usage-actions">
+            <a id="request-insights-csv" class="text-button" href="/dashboard/api/usage-insights/export.csv">导出 CSV</a>
+            <a id="request-insights-markdown" class="text-button" href="/dashboard/api/usage-insights/export.md">导出 Markdown</a>
+          </div>
+        </form>
+        <p id="request-insights-message" class="usage-message" role="status" aria-live="polite"></p>
+        <div class="usage-summary" aria-label="请求用量摘要">
+          <div><span>请求次数</span><strong id="request-insights-total">—</strong><small id="request-insights-outcomes">成功 — · 失败 —</small></div>
+          <div><span>成功率</span><strong id="request-insights-success-rate">—</strong><small>按筛选结果计算</small></div>
+          <div><span>平均延迟</span><strong id="request-insights-average-latency">—</strong><small id="request-insights-latency-range">最小 — · 最大 —</small></div>
+        </div>
+        <div class="usage-requests-heading">
+          <div><h3>失败明细 <span id="request-insights-failure-count" class="usage-request-count"></span></h3><p class="usage-request-count">当前筛选范围内的失败请求</p></div>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table usage-request-table">
+            <thead><tr><th>时间</th><th>请求 ID</th><th>模型</th><th>服务商</th><th>状态码</th><th>延迟</th></tr></thead>
+            <tbody id="request-insights-failures"><tr><td colspan="6" class="table-empty">暂无失败请求。</td></tr></tbody>
+          </table>
         </div>
         <div class="requests-table-wrap">
           <table class="requests-table">

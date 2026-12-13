@@ -16,7 +16,22 @@ const favoritesError = document.querySelector('#model-favorites-error');
 const favoritesAnswer = document.querySelector('#model-favorites-answer');
 const requestsBody = document.querySelector('#requests-body');
 const requestCount = document.querySelector('#request-count');
-const requestRange = document.querySelector('#request-range');
+const requestInsightsForm = document.querySelector('#request-insights-filters');
+const requestInsightsFrom = document.querySelector('#request-insights-from');
+const requestInsightsTo = document.querySelector('#request-insights-to');
+const requestInsightsModel = document.querySelector('#request-insights-model');
+const requestInsightsStatus = document.querySelector('#request-insights-status');
+const requestInsightsKeyword = document.querySelector('#request-insights-keyword');
+const requestInsightsMessage = document.querySelector('#request-insights-message');
+const requestInsightsTotal = document.querySelector('#request-insights-total');
+const requestInsightsOutcomes = document.querySelector('#request-insights-outcomes');
+const requestInsightsSuccessRate = document.querySelector('#request-insights-success-rate');
+const requestInsightsAverageLatency = document.querySelector('#request-insights-average-latency');
+const requestInsightsLatencyRange = document.querySelector('#request-insights-latency-range');
+const requestInsightsFailureCount = document.querySelector('#request-insights-failure-count');
+const requestInsightsFailures = document.querySelector('#request-insights-failures');
+const requestInsightsCSV = document.querySelector('#request-insights-csv');
+const requestInsightsMarkdown = document.querySelector('#request-insights-markdown');
 const linkedRequestID = new URLSearchParams(window.location.search).get('request_id');
 const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
@@ -3086,14 +3101,15 @@ function renderRequests(items) {
     row.append(element('td', 'request-provider', request.provider || request.upstream || '—'));
     row.append(element('td', 'request-routed-model', request.routed_model || request.selected_model || request.model || '—'));
     const latency = Number(request.latency_ms);
-    row.append(element('td', 'request-latency', Number.isFinite(latency) ? `${latency.toLocaleString()} ms` : '—'));
+    const hasLatency = request.latency_ms !== null && request.latency_ms !== undefined && Number.isFinite(latency);
+    row.append(element('td', 'request-latency', hasLatency ? `${latency.toLocaleString()} ms` : '—'));
     row.append(element('td', 'request-tokens', formatTokens(request.usage)));
     const hasCompleteUsage = request.usage && Number.isFinite(Number(request.usage.prompt_tokens)) && Number.isFinite(Number(request.usage.completion_tokens));
     row.append(element('td', 'request-cost', hasCompleteUsage ? formatCost(request.estimated_cost_usd) : '用量未知'));
     row.append(element('td', 'request-fallback', request.fallback === true || request.fallback_event === true ? '是' : '否'));
 
     const statusCode = Number(request.status_code);
-    const status = request.status === 'failed' || (Number.isFinite(statusCode) && statusCode >= 400) ? 'failed' : 'completed';
+    const status = request.status === 'failed' || request.status === 'failure' || (Number.isFinite(statusCode) && statusCode >= 400) ? 'failed' : 'completed';
     const statusCell = element('td');
     statusCell.append(element('span', `status-pill${status === 'failed' ? ' failed' : ''}`, status === 'failed' ? '失败' : '已完成'));
     row.append(statusCell);
@@ -3113,13 +3129,128 @@ function renderRequests(items) {
   }
 }
 
+function utcDateValue(date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+function initializeRequestInsightsFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const today = new Date();
+  const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 6));
+  requestInsightsFrom.value = params.get('from') || utcDateValue(start);
+  requestInsightsTo.value = params.get('to') || utcDateValue(today);
+  requestInsightsModel.value = params.get('model') || '';
+  requestInsightsStatus.value = params.get('status') || 'all';
+  requestInsightsKeyword.value = params.get('keyword') || '';
+}
+
+function requestInsightsQuery() {
+  const query = new URLSearchParams();
+  query.set('from', requestInsightsFrom.value);
+  query.set('to', requestInsightsTo.value);
+  if (requestInsightsModel.value) query.set('model', requestInsightsModel.value);
+  if (requestInsightsStatus.value && requestInsightsStatus.value !== 'all') query.set('status', requestInsightsStatus.value);
+  if (requestInsightsKeyword.value.trim()) query.set('keyword', requestInsightsKeyword.value.trim());
+  return query;
+}
+
+function updateRequestInsightsLinks(query) {
+  const queryString = query.toString();
+  requestInsightsCSV.href = `/dashboard/api/usage-insights/export.csv?${queryString}`;
+  requestInsightsMarkdown.href = `/dashboard/api/usage-insights/export.md?${queryString}`;
+  if (linkedRequestID) query.set('request_id', linkedRequestID);
+  const locationQuery = query.toString();
+  history.replaceState(null, '', `${window.location.pathname}${locationQuery ? `?${locationQuery}` : ''}${window.location.hash}`);
+}
+
+function renderRequestInsightsModels(models) {
+  const selected = requestInsightsModel.value;
+  const options = [...new Set(Array.isArray(models) ? models.filter(Boolean) : [])];
+  if (selected && !options.includes(selected)) options.push(selected);
+  options.sort((left, right) => left.localeCompare(right, 'zh-CN'));
+  requestInsightsModel.replaceChildren(new Option('全部模型', ''));
+  for (const model of options) requestInsightsModel.add(new Option(model, model));
+  requestInsightsModel.value = selected;
+}
+
+function requestInsightsInteger(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.trunc(number).toLocaleString('zh-CN') : '—';
+}
+
+function requestInsightsLatency(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
+  return formatElapsed(Number(value));
+}
+
+function renderRequestInsightsFailureRows(failures) {
+  requestInsightsFailures.replaceChildren();
+  if (!failures.length) {
+    const row = element('tr');
+    row.append(element('td', 'table-empty', '暂无失败请求。'));
+    row.firstChild.colSpan = 6;
+    requestInsightsFailures.append(row);
+    return;
+  }
+  for (const failure of failures) {
+    const row = element('tr');
+    const date = failure.created_at ? new Date(failure.created_at) : null;
+    row.append(element('td', 'request-time', date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—'));
+    row.append(element('td', 'request-id', failure.id || '—'));
+    row.append(element('td', 'request-model', failure.model || '—'));
+    row.append(element('td', 'request-provider', failure.provider || '—'));
+    row.append(element('td', '', Number(failure.status_code) > 0 ? String(failure.status_code) : '—'));
+    row.append(element('td', 'request-latency', requestInsightsLatency(failure.latency_ms)));
+    requestInsightsFailures.append(row);
+  }
+}
+
+function renderRequestInsights(data) {
+  const summary = data.summary || {};
+  const failures = Array.isArray(data.failures) ? data.failures : [];
+  const successRate = Number(summary.success_rate);
+  requestInsightsTotal.textContent = requestInsightsInteger(summary.requests);
+  requestInsightsOutcomes.textContent = `成功 ${requestInsightsInteger(summary.successes)} · 失败 ${requestInsightsInteger(summary.failures)}`;
+  requestInsightsSuccessRate.textContent = Number.isFinite(successRate) ? `${(successRate * 100).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%` : '—';
+  requestInsightsAverageLatency.textContent = requestInsightsLatency(summary.average_latency_ms);
+  requestInsightsLatencyRange.textContent = `最小 ${requestInsightsLatency(summary.min_latency_ms)} · 最大 ${requestInsightsLatency(summary.max_latency_ms)}`;
+  requestInsightsFailureCount.textContent = `（${requestInsightsInteger(failures.length)} 条）`;
+  renderRequestInsightsFailureRows(failures);
+  renderRequestInsightsModels(data.models);
+}
+
 async function loadRequests() {
+  const query = requestInsightsQuery();
+  if (!query.get('from') || !query.get('to') || query.get('from') > query.get('to')) {
+    requestInsightsMessage.textContent = '开始日期不能晚于结束日期。';
+    requestInsightsMessage.classList.add('error');
+    return requestsCache;
+  }
+  updateRequestInsightsLinks(new URLSearchParams(query));
+  requestInsightsMessage.classList.remove('error');
+  requestInsightsMessage.textContent = '正在读取网关请求记录…';
   try {
-    const query = new URLSearchParams({ range: requestRange.value });
-    const result = await fetch(`/api/requests?${query}`, { headers: { Accept: 'application/json' } });
-    if (!result.ok) throw new Error(`Request history returned ${result.status}`);
-    const payload = await result.json();
-    const requests = Array.isArray(payload.requests) ? payload.requests : [];
+    const [insightsResult, historyResult] = await Promise.all([
+      fetch(`/dashboard/api/usage-insights?${query}`, { headers: { Accept: 'application/json' }, cache: 'no-store' }),
+      fetch('/api/requests?range=all', { headers: { Accept: 'application/json' }, cache: 'no-store' }).catch(() => null),
+    ]);
+    if (!insightsResult.ok) throw new Error(`用量洞察读取失败（${insightsResult.status}）`);
+    const insights = await insightsResult.json();
+    renderRequestInsights(insights);
+
+    let history = [];
+    if (historyResult?.ok) {
+      const historyPayload = await historyResult.json();
+      history = Array.isArray(historyPayload.requests) ? historyPayload.requests : [];
+    }
+    const historyByID = new Map(history.map((request) => [String(request.id), request]));
+    const insightRequests = Array.isArray(insights.requests) ? insights.requests : [];
+    const requests = insightRequests.map((request) => {
+      const historyRequest = historyByID.get(String(request.id));
+      return historyRequest
+        ? { ...request, ...historyRequest, id: request.id }
+        : request;
+    });
     if (linkedRequestID && !requests.some((request) => String(request.id) === linkedRequestID) && !linkedRequestLookupStarted) {
       linkedRequestLookupStarted = true;
       try {
@@ -3130,7 +3261,7 @@ async function loadRequests() {
           if (linkedRequest && String(linkedRequest.id) === linkedRequestID) requests.push(linkedRequest);
         }
       } catch {
-        // Keep the current request history visible when the linked record is unavailable.
+        requestInsightsMessage.textContent = '链接的请求记录暂不可用。';
       }
     }
     if (linkedRequestID && requests.some((request) => String(request.id) === linkedRequestID)) {
@@ -3145,11 +3276,15 @@ async function loadRequests() {
         linkedRequestFocused = true;
       }
     }
+    requestInsightsMessage.classList.remove('error');
+    requestInsightsMessage.textContent = `查询完成 · ${requestInsightsInteger(insights.summary?.requests)} 条匹配请求`;
     document.querySelector('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
     return requestsCache;
   } catch (error) {
+    requestInsightsMessage.classList.add('error');
+    requestInsightsMessage.textContent = error.message || '读取请求记录失败，请稍后重试。';
     requestCount.textContent = '请求历史暂不可用';
-    console.error('Could not load recent requests:', error);
+    console.error('Could not load request insights:', error);
     return requestsCache;
   }
 }
@@ -4766,7 +4901,11 @@ batchModelSelect.addEventListener('change', () => {
 });
 batchForm.addEventListener('submit', runPromptBatch);
 batchRerunButton.addEventListener('click', rerunSelectedBatchRows);
-requestRange.addEventListener('change', loadRequests);
+requestInsightsForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!requestInsightsForm.reportValidity()) return;
+  loadRequests();
+});
 audioSpeechForm.addEventListener('submit', generateAudioSpeech);
 audioSpeechModel.addEventListener('change', handleAudioSpeechParameterChange);
 audioSpeechVoice.addEventListener('change', handleAudioSpeechParameterChange);
@@ -4893,6 +5032,7 @@ loadPromptBatches();
 loadSavedConversations();
 loadRoutePreviewOptions();
 loadPresets();
+initializeRequestInsightsFilters();
 loadRequests();
 const usageToday = new Date().toISOString().slice(0, 10);
 usageFrom.value = `${usageToday.slice(0, 7)}-01`;

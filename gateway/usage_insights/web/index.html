@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>请求历史与用量洞察 · LLM Router Gateway</title>
+  <link rel="stylesheet" href="/usage-insights/app.css">
+  <script src="/usage-insights/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard/"><span class="brand-mark" aria-hidden="true">↗</span> LLM Router Gateway</a>
+    <a class="back-link" href="/dashboard/">返回网关仪表盘 <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div>
+        <p class="eyebrow">网关请求记录</p>
+        <h1>请求历史与用量洞察</h1>
+        <p class="subtitle">筛选真实网关请求，查看成功情况、响应延迟与失败明细。</p>
+      </div>
+      <span class="timezone">日期与时间按 UTC 展示</span>
+    </div>
+
+    <form id="filters" class="filters">
+      <label>开始日期<input id="from" name="from" type="date" required></label>
+      <span class="date-separator" aria-hidden="true">—</span>
+      <label>结束日期<input id="to" name="to" type="date" required></label>
+      <label class="model-filter">模型<select id="model" name="model"><option value="">全部模型</option></select></label>
+      <label>请求状态
+        <select id="status-filter" name="status">
+          <option value="">全部状态</option>
+          <option value="success">成功</option>
+          <option value="failed">失败</option>
+        </select>
+      </label>
+      <label class="keyword-filter">关键词<input id="keyword" name="q" type="search" placeholder="请求 ID、模型或服务商"></label>
+      <button class="primary" type="submit">查询请求</button>
+      <div class="quick-ranges" aria-label="快捷日期范围">
+        <button type="button" data-range="7">近 7 天</button>
+        <button type="button" data-range="30">近 30 天</button>
+        <button type="button" data-range="month">本月</button>
+      </div>
+    </form>
+
+    <p id="load-status" class="load-status" role="status" aria-live="polite">正在读取网关请求记录…</p>
+
+    <div id="results" hidden>
+      <section class="metrics" aria-label="当前筛选范围摘要">
+        <article class="metric">
+          <span class="metric-label">请求量</span>
+          <strong id="request-count">—</strong>
+          <span id="request-note" class="metric-note">—</span>
+        </article>
+        <article class="metric success-metric">
+          <span class="metric-label">成功率</span>
+          <strong id="success-rate">—</strong>
+          <span id="success-note" class="metric-note">—</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">平均延迟</span>
+          <strong id="average-latency">—</strong>
+          <span id="average-note" class="metric-note">按有延迟记录的请求计算</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">延迟范围</span>
+          <strong id="latency-range">—</strong>
+          <span id="latency-note" class="metric-note">最小值 — · 最大值 —</span>
+        </article>
+      </section>
+
+      <section class="panel" aria-labelledby="requests-title">
+        <div class="panel-heading">
+          <div><h2 id="requests-title">请求历史 <span id="request-list-count" class="count"></span></h2><p>按请求创建时间倒序排列；状态及延迟来自网关记录。</p></div>
+          <div class="exports" aria-label="导出当前筛选结果">
+            <a id="csv-export" class="export-link" href="/dashboard/api/usage-insights/export.csv">导出 CSV ↓</a>
+            <a id="markdown-export" class="export-link secondary-export" href="/dashboard/api/usage-insights/export.md">导出 Markdown ↓</a>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th scope="col">请求时间（UTC）</th>
+              <th scope="col">模型 / 服务商</th>
+              <th scope="col">状态</th>
+              <th scope="col" class="number">延迟</th>
+              <th scope="col">请求 ID</th>
+            </tr></thead>
+            <tbody id="requests-body"></tbody>
+          </table>
+        </div>
+        <div id="empty-requests" class="empty-state" hidden>当前筛选范围没有已记录的请求。</div>
+      </section>
+
+      <section class="panel" aria-labelledby="failures-title">
+        <div class="panel-heading">
+          <div><h2 id="failures-title">失败明细 <span id="failure-count" class="count"></span></h2><p>失败请求及其状态码，便于快速定位异常调用。</p></div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th scope="col">请求时间（UTC）</th>
+              <th scope="col">模型 / 服务商</th>
+              <th scope="col">状态</th>
+              <th scope="col" class="number">延迟</th>
+              <th scope="col">请求 ID</th>
+            </tr></thead>
+            <tbody id="failures-body"></tbody>
+          </table>
+        </div>
+        <div id="empty-failures" class="empty-state" hidden>当前筛选范围没有失败请求。</div>
+      </section>
+    </div>
+  </main>
+
+  <footer>LLM Router Gateway <span>用量来自网关真实请求记录</span></footer>
+</body>
+</html>
