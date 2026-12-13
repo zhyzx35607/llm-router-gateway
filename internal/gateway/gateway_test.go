@@ -596,6 +596,75 @@ func TestVisionImageContentPassesThroughAndStreamsText(t *testing.T) {
 	}
 }
 
+func TestStreamRecordsFirstContentLatencyOnly(t *testing.T) {
+	const preamble = ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+	const content = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n"
+	const done = "data: [DONE]\n\n"
+	const contentStream = preamble + content + done
+	const emptyStream = preamble + done
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if upstreamCalls.Add(1) == 1 {
+			_, _ = io.WriteString(w, preamble)
+			w.(http.Flusher).Flush()
+			time.Sleep(60 * time.Millisecond)
+			_, _ = io.WriteString(w, content+done)
+			return
+		}
+		_, _ = io.WriteString(w, emptyStream)
+	}))
+	defer upstream.Close()
+
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	for _, expected := range []string{contentStream, emptyStream} {
+		response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","stream":true,"messages":[{"role":"user","content":"hello"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, readErr := io.ReadAll(response.Body)
+		response.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if response.StatusCode != http.StatusOK || string(body) != expected {
+			t.Fatalf("stream response = status %d, body %q; want %q", response.StatusCode, body, expected)
+		}
+	}
+
+	historyResponse, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer historyResponse.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(historyResponse.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if historyResponse.StatusCode != http.StatusOK || len(history.Requests) != 2 {
+		t.Fatalf("request history status=%d requests=%+v", historyResponse.StatusCode, history.Requests)
+	}
+	var contentRecord, emptyRecord *RequestRecord
+	for index := range history.Requests {
+		record := &history.Requests[index]
+		if record.Content == "hello" {
+			contentRecord = record
+		} else {
+			emptyRecord = record
+		}
+	}
+	if contentRecord == nil || contentRecord.FirstTokenMS == nil || *contentRecord.FirstTokenMS < 30 || *contentRecord.FirstTokenMS > contentRecord.LatencyMS {
+		t.Fatalf("first content timing = %+v, want content latency after the delayed preamble", contentRecord)
+	}
+	if emptyRecord == nil || emptyRecord.FirstTokenMS != nil {
+		t.Fatalf("role-only stream should not have first-token timing: %+v", emptyRecord)
+	}
+}
+
 func TestModelPresetRoutesWithDefaultsAndPreservesOverrides(t *testing.T) {
 	var forwarded []map[string]json.RawMessage
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -750,6 +819,133 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	}
 	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 6 {
 		t.Fatalf("stream usage = %+v", history.Requests[0].Usage)
+	}
+}
+
+func TestStreamingFirstContentLatencyAppearsInRequestHistory(t *testing.T) {
+	allowContent := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		flusher.Flush()
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n")
+		flusher.Flush()
+		select {
+		case <-allowContent:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+		flusher.Flush()
+		time.Sleep(70 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d", response.StatusCode)
+	}
+
+	streamReader := bufio.NewReader(response.Body)
+	var metadataEvent strings.Builder
+	for {
+		line, readErr := streamReader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read metadata event: %v", readErr)
+		}
+		metadataEvent.WriteString(line)
+		if line == "\n" {
+			break
+		}
+	}
+	if !strings.Contains(metadataEvent.String(), `"role":"assistant"`) {
+		t.Fatalf("first stream event = %q", metadataEvent.String())
+	}
+	time.Sleep(70 * time.Millisecond)
+	close(allowContent)
+	streamBody, err := io.ReadAll(streamReader)
+	if err != nil {
+		t.Fatalf("read remaining stream: %v", err)
+	}
+	if !strings.Contains(string(streamBody), `"content":"first"`) || !strings.Contains(string(streamBody), "data: [DONE]") {
+		t.Fatalf("remaining stream = %q", streamBody)
+	}
+
+	requests, err := http.Get(server.URL + "/api/requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requests.Body.Close()
+	var history struct {
+		Requests []struct {
+			Content      string          `json:"content"`
+			LatencyMS    int64           `json:"latency_ms"`
+			FirstTokenMS json.RawMessage `json:"first_token_ms"`
+		} `json:"requests"`
+	}
+	if err := json.NewDecoder(requests.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 1 {
+		t.Fatalf("stream request count = %d", len(history.Requests))
+	}
+	record := history.Requests[0]
+	var firstTokenMS int64
+	if len(record.FirstTokenMS) == 0 || json.Unmarshal(record.FirstTokenMS, &firstTokenMS) != nil {
+		t.Fatalf("stream first_token_ms = %s", record.FirstTokenMS)
+	}
+	if record.Content != "first" || firstTokenMS < 50 || record.LatencyMS < firstTokenMS+30 {
+		t.Fatalf("stream content/timings = %q / first token %dms / total %dms", record.Content, firstTokenMS, record.LatencyMS)
+	}
+}
+
+func TestStreamingRequestHistoryLeavesTTFTEmptyWithoutText(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d", response.StatusCode)
+	}
+
+	requests, err := http.Get(server.URL + "/api/requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requests.Body.Close()
+	var history struct {
+		Requests []struct {
+			Content      string          `json:"content"`
+			FirstTokenMS json.RawMessage `json:"first_token_ms"`
+		} `json:"requests"`
+	}
+	if err := json.NewDecoder(requests.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Requests) != 1 {
+		t.Fatalf("stream request count = %d", len(history.Requests))
+	}
+	record := history.Requests[0]
+	if record.Content != "" || len(record.FirstTokenMS) != 0 {
+		t.Fatalf("stream content/first_token_ms = %q / %s", record.Content, record.FirstTokenMS)
 	}
 }
 

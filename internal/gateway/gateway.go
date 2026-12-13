@@ -136,6 +136,7 @@ type RequestRecord struct {
 	Upstream         string          `json:"upstream"`
 	UpstreamModel    string          `json:"upstream_model"`
 	LatencyMS        int64           `json:"latency_ms"`
+	FirstTokenMS     *int64          `json:"first_token_ms,omitempty"`
 	EstimatedCostUSD *float64        `json:"estimated_cost_usd"`
 	Fallback         bool            `json:"fallback"`
 	StatusCode       int             `json:"status_code"`
@@ -1420,6 +1421,7 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 		if stored.LatencyMS != nil {
 			record.LatencyMS = *stored.LatencyMS
 		}
+		record.FirstTokenMS = stored.FirstTokenMS
 		if stored.Usage != nil {
 			record.Usage = &Usage{}
 			if stored.Usage.InputTokens != nil {
@@ -2210,6 +2212,7 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, started time.Time, route requestRoute) bool {
 	reader := bufio.NewReader(response.Body)
 	line, err := reader.ReadBytes('\n')
+	lineReadAt := time.Now()
 	if len(line) == 0 && err != nil {
 		// No stream bytes were sent to the client, so the caller can still retry.
 		return false
@@ -2222,6 +2225,7 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 	flusher, _ := w.(http.Flusher)
 	content := strings.Builder{}
 	var usage *Usage
+	var firstTokenMS *int64
 	status := "completed"
 	for {
 		if len(line) > 0 {
@@ -2233,7 +2237,11 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 				flusher.Flush()
 			}
 			if strings.HasPrefix(string(line), "data:") {
-				parseChunk(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &content, &usage)
+				hasContent, _ := parseChunk(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &content, &usage)
+				if hasContent && firstTokenMS == nil {
+					elapsed := lineReadAt.Sub(started).Milliseconds()
+					firstTokenMS = &elapsed
+				}
 			}
 		}
 		if err != nil {
@@ -2243,13 +2251,16 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			break
 		}
 		line, err = reader.ReadBytes('\n')
+		lineReadAt = time.Now()
 	}
 	if status != "completed" && len(route.Attempts) > 0 {
 		last := &route.Attempts[len(route.Attempts)-1]
 		last.Outcome = "failed"
 		last.Reason = "上游响应读取失败"
 	}
-	g.addRecord(g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started)))
+	record := g.newRecord(route, status, response.StatusCode, usage, content.String(), time.Since(started))
+	record.FirstTokenMS = firstTokenMS
+	g.addRecord(record)
 	return true
 }
 
@@ -2273,7 +2284,7 @@ func parseChunk(data []byte, content *strings.Builder, usage **Usage) (hasConten
 		*usage = chunk.Usage
 	}
 	for _, choice := range chunk.Choices {
-		if choice.Delta.Content != "" {
+		if choice.Delta.Content != "" || choice.Text != "" {
 			hasContent = true
 		}
 		content.WriteString(choice.Delta.Content)
@@ -2388,7 +2399,8 @@ func (g *Gateway) addRecord(record RequestRecord) {
 	}
 	if err := g.usageCosts.Append(usage_costs.Record{
 		ID: record.ID, CreatedAt: record.CreatedAt, Project: record.Project, Model: record.Model,
-		LatencyMS: &record.LatencyMS, Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
+		LatencyMS: &record.LatencyMS, FirstTokenMS: record.FirstTokenMS,
+		Provider: record.Provider, Usage: usage, KeyID: record.KeyID,
 		Status: record.Status, StatusCode: record.StatusCode,
 	}); err != nil {
 		log.Printf("persist usage-cost record: %v", err)
