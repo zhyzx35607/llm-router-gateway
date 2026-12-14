@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,10 +20,11 @@ func TestRequestTemplatesAPICRUDAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := New(Config{
+	config := Config{
 		Providers:             []Provider{{Name: "test", Models: []ModelConfig{{Alias: "local", Model: "upstream-local"}}}},
 		RequestTemplatesStore: store,
-	})
+	}
+	server := New(config)
 	request := func(method, endpoint, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		recorder := httptest.NewRecorder()
@@ -29,7 +32,8 @@ func TestRequestTemplatesAPICRUDAndPersistence(t *testing.T) {
 		return recorder
 	}
 
-	createResponse := request(http.MethodPost, requestTemplatesAPIPath, `{"name":"Example request","description":"Reusable request","request":{"model":"local","messages":[{"role":"user","content":"hello"}]}}`)
+	createRequest := `{"model":"{{模型}}","messages":[{"role":"user","content":"请根据 {{主题}} 回答 {{长度}}"}],"metadata":{"project":"{{项目名}}"}}`
+	createResponse := request(http.MethodPost, requestTemplatesAPIPath, `{"name":"Example request","description":"Reusable request","request":`+createRequest+`}`)
 	if createResponse.Code != http.StatusCreated {
 		t.Fatalf("create status = %d: %s", createResponse.Code, createResponse.Body)
 	}
@@ -40,28 +44,52 @@ func TestRequestTemplatesAPICRUDAndPersistence(t *testing.T) {
 	if created.ID == "" || created.Name != "Example request" {
 		t.Fatalf("created template = %+v", created)
 	}
+	assertRequestTemplateJSON(t, created, createRequest)
 
-	listResponse := request(http.MethodGet, requestTemplatesAPIPath, "")
-	if listResponse.Code != http.StatusOK || !strings.Contains(listResponse.Body.String(), created.ID) {
-		t.Fatalf("list response = %d: %s", listResponse.Code, listResponse.Body)
-	}
 	getResponse := request(http.MethodGet, requestTemplatesAPIPath+"/"+created.ID, "")
 	if getResponse.Code != http.StatusOK {
 		t.Fatalf("get status = %d: %s", getResponse.Code, getResponse.Body)
 	}
+	var fetched requesttemplates.Template
+	if err := json.Unmarshal(getResponse.Body.Bytes(), &fetched); err != nil {
+		t.Fatal(err)
+	}
+	assertRequestTemplateJSON(t, fetched, createRequest)
 
-	updateResponse := request(http.MethodPut, requestTemplatesAPIPath+"/"+created.ID, `{"name":"Updated request","request":{"model":"local","temperature":0.2}}`)
+	updatedRequest := `{"model":"local","messages":[{"role":"user","content":"{{输入内容}}"}],"metadata":{"project":"{{项目名}}","count":"{{数量}}"},"temperature":0.2,"stream":false}`
+	updateResponse := request(http.MethodPut, requestTemplatesAPIPath+"/"+created.ID, `{"name":"Updated request","request":`+updatedRequest+`}`)
 	if updateResponse.Code != http.StatusOK || !strings.Contains(updateResponse.Body.String(), `"name":"Updated request"`) {
 		t.Fatalf("update response = %d: %s", updateResponse.Code, updateResponse.Body)
 	}
+	var updated requesttemplates.Template
+	if err := json.Unmarshal(updateResponse.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	assertRequestTemplateJSON(t, updated, updatedRequest)
 
 	reopened, err := requesttemplates.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved, exists := reopened.Get(created.ID); !exists || saved.Name != "Updated request" {
-		t.Fatalf("persisted template = %+v, exists=%t", saved, exists)
+	config.RequestTemplatesStore = reopened
+	server = New(config)
+	listResponse := request(http.MethodGet, requestTemplatesAPIPath, "")
+	if listResponse.Code != http.StatusOK {
+		t.Fatalf("list status = %d: %s", listResponse.Code, listResponse.Body)
 	}
+	var listed struct {
+		Templates []requesttemplates.Template `json:"templates"`
+	}
+	if err := json.Unmarshal(listResponse.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(listed.Templates, func(template requesttemplates.Template) bool {
+		return template.ID == created.ID
+	})
+	if index == -1 || listed.Templates[index].Name != "Updated request" {
+		t.Fatalf("updated template %s missing from reopened list: %s", created.ID, listResponse.Body)
+	}
+	assertRequestTemplateJSON(t, listed.Templates[index], updatedRequest)
 
 	deleteResponse := request(http.MethodDelete, requestTemplatesAPIPath+"/"+created.ID, "")
 	if deleteResponse.Code != http.StatusNoContent {
@@ -73,6 +101,20 @@ func TestRequestTemplatesAPICRUDAndPersistence(t *testing.T) {
 	}
 	if _, exists := deletedStore.Get(created.ID); exists {
 		t.Fatal("deleted template remains in the store")
+	}
+}
+
+func assertRequestTemplateJSON(t *testing.T, template requesttemplates.Template, expected string) {
+	t.Helper()
+	var got, want any
+	if err := json.Unmarshal(template.Request, &got); err != nil {
+		t.Fatalf("decode request template JSON: %v", err)
+	}
+	if err := json.Unmarshal([]byte(expected), &want); err != nil {
+		t.Fatalf("decode expected request JSON: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("request template JSON = %s, want %s", template.Request, expected)
 	}
 }
 

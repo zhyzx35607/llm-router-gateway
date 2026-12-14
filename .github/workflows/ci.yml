@@ -66,6 +66,18 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test request-template browser flow
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export REQUEST_TEMPLATE_ARTIFACT_DIR="$RUNNER_TEMP/request-template-artifacts"
+          python3 -B scripts/smoke_request_template.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: request-template-browser-smoke
+          path: ${{ runner.temp }}/request-template-artifacts/
       - name: Smoke test cURL import
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

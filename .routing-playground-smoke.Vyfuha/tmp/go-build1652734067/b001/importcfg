@@ -1,0 +1,20 @@
+# import config
+packagefile bytes=/data/factory-tmp/auto-20261214-router-request-template/go-build/75/752e4045a6dfde6aae12ce3e0faf5685918ff08e80e4707d06b5cf3fb88b4089-d
+packagefile context=/data/factory-tmp/auto-20261214-router-request-template/go-build/1d/1d7de0a4a37a85ba81db03d7946fbd3cc1d567abb07bc71a5334e34747dd997e-d
+packagefile encoding/csv=/data/factory-tmp/auto-20261214-router-request-template/go-build/b3/b3462e04ed2c4fda617d2a9cf1f527e0ce526be21ae51f46df4355e8d54a3bc8-d
+packagefile encoding/json=/data/factory-tmp/auto-20261214-router-request-template/go-build/9a/9a00f3fd29541d4de55f18a4f26b656cf3a6172415bf21973c0a98226f6b5dfb-d
+packagefile errors=/data/factory-tmp/auto-20261214-router-request-template/go-build/f5/f5a87d177f954c3c21f6866840ba592bbe7a4ac35cdc378b350fa400dbe35758-d
+packagefile flag=/data/factory-tmp/auto-20261214-router-request-template/go-build/e5/e52cb5beb8e1adf9d89ae8d88cf9ca9841153745be928638794d2e6006dfa119-d
+packagefile fmt=/data/factory-tmp/auto-20261214-router-request-template/go-build/6a/6ac684b779dad008b4e8f57411749f7dfce5990a32b22f71db1c290070d0c1b5-d
+packagefile github.com/zhyzx35607/llm-router-gateway/gateway/prompt_batches=/data/factory-tmp/auto-20261214-router-request-template/go-build/e7/e7c40ecded98ef516e30f6ff5796cafe27a79098c0f18f73f4136e0a379d1cd1-d
+packagefile github.com/zhyzx35607/llm-router-gateway/internal/gateway=/data/factory-tmp/auto-20261214-router-request-template/go-build/1a/1a61a654f4ab901a5f4ee315dbccd84eddb477db7478ba6a58df389fbbccc92d-d
+packagefile io=/data/factory-tmp/auto-20261214-router-request-template/go-build/e9/e938a758c5f73fd4cc18f356a0551b65fb020bb5b71b0eebe654e2f9f4160d39-d
+packagefile log=/data/factory-tmp/auto-20261214-router-request-template/go-build/11/11ce0847fd172bffa5654a0cef988721d9444b5475c3ebd1ec19214c0f50656d-d
+packagefile net/http=/data/factory-tmp/auto-20261214-router-request-template/go-build/19/1946e968abef7a930a95406b519e3da4c55071ca7afe0be70538cb55a4edc396-d
+packagefile net/url=/data/factory-tmp/auto-20261214-router-request-template/go-build/ed/ed421816492738764bf86419e79420a94e11fb9193c7f67b150e7fa98a43ffaf-d
+packagefile os=/data/factory-tmp/auto-20261214-router-request-template/go-build/67/67e19fb8f99fe8f7846fdfefd6bd2bbf3b53572cc9909d9aa2cb327b5a9f337c-d
+packagefile path/filepath=/data/factory-tmp/auto-20261214-router-request-template/go-build/f4/f4cff2c4df665cc3e8a54d5c002550c3fe4f627f669c5fef94dee6368b20bba5-d
+packagefile strconv=/data/factory-tmp/auto-20261214-router-request-template/go-build/58/58353caac093da847b29d3aa534bb8cbb4ba13d3cec4b88010cb171852493bc1-d
+packagefile strings=/data/factory-tmp/auto-20261214-router-request-template/go-build/eb/eb4f0f30ddf08a9e1e7ef4ccb5b735a947a2e75455837ceb8f10778c14880c81-d
+packagefile time=/data/factory-tmp/auto-20261214-router-request-template/go-build/2f/2f4d1f14dcf9880c75a9c0ec52808a95c3d4a29b2dab1515e728af617c6aeafd-d
+packagefile runtime=/data/factory-tmp/auto-20261214-router-request-template/go-build/1a/1a8750378cc16a94feb286790ffe6bd323f279993f66a3f56de6bf242dff3e74-d

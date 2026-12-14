@@ -12,15 +12,23 @@
   const remove = field('delete');
   const load = field('load');
   const create = field('new');
+  const variableFields = field('variables');
+  const preview = field('preview');
+  const previewEmpty = field('preview-empty');
+  const previewEmptyText = previewEmpty.textContent;
+  const variablePattern = /\{\{([^{}]+)\}\}/g;
+  const numericFields = new Set(replayNumberFields.map(([key]) => key));
   let templates = [];
   let selected = null;
+  const variableValues = new Map();
+  let renderedVariableNames;
 
   function notify(message, error = false) {
     status.textContent = message;
     status.classList.toggle('error', error);
   }
 
-  function readRequest() {
+  function parseRequest() {
     let request;
     try {
       request = JSON.parse(requestTemplateJSON.value, (key, value) => {
@@ -29,12 +37,113 @@
         return credential ? undefined : value;
       });
     } catch {
-      return notify('请求内容必须是有效的 JSON。', true);
+      return { error: '请求内容必须是有效的 JSON。' };
     }
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
-      return notify('请求内容必须是 JSON 对象。', true);
+      return { error: '请求内容必须是 JSON 对象。' };
     }
-    return request;
+    return { request };
+  }
+
+  function readRequest() {
+    const result = parseRequest();
+    if (result.error) {
+      notify(result.error, true);
+      return null;
+    }
+    return result.request;
+  }
+
+  function collectVariableNames(value, names = new Set()) {
+    if (typeof value === 'string') {
+      for (const [, rawName] of value.matchAll(variablePattern)) {
+        const variableName = rawName.trim();
+        if (variableName) names.add(variableName);
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach((item) => collectVariableNames(item, names));
+    } else if (value && typeof value === 'object') {
+      Object.values(value).forEach((item) => collectVariableNames(item, names));
+    }
+    return names;
+  }
+
+  function replaceVariables(value) {
+    if (typeof value === 'string') {
+      return value.replace(variablePattern, (placeholder, rawName) => variableValues.get(rawName.trim()) ?? placeholder);
+    }
+    if (Array.isArray(value)) return value.map(replaceVariables);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceVariables(item)]));
+    }
+    return value;
+  }
+
+  function resolveParameter(key, value) {
+    const isStream = key === 'stream';
+    if (typeof value !== 'string' || (!isStream && !numericFields.has(key))) return replaceVariables(value);
+
+    const match = value.match(/^\{\{([^{}]+)\}\}$/);
+    const variableName = match?.[1].trim();
+    if (!variableName) return replaceVariables(value);
+
+    let resolved;
+    try {
+      resolved = JSON.parse(variableValues.get(variableName));
+    } catch {
+      resolved = undefined;
+    }
+    if (isStream ? typeof resolved === 'boolean' : Number.isFinite(resolved)) return resolved;
+    const requiredType = isStream ? '布尔值（true 或 false）' : '有效的 JSON 数字';
+    throw new Error(`变量“${variableName}”用于参数 ${key} 时必须填写${requiredType}。`);
+  }
+
+  function resolveRequestVariables(request) {
+    try {
+      return {
+        request: Object.fromEntries(Object.entries(request).map(([key, value]) => [key, resolveParameter(key, value)])),
+      };
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  function hasVariableValue(variableName) {
+    return variableValues.has(variableName);
+  }
+
+  function renderVariableFields(names) {
+    const unchanged = names.length === renderedVariableNames?.length
+      && names.every((name, index) => name === renderedVariableNames[index]);
+    if (unchanged) return;
+    renderedVariableNames = names;
+    variableFields.hidden = !names.length;
+    variableFields.replaceChildren(...names.map((variableName) => {
+      const label = element('label', 'request-template-field');
+      label.append(element('span', 'field-label', variableName));
+      const input = document.createElement('textarea');
+      input.rows = 2;
+      input.autocomplete = 'off';
+      input.dataset.templateVariable = variableName;
+      input.value = variableValues.get(variableName) || '';
+      label.append(input);
+      return label;
+    }));
+  }
+
+  function updateTemplatePreview() {
+    const parsed = requestTemplateJSON.value.trim() ? parseRequest() : {};
+    const names = parsed.request ? [...collectVariableNames(parsed.request)] : [];
+    renderVariableFields(names);
+    const ready = names.every(hasVariableValue);
+    const resolved = ready && names.length ? resolveRequestVariables(parsed.request) : parsed;
+    const showPreview = Boolean(names.length && ready && resolved.request);
+    preview.hidden = !showPreview;
+    previewEmpty.hidden = showPreview;
+    previewEmpty.textContent = resolved.error || previewEmptyText;
+    preview.textContent = showPreview ? JSON.stringify(resolved.request, null, 2) : '';
+    load.disabled = !ready || !resolved.request;
+    return resolved.error;
   }
 
   function renderList() {
@@ -57,9 +166,12 @@
     name.value = template?.name || '';
     description.value = template?.description || '';
     requestTemplateJSON.value = template ? JSON.stringify(template.request, null, 2) : '';
-    remove.disabled = load.disabled = !template;
+    variableValues.clear();
+    renderedVariableNames = undefined;
+    remove.disabled = !template;
     invalidateRequestTemplateCurl();
     loadTemplateReplay(null);
+    updateTemplatePreview();
     notify('');
     renderList();
   }
@@ -122,15 +234,21 @@
     if (selected && confirm(`确定删除模板“${selected.name}”吗？`)) persist(null);
   });
   load.addEventListener('click', () => {
-    const request = readRequest();
-    if (!request) return;
+    const templateRequest = readRequest();
+    if (!templateRequest) return;
+    const names = [...collectVariableNames(templateRequest)];
+    if (!names.every(hasVariableValue)) return notify('请填写所有变量后再载入。', true);
+    const { request, error } = names.length ? resolveRequestVariables(templateRequest) : { request: templateRequest };
+    if (error) return notify(error, true);
     if (!Array.isArray(request.messages) || !request.messages.length) return notify('请至少填写一条聊天消息。', true);
     loadTemplateReplay(request);
     notify('已载入请求重放，请核对后再发送。');
   });
-  form.addEventListener('input', () => {
-    load.disabled = !requestTemplateJSON.value.trim();
-    notify('');
+  form.addEventListener('input', (event) => {
+    const variableName = event.target.dataset.templateVariable;
+    if (variableName) variableValues.set(variableName, event.target.value);
+    const error = event.target === requestTemplateJSON || variableName ? updateTemplatePreview() : undefined;
+    notify(error || '', Boolean(error));
   });
   loadList();
 })();

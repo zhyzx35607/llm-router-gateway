@@ -899,21 +899,33 @@ bash scripts/smoke_history_to_debug.sh
 
 ## 完整请求模板
 
-请求模板用于保存完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。仪表盘的“请求模板”区支持新建、编辑、复制和删除模板，也可将模板载入请求重放编辑器进行检查或修改。选中模板后点击“查看命令”可生成对应的 cURL 命令，再点击“复制 curl”复制。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
+请求模板位于实际请求调试页的“请求模板”管理区，用于保存完整聊天请求 JSON，包括模型别名、消息和生成参数。点击“新建模板”，在 JSON 字符串值中用 `{{变量名}}` 标出每次需要填写的内容，例如消息里的 `{{用户问题}}` 和模型字段里的 `{{模型}}`，然后保存模板。选中模板后，页面会为每个不同变量显示输入框；普通变量会按文本替换，数值参数（如 `temperature`、`max_tokens`）必须填写有效的 JSON 数字，`stream` 变量必须填写 `true` 或 `false`。填写全部变量后检查“替换后的完整 JSON 预览”，再点击“载入到请求重放”，核对或编辑请求，最后手动发送。变量值只用于当前页面的预览和本次载入，不会写回模板；重新选择模板或刷新页面后需要重新填写。选中已有模板后修改名称、说明或请求 JSON 并保存即可编辑，也可删除模板。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
 
 ```yaml
 request_templates: data/request-templates.json
 ```
 
-要为已保存的模板生成命令，可在“请求模板”区选中模板并点击“查看命令”，然后点击“复制 curl”。如需生成 cURL、Python 或 JavaScript 示例，或在仪表盘直接试运行请求，则使用主仪表盘的“代码示例”区：选择模型并填写消息，点击“生成示例”；“试运行”会发送请求，切换到 cURL 标签并点击“复制代码”则可复制命令。执行复制的命令前，先设置网关客户端标识：
+模板中的 `stream` 参数随请求一起载入重放，沿用现有的流式响应处理。模板区的“查看命令”会根据编辑器中的原始请求 JSON 生成 cURL；如果请求含变量占位符，命令中仍会保留占位符，不会自动带入变量输入框里的值。也可在请求调试页通过现有“从 cURL 导入”入口载入命令请求草稿；导入不会执行命令，核对后再手动发送。如需生成 cURL、Python 或 JavaScript 示例，或在仪表盘直接试运行请求，则使用主仪表盘的“代码示例”区：选择模型并填写消息，点击“生成示例”；“试运行”会发送请求，切换到 cURL 标签并点击“复制代码”则可复制命令。执行复制的命令前，先设置网关客户端标识：
 
 ```sh
 export GATEWAY_API_KEY='local-demo'
 ```
 
-执行 cURL 命令会通过网关发送真实请求，可能产生费用。`GATEWAY_API_KEY` 仅用于识别网关客户端和统计用量，不要填入上游服务商密钥。可运行 [`bash scripts/smoke_copy_curl.sh`](scripts/smoke_copy_curl.sh) 使用本地测试上游验证模板 UI 生成、复制并执行 JSON 与 SSE cURL 命令，同时检查中文、换行、单双引号、反斜杠、变量、反引号及 shell 元字符，以及请求参数和响应；通过时会打印复制的命令、请求与响应，失败时会列出命令、退出码、标准输出和标准错误。该脚本依赖 Bash、Go、Python 3、Python Playwright、已安装的 Playwright Chromium 和 `curl`，不调用真实服务商；配置、浏览器用户数据和网关二进制放入自动清理的临时目录，并复用 Go 默认构建缓存以避免重复冷编译。CI 会在可用时复用 Playwright Chromium，否则安装后运行该 smoke。代码示例区的生成与执行可通过 [`bash scripts/smoke-request-curl.sh`](scripts/smoke-request-curl.sh) 验证；请求模板的保存、读取和重放 API 可通过 [`bash scripts/smoke-request-templates.sh`](scripts/smoke-request-templates.sh) 验证。这些本地冒烟测试不调用真实服务商。
+执行 cURL 命令或在页面发送请求都会通过网关访问真实上游，可能产生费用或消耗配额。`GATEWAY_API_KEY` 仅用于识别网关客户端和统计用量，不要填入上游服务商密钥。保存前请检查请求 JSON、变量占位符和内容，移除个人信息、业务机密及其他不应长期留存或共享的内容。
 
-首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息，带有凭据字段的请求会被拒绝。保存前仍应检查消息和自定义字段，移除个人信息、业务机密及其他不应长期留存或共享的内容。请勿把密钥写进请求 JSON。
+可运行 [`bash scripts/smoke_copy_curl.sh`](scripts/smoke_copy_curl.sh) 使用本地测试上游验证模板 UI 生成、复制并执行 JSON 与 SSE cURL 命令，同时检查中文、换行、单双引号、反斜杠、变量、反引号及 shell 元字符，以及请求参数和响应；通过时会打印复制的命令、请求与响应，失败时会列出命令、退出码、标准输出和标准错误。该脚本依赖 Bash、Go、Python 3、Python Playwright、已安装的 Playwright Chromium 和 `curl`，不调用真实服务商；配置、浏览器用户数据和网关二进制放入自动清理的临时目录，并复用 Go 默认构建缓存以避免重复冷编译。CI 会在可用时复用 Playwright Chromium，否则安装后运行该 smoke。代码示例区的生成与执行可通过 [`bash scripts/smoke-request-curl.sh`](scripts/smoke-request-curl.sh) 验证；请求模板的保存、读取和重放 API 可通过 [`bash scripts/smoke-request-templates.sh`](scripts/smoke-request-templates.sh) 验证。
+
+本地模板冒烟测试使用 Playwright 和 Chromium，并启动临时网关和本地兼容测试上游。
+
+```sh
+python3 scripts/smoke_request_template.py
+```
+
+脚本验证重启网关后仍可载入带占位符的模板，填齐变量后可查看完整 JSON 预览、载入重放并发送。它核对本地上游收到的非流式请求及浏览器显示的响应。
+
+流式调试台的分段显示可运行 `python3 -B scripts/smoke_stream_preview.py` 验证。主调试页的 cURL 导入、编辑后发送，以及流式和非流式响应由 `python3 scripts/smoke_curl_import.py` 验证。
+
+首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息，带有凭据字段的请求会被拒绝。请勿把密钥写进请求 JSON。
 
 保存或读取模板本身不会调用模型；通过网关提交其中的请求才会访问真实上游，并可能产生费用或消耗配额。提交前请核对目标模型、消息内容、输出长度等参数，并确认当前路由和服务商配置符合预期。
 
