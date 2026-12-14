@@ -800,10 +800,10 @@ bash scripts/smoke-request-replay.sh
 可用本地浏览器冒烟脚本验收“带入调试”流程：
 
 ```sh
-bash scripts/smoke_history_to_debug.sh
+bash scripts/smoke_current_head_recovery.sh
 ```
 
-脚本使用 Python Playwright 和 Chromium，并复用本机可用的 Playwright/Chromium；它通过可控上游验证确认发送前没有上游调用、编辑后的请求正文确实到达上游、原历史记录保持不变，以及缺失输入快照时页面如实提示无法恢复。验收证据默认写入自动创建的临时目录；设置 `HISTORY_DEBUG_ARTIFACT_DIR` 可指定证据输出目录并保留产物。
+脚本复用现有历史调试浏览器验收，不另建历史或调试模块。它启动真实网关和本地可控协议上游，再通过 Playwright/Chromium 验证请求历史、路由详情、“带入调试”入口、编辑后显式发送、原记录不变及缺失输入快照时的提示；并确认请求确实到达上游。脚本复用本机可用的 Playwright/Chromium，不访问真实服务商。验收截图和脱敏证据默认写入自动创建的临时目录；设置 `HISTORY_DEBUG_ARTIFACT_DIR` 可指定并保留产物。
 
 ## 完整请求模板
 
@@ -921,6 +921,7 @@ bash scripts/smoke-request-templates.sh
 )
 bash scripts/smoke_copy_curl.sh
 bash scripts/smoke_route_journey.sh
+bash scripts/smoke_current_head_recovery.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
@@ -932,7 +933,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_route_journey.sh` 和 `smoke_history_to_debug.sh` 共用 Playwright 和 Chromium；历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_route_journey.sh` 和 `smoke_current_head_recovery.sh` 共用 Playwright 和 Chromium；当前提交恢复冒烟复用 `smoke_history_to_debug.sh` 的历史调试场景，使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 

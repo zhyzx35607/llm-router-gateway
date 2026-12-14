@@ -83,13 +83,13 @@ jobs:
         with:
           name: routing-journey-browser-smoke
           path: ${{ runner.temp }}/routing-journey-artifacts/
-      - name: Smoke test browser history to debug
+      - name: 验证当前提交的历史调试浏览器流程
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
           export HISTORY_DEBUG_ARTIFACT_DIR="$RUNNER_TEMP/history-debug-artifacts"
-          bash scripts/smoke_history_to_debug.sh
+          bash scripts/smoke_current_head_recovery.sh
           test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
           test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
           test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
