@@ -350,6 +350,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleModelCompareModels(w, r)
 	case r.URL.Path == "/dashboard/api/model-compare/run":
 		g.handleModelCompareRun(w, r)
+	case r.URL.Path == "/dashboard/api/provider-comparison/run":
+		g.handleProviderComparisonRun(w, r)
 	case r.URL.Path == "/dashboard/api/request-cost-estimator/estimate":
 		g.handleRequestCostEstimate(w, r)
 	case r.URL.Path == requestCurlAPIPath:
@@ -791,6 +793,243 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	result.EstimatedCostUSD = record.EstimatedCostUSD
 	g.addRecord(record)
 	writeJSON(w, http.StatusOK, result)
+}
+
+type providerComparisonRunRequest struct {
+	ModelIDs []string        `json:"model_ids"`
+	Request  json.RawMessage `json:"request"`
+}
+
+type providerComparisonResult struct {
+	ModelID       string `json:"model_id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+	StatusCode    int    `json:"status_code"`
+	StatusText    string `json:"status_text"`
+	Status        string `json:"status"`
+	LatencyMS     int64  `json:"latency_ms"`
+	Content       string `json:"content"`
+	Error         string `json:"error,omitempty"`
+}
+
+func (g *Gateway) handleProviderComparisonRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	var input providerComparisonRunRequest
+	if err := decoder.Decode(&input); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body is too large"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	var requestFields map[string]json.RawMessage
+	if len(input.Request) == 0 || json.Unmarshal(input.Request, &requestFields) != nil || requestFields == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request must be a JSON object"})
+		return
+	}
+	if len(input.ModelIDs) < 2 || len(input.ModelIDs) > 4 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "select between 2 and 4 models"})
+		return
+	}
+
+	selected := make([]Model, 0, len(input.ModelIDs))
+	seen := make(map[string]struct{}, len(input.ModelIDs))
+	for _, modelID := range input.ModelIDs {
+		if _, exists := seen[modelID]; exists {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model IDs must be unique"})
+			return
+		}
+		seen[modelID] = struct{}{}
+		var match *Model
+		for index := range g.modelList {
+			if modelCompareID(g.modelList[index]) == modelID {
+				match = &g.modelList[index]
+				break
+			}
+		}
+		if match == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model ID is not configured"})
+			return
+		}
+		selected = append(selected, *match)
+	}
+
+	results := make([]providerComparisonResult, 0, len(selected))
+	for _, model := range selected {
+		results = append(results, g.runProviderComparison(r, model, requestFields))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (g *Gateway) runProviderComparison(r *http.Request, model Model, requestFields map[string]json.RawMessage) providerComparisonResult {
+	started := time.Now()
+	result := providerComparisonResult{
+		ModelID: modelCompareID(model), Name: model.Alias, Provider: model.Provider.Name,
+		UpstreamModel: model.Model, StatusCode: http.StatusBadGateway,
+		StatusText: http.StatusText(http.StatusBadGateway), Status: "failed",
+	}
+	setError := func(message string) providerComparisonResult {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = message
+		return result
+	}
+
+	requestObject := make(map[string]json.RawMessage, len(requestFields)+1)
+	for key, value := range requestFields {
+		requestObject[key] = value
+	}
+	modelJSON, err := json.Marshal(model.Model)
+	if err != nil {
+		return setError("could not prepare upstream request")
+	}
+	requestObject["model"] = modelJSON
+	body, err := json.Marshal(requestObject)
+	if err != nil {
+		return setError("could not prepare upstream request")
+	}
+	upstreamURL, err := completionURL(model.Provider.BaseURL)
+	if err != nil {
+		return setError("invalid upstream URL")
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(body))
+	if err != nil {
+		return setError("could not create upstream request")
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	if model.Provider.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
+	}
+	response, err := g.client.Do(request)
+	if err != nil {
+		return setError("upstream request failed")
+	}
+	defer response.Body.Close()
+	result.StatusCode = response.StatusCode
+	result.StatusText = http.StatusText(response.StatusCode)
+	if result.StatusText == "" {
+		result.StatusText = "Upstream response"
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		return result
+	}
+
+	const maxResponseBytes = 8 << 20
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil {
+		result.StatusCode = http.StatusBadGateway
+		result.StatusText = http.StatusText(http.StatusBadGateway)
+		return setError("failed to read upstream response")
+	}
+	if len(responseBody) > maxResponseBytes {
+		result.StatusCode = http.StatusBadGateway
+		result.StatusText = http.StatusText(http.StatusBadGateway)
+		return setError("upstream response is too large")
+	}
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]))
+	if contentType == "text/event-stream" {
+		content, valid := parseProviderComparisonSSE(responseBody)
+		if !valid {
+			result.StatusCode = http.StatusBadGateway
+			result.StatusText = http.StatusText(http.StatusBadGateway)
+			return setError("upstream returned an invalid response")
+		}
+		result.Content = content
+	} else {
+		content, valid := parseProviderComparisonJSON(responseBody)
+		if !valid {
+			result.StatusCode = http.StatusBadGateway
+			result.StatusText = http.StatusText(http.StatusBadGateway)
+			return setError("upstream returned an invalid response")
+		}
+		result.Content = content
+	}
+	result.Status = "success"
+	result.LatencyMS = time.Since(started).Milliseconds()
+	return result
+}
+
+func parseProviderComparisonSSE(data []byte) (string, bool) {
+	content := &strings.Builder{}
+	var usage *Usage
+	var eventData []string
+	valid := false
+	flushEvent := func() {
+		if len(eventData) == 0 {
+			return
+		}
+		_, eventValid := parseChunk([]byte(strings.Join(eventData, "\n")), content, &usage)
+		valid = valid || eventValid
+		eventData = eventData[:0]
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 4096), len(data)+1)
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if line == "" {
+			flushEvent()
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			value := strings.TrimPrefix(line, "data:")
+			eventData = append(eventData, strings.TrimPrefix(value, " "))
+		}
+	}
+	if scanner.Err() != nil {
+		return "", false
+	}
+	flushEvent()
+	return content.String(), valid
+}
+
+func parseProviderComparisonJSON(data []byte) (string, bool) {
+	var response struct {
+		Choices []struct {
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+			Text string `json:"text"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil || response.Choices == nil {
+		return "", false
+	}
+	var content strings.Builder
+	for _, choice := range response.Choices {
+		if len(choice.Message.Content) > 0 && string(choice.Message.Content) != "null" {
+			var text string
+			if err := json.Unmarshal(choice.Message.Content, &text); err == nil {
+				content.WriteString(text)
+				continue
+			}
+			var parts []struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(choice.Message.Content, &parts) == nil {
+				for _, part := range parts {
+					content.WriteString(part.Text)
+				}
+			}
+		} else {
+			content.WriteString(choice.Text)
+		}
+	}
+	return content.String(), true
 }
 
 type providerLatencyOption struct {

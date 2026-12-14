@@ -66,6 +66,18 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test model comparison browser flow
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export MODEL_COMPARE_ARTIFACT_DIR="$RUNNER_TEMP/model-compare-artifacts"
+          python3 -B scripts/smoke_model_compare_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-compare-browser-smoke
+          path: ${{ runner.temp }}/model-compare-artifacts/
       - name: Smoke test request-template browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

@@ -639,6 +639,36 @@
             </div>
           </form>
 
+          <section id="provider-comparison" class="provider-comparison" aria-labelledby="provider-comparison-heading">
+            <div class="compare-results-heading">
+              <div>
+                <p class="eyebrow">服务商模型对比</p>
+                <h3 id="provider-comparison-heading">并排比较当前请求</h3>
+              </div>
+            </div>
+            <p class="model-compare-intro">使用上方调试台当前的完整请求内容，分别发送给所选的 2–4 个已配置模型；实际请求可能产生费用。</p>
+            <div class="model-compare-select-heading">
+              <span id="provider-comparison-model-label" class="field-label">选择服务商模型</span>
+              <span id="provider-comparison-selection-status" class="compare-status" role="status" aria-live="polite">正在读取模型列表…</span>
+            </div>
+            <div id="provider-comparison-models" class="compare-model-list" role="group" aria-labelledby="provider-comparison-model-label">
+              <p class="compare-empty">正在读取已配置模型…</p>
+            </div>
+            <div class="model-compare-actions">
+              <p id="provider-comparison-status" class="compare-status" role="status" aria-live="polite">填写有效请求并选择 2–4 个模型后即可比较。</p>
+              <button id="provider-comparison-run" class="send-button" type="button" disabled><span>并排比较</span><span aria-hidden="true">↗</span></button>
+            </div>
+            <section id="provider-comparison-results-wrap" aria-label="服务商模型比较结果" hidden>
+              <div class="compare-results-heading">
+                <div>
+                  <p class="eyebrow">比较结果</p>
+                  <h3>各模型响应</h3>
+                </div>
+              </div>
+              <div id="provider-comparison-results" class="compare-results"></div>
+            </section>
+          </section>
+
           <dialog id="compare-confirmation" class="compare-confirmation" aria-labelledby="compare-confirmation-title" lang="zh-CN">
             <div class="compare-confirmation-heading">
               <p class="eyebrow">发送前确认</p>
