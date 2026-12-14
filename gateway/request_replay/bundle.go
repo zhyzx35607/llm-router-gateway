@@ -159,6 +159,9 @@ func ImportBundle(data []byte) (Bundle, error) {
 	if !ok {
 		return Bundle{}, bundleError("导入失败：缺少 cURL 字段，请重新导出回放文件")
 	}
+	if trimmedCurl := bytes.TrimSpace(curlRaw); len(trimmedCurl) == 0 || trimmedCurl[0] != '"' {
+		return Bundle{}, bundleError("导入失败：cURL 字段格式无效，请重新导出回放文件")
+	}
 	var curl string
 	if err := json.Unmarshal(curlRaw, &curl); err != nil {
 		return Bundle{}, bundleError("导入失败：cURL 字段格式无效，请重新导出回放文件")

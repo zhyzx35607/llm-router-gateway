@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -79,8 +80,14 @@ class ControlledUpstream:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self.lock = threading.Lock()
+        self.ready = threading.Event()
 
         owner = self
+        ready = self.ready
+
+        class ReadyThreadingHTTPServer(ThreadingHTTPServer):
+            def service_actions(self) -> None:
+                ready.set()
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
@@ -152,9 +159,10 @@ class ControlledUpstream:
             def log_message(self, *_args: Any) -> None:
                 return
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ReadyThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, name="bundle-smoke-upstream", daemon=True)
+        self.thread_started = False
 
     @property
     def url(self) -> str:
@@ -162,11 +170,18 @@ class ControlledUpstream:
 
     def start(self) -> None:
         self.thread.start()
+        self.thread_started = True
+        if not self.ready.wait(timeout=5):
+            raise RuntimeError("controlled upstream did not become ready")
 
     def stop(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=3)
+        try:
+            if self.thread_started and self.ready.wait(timeout=3):
+                self.server.shutdown()
+        finally:
+            self.server.server_close()
+            if self.thread_started:
+                self.thread.join(timeout=3)
 
     def summary(self) -> list[dict[str, Any]]:
         with self.lock:
@@ -202,6 +217,11 @@ def open_json(url: str, payload: Any | None = None, timeout: float = 30) -> tupl
         except (UnicodeDecodeError, json.JSONDecodeError):
             decoded = raw.decode("utf-8", errors="replace")
         return int(response.status), dict(response.headers.items()), decoded
+
+
+def response_header(headers: dict[str, str], name: str) -> str:
+    normalized_name = name.casefold()
+    return next((value for key, value in headers.items() if key.casefold() == normalized_name), "")
 
 
 def assert_check(validation: dict[str, Any], name: str, condition: bool, detail: str) -> None:
@@ -289,6 +309,31 @@ def first_object(value: Any, key: str) -> Any | None:
     return None
 
 
+def request_credentials_removed(value: Any) -> bool:
+    request = first_object(value, "request")
+    if not isinstance(request, dict):
+        return False
+    headers = request.get("headers")
+    metadata = request.get("metadata")
+    endpoint = request.get("endpoint")
+    credential_request_fields = {"api_key", "API-Key", "Authorization", "authorization"}
+    credential_header_fields = {
+        "Authorization", "authorization", "X-Api-Key", "X-Client-Secret", "Cookie",
+    }
+    credential_metadata_fields = {"client_secret", "accessToken"}
+    return (
+        not credential_request_fields.intersection(request)
+        and (not isinstance(headers, dict) or not credential_header_fields.intersection(headers))
+        and (not isinstance(metadata, dict) or not credential_metadata_fields.intersection(metadata))
+        and (
+            not isinstance(endpoint, str)
+            or all(marker not in endpoint for marker in (
+                "user:pass@", "api_key=", "access_token=", "client_secret=",
+            ))
+        )
+    )
+
+
 def main() -> int:
     artifacts = artifact_directory()
     repo_root = Path(__file__).resolve().parents[1]
@@ -296,13 +341,17 @@ def main() -> int:
     failure_records: list[str] = []
     gateway_process: subprocess.Popen[Any] | None = None
     upstream = ControlledUpstream()
-    raw_log_path = Path(tempfile.mkstemp(prefix="bundle-smoke-gateway.", suffix=".log")[1])
-    build_directory = Path(tempfile.mkdtemp(prefix="bundle-smoke-build."))
+    raw_log_path: Path | None = None
+    build_directory: Path | None = None
     gateway_url = ""
     bundle: Any = None
     imported: Any = None
     run_response: Any = None
     try:
+        raw_log_fd, raw_log_name = tempfile.mkstemp(prefix="bundle-smoke-gateway.", suffix=".log")
+        os.close(raw_log_fd)
+        raw_log_path = Path(raw_log_name)
+        build_directory = Path(tempfile.mkdtemp(prefix="bundle-smoke-build."))
         upstream.start()
         gateway_port = free_port()
         gateway_url = f"http://127.0.0.1:{gateway_port}"
@@ -331,15 +380,14 @@ def main() -> int:
             raise SmokeFailure("go build failed")
         env = os.environ.copy()
         env[API_KEY_ENV] = API_KEY
-        log_file = raw_log_path.open("w", encoding="utf-8")
-        gateway_process = subprocess.Popen(
-            [str(binary_path), "--config", str(config_path)],
-            cwd=repo_root,
-            env=env,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-        )
-        log_file.close()
+        with raw_log_path.open("w", encoding="utf-8") as log_file:
+            gateway_process = subprocess.Popen(
+                [str(binary_path), "--config", str(config_path)],
+                cwd=repo_root,
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
         wait_for_gateway(gateway_process, gateway_url)
         assert_check(validation, "gateway_ready", True, "local gateway responded to /v1/models")
 
@@ -354,7 +402,7 @@ def main() -> int:
         )
         assert_check(validation, "initial_chat", chat_status == 200, f"HTTP {chat_status}")
         assert_check(validation, "initial_completion", RUN_MARKER in " ".join(completion_content(chat_payload)), "completion marker returned")
-        request_id = chat_headers.get("X-LLM-Router-Request-ID", "")
+        request_id = response_header(chat_headers, "X-LLM-Router-Request-ID")
         assert_check(validation, "request_id", bool(request_id), "gateway returned a request id")
         if not request_id:
             raise SmokeFailure("initial request did not return X-LLM-Router-Request-ID")
@@ -372,9 +420,27 @@ def main() -> int:
         export_request = dict(replay_request)
         export_request.update({
             "api_key": FIXTURE_SECRET,
-            "headers": {"Authorization": "Bearer " + FIXTURE_SECRET},
-            "metadata": {"client_secret": FIXTURE_SECRET},
-            "endpoint": "http://user:pass@example.invalid/v1?api_key=" + FIXTURE_SECRET,
+            "API-Key": FIXTURE_SECRET,
+            "Authorization": "Bearer " + FIXTURE_SECRET,
+            "headers": {
+                "Authorization": "Bearer " + FIXTURE_SECRET,
+                "X-Api-Key": FIXTURE_SECRET,
+                "X-Client-Secret": FIXTURE_SECRET,
+                "Cookie": "session=" + FIXTURE_SECRET,
+                "Content-Type": "application/json",
+                "X-Trace": "keep-this-header",
+            },
+            "metadata": {
+                "client_secret": FIXTURE_SECRET,
+                "accessToken": FIXTURE_SECRET,
+                "label": "keep-this-metadata",
+            },
+            "endpoint": (
+                "http://user:pass@example.invalid/v1?api_key=" + FIXTURE_SECRET
+                + "&access_token=" + FIXTURE_SECRET
+                + "&client_secret=" + FIXTURE_SECRET
+                + "&keep=1"
+            ),
         })
         metadata = {"model": MODEL_ALIAS, "router_provider": PROVIDER_NAME}
         export_status, _export_headers, export_payload = open_json(
@@ -387,31 +453,84 @@ def main() -> int:
         if not isinstance(bundle, dict):
             raise SmokeFailure("export response did not contain a bundle object")
         serialized_bundle = json.dumps(bundle, ensure_ascii=False)
-        assert_check(validation, "bundle_sanitized", FIXTURE_SECRET not in serialized_bundle and API_KEY not in serialized_bundle, "bundle contains no fixture credentials")
+        assert_check(
+            validation,
+            "bundle_json_readable",
+            json.loads(serialized_bundle) == bundle,
+            "bundle round-trips as readable JSON",
+        )
+        assert_check(
+            validation,
+            "bundle_sanitized",
+            FIXTURE_SECRET not in serialized_bundle
+            and API_KEY not in serialized_bundle
+            and "user:pass@" not in serialized_bundle
+            and "api_key=" not in serialized_bundle,
+            "bundle contains no fixture credentials or URL credentials",
+        )
+        assert_check(validation, "bundle_request_credentials_removed", request_credentials_removed(bundle), "request credential fields are removed")
         bundle_request = bundle.get("request")
         assert_check(validation, "bundle_request", isinstance(bundle_request, dict) and bundle_request.get("model") == MODEL_ALIAS, "bundle keeps the model and request object")
         assert_check(validation, "bundle_prompt", isinstance(bundle_request, dict) and bundle_request.get("messages") == chat_request["messages"], "bundle keeps the replay messages")
+        clean_headers = bundle_request.get("headers") if isinstance(bundle_request, dict) else None
+        clean_metadata = bundle_request.get("metadata") if isinstance(bundle_request, dict) else None
+        clean_endpoint = bundle_request.get("endpoint") if isinstance(bundle_request, dict) else None
+        assert_check(
+            validation,
+            "bundle_safe_fields_preserved",
+            isinstance(clean_headers, dict)
+            and clean_headers.get("Content-Type") == "application/json"
+            and clean_headers.get("X-Trace") == "keep-this-header"
+            and isinstance(clean_metadata, dict)
+            and clean_metadata.get("label") == "keep-this-metadata"
+            and isinstance(clean_endpoint, str)
+            and "keep=1" in clean_endpoint,
+            "sanitization preserves non-credential headers, metadata, and URL parameters",
+        )
 
         import_status, _import_headers, imported = open_json(
             gateway_url + "/dashboard/api/request-replay/bundle/import", {"bundle": bundle}
         )
         assert_check(validation, "bundle_import", import_status == 200, f"HTTP {import_status}")
         imported_serialized = json.dumps(imported, ensure_ascii=False)
-        assert_check(validation, "import_sanitized", FIXTURE_SECRET not in imported_serialized and API_KEY not in imported_serialized, "import response contains no fixture credentials")
+        assert_check(
+            validation,
+            "import_sanitized",
+            FIXTURE_SECRET not in imported_serialized
+            and API_KEY not in imported_serialized
+            and "user:pass@" not in imported_serialized
+            and "api_key=" not in imported_serialized,
+            "import response contains no fixture credentials or URL credentials",
+        )
+        assert_check(validation, "import_request_credentials_removed", request_credentials_removed(imported), "imported request credential fields are removed")
         imported_request = first_object(imported, "request")
-        assert_check(validation, "import_request", isinstance(imported_request, dict) and imported_request.get("model") == MODEL_ALIAS, "import retains the request")
+        assert_check(
+            validation,
+            "import_request",
+            isinstance(imported_request, dict)
+            and imported_request.get("model") == MODEL_ALIAS
+            and imported_request.get("messages") == chat_request["messages"],
+            "import retains the replay request",
+        )
 
-        # The import API also accepts a JSON string, which is the format used by
-        # file uploads in the dashboard. Keep this check tolerant of servers
-        # that only expose the object form during a rolling API upgrade.
+        # The dashboard uploads a file's JSON text rather than sending an object.
         string_import_status, _string_headers, string_import = open_json(
             gateway_url + "/dashboard/api/request-replay/bundle/import",
             {"bundle": json.dumps(bundle, ensure_ascii=False)},
         )
-        assert_check(validation, "bundle_import_string", string_import_status == 200, f"HTTP {string_import_status}")
+        string_import_request = first_object(string_import, "request")
+        assert_check(
+            validation,
+            "bundle_import_string",
+            string_import_status == 200
+            and isinstance(string_import_request, dict)
+            and string_import_request.get("model") == MODEL_ALIAS
+            and string_import_request.get("messages") == chat_request["messages"],
+            f"dashboard-style string upload returned HTTP {string_import_status} with the replay request",
+        )
 
         before_run_count = len(upstream.snapshot())
-        run_status, _run_headers, run_response = open_json(
+        run_status, run_headers, run_response = open_json(
             gateway_url + "/dashboard/api/request-replay/run", {"bundle": bundle}
         )
         assert_check(validation, "bundle_run", run_status == 200, f"HTTP {run_status}")
@@ -425,6 +544,27 @@ def main() -> int:
             assert_check(validation, "bundle_run_prompt", last_upstream.get("prompt") == ORIGINAL_PROMPT, "run restored the original message")
             assert_check(validation, "bundle_run_auth", last_upstream.get("authorized") is True, "run used configured provider credentials")
 
+        replay_request_id = response_header(run_headers, "X-LLM-Router-Request-ID")
+        assert_check(validation, "bundle_run_request_id", bool(replay_request_id), "run returned a queryable request id")
+        if not replay_request_id:
+            raise SmokeFailure("bundle run did not return X-LLM-Router-Request-ID")
+        replay_detail_status, _replay_detail_headers, replay_detail = open_json(
+            gateway_url + "/api/requests/" + replay_request_id
+        )
+        replay_record = replay_detail.get("request") if isinstance(replay_detail, dict) else None
+        replay_snapshot = replay_detail.get("replay_request") if isinstance(replay_detail, dict) else None
+        assert_check(
+            validation,
+            "bundle_run_queryable",
+            replay_detail_status == 200
+            and isinstance(replay_record, dict)
+            and replay_record.get("id") == replay_request_id
+            and isinstance(replay_snapshot, dict)
+            and replay_snapshot.get("model") == MODEL_ALIAS
+            and replay_snapshot.get("messages") == chat_request["messages"],
+            f"replayed request detail returned HTTP {replay_detail_status}",
+        )
+
         reread_status, _reread_headers, reread_payload = open_json(gateway_url + "/api/requests/" + request_id)
         reread_snapshot = reread_payload.get("replay_request") if isinstance(reread_payload, dict) else None
         assert_check(validation, "history_unchanged", reread_status == 200 and reread_snapshot == replay_request, "original history snapshot remains unchanged")
@@ -433,33 +573,45 @@ def main() -> int:
         failure_records.append(sanitized_text("".join(traceback.format_exception(type(error), error, error.__traceback__)), repo_root))
         validation["status"] = "failed"
     finally:
-        stop_process(gateway_process)
-        upstream.stop()
+        cleanup_errors: list[str] = []
         try:
-            service_log = raw_log_path.read_text(encoding="utf-8", errors="replace")
+            stop_process(gateway_process)
+        except Exception as error:  # noqa: BLE001
+            cleanup_errors.append(sanitized_text(f"gateway cleanup failed: {error}", repo_root))
+        try:
+            upstream.stop()
+        except Exception as error:  # noqa: BLE001
+            cleanup_errors.append(sanitized_text(f"upstream cleanup failed: {error}", repo_root))
+        if cleanup_errors:
+            validation["status"] = "failed"
+            failure_records.extend(cleanup_errors)
+        try:
+            service_log = raw_log_path.read_text(encoding="utf-8", errors="replace") if raw_log_path else ""
         except OSError as error:
             service_log = str(error)
-        (artifacts / "service.log").write_text(sanitized_text(service_log, repo_root), encoding="utf-8")
-        write_json(artifacts / "upstream-requests.json", upstream.summary())
-        if bundle is not None:
-            (artifacts / "bundle.json").write_text(sanitized_text(bundle, repo_root) + "\n", encoding="utf-8")
-        if imported is not None:
-            (artifacts / "imported-bundle.json").write_text(sanitized_text(imported, repo_root) + "\n", encoding="utf-8")
-        if run_response is not None:
-            (artifacts / "run-response.json").write_text(sanitized_text(run_response, repo_root) + "\n", encoding="utf-8")
-        write_json(artifacts / "validation.json", validation)
-        (artifacts / "failure.log").write_text("\n".join(failure_records), encoding="utf-8")
-        (artifacts / "exit-code.txt").write_text(("0" if validation["status"] == "passed" else "1") + "\n", encoding="utf-8")
         try:
-            raw_log_path.unlink()
-        except OSError:
-            pass
-        try:
-            for path in build_directory.iterdir():
-                path.unlink()
-            build_directory.rmdir()
-        except OSError:
-            pass
+            (artifacts / "service.log").write_text(sanitized_text(service_log, repo_root), encoding="utf-8")
+            write_json(artifacts / "upstream-requests.json", upstream.summary())
+            if bundle is not None:
+                (artifacts / "bundle.json").write_text(sanitized_text(bundle, repo_root) + "\n", encoding="utf-8")
+            if imported is not None:
+                (artifacts / "imported-bundle.json").write_text(sanitized_text(imported, repo_root) + "\n", encoding="utf-8")
+            if run_response is not None:
+                (artifacts / "run-response.json").write_text(sanitized_text(run_response, repo_root) + "\n", encoding="utf-8")
+            write_json(artifacts / "validation.json", validation)
+            (artifacts / "failure.log").write_text("\n".join(failure_records), encoding="utf-8")
+            (artifacts / "exit-code.txt").write_text(("0" if validation["status"] == "passed" else "1") + "\n", encoding="utf-8")
+        except OSError as error:
+            validation["status"] = "failed"
+            failure_records.append(sanitized_text(f"artifact writing failed: {error}", repo_root))
+        finally:
+            if raw_log_path is not None:
+                try:
+                    raw_log_path.unlink()
+                except OSError:
+                    pass
+            if build_directory is not None:
+                shutil.rmtree(build_directory, ignore_errors=True)
 
     if validation["status"] == "passed":
         print(f"request replay bundle smoke passed; artifacts: {artifacts}")

@@ -40,6 +40,23 @@ func TestSanitizeRequestPreservesOrdinaryFieldsAndHeaders(t *testing.T) {
 	}
 }
 
+func TestSanitizeRequestRemovesEncodedAndLegacyURLCredentials(t *testing.T) {
+	input := []byte(`{"endpoint":"https://user:pass@example.test/v1?api_key=url-secret;ok=1&%61ccess_token=token-secret&client_secret=client-secret"}`)
+	clean, err := SanitizeRequestJSON(input)
+	if err != nil {
+		t.Fatalf("sanitize request: %v", err)
+	}
+	text := string(clean)
+	for _, secret := range []string{"user:pass", "url-secret", "token-secret", "client-secret"} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("sanitized request contains %q: %s", secret, text)
+		}
+	}
+	if !strings.Contains(text, "ok=1") {
+		t.Fatalf("sanitized request lost ordinary URL parameter: %s", text)
+	}
+}
+
 func TestCaptureSanitizesCopiedFields(t *testing.T) {
 	input := map[string]json.RawMessage{
 		"messages": json.RawMessage(`[{"role":"user","content":"hello","api_key":"capture-secret"}]`),
@@ -80,6 +97,34 @@ func TestSanitizeCurlRemovesCredentials(t *testing.T) {
 		if !strings.Contains(clean, expected) {
 			t.Fatalf("sanitized cURL lost %q: %s", expected, clean)
 		}
+	}
+}
+
+func TestSanitizeCurlRemovesCredentialVariants(t *testing.T) {
+	command := `curl -H 'Cookie: session=cookie-secret' -H 'X-Client-Secret: header-secret' 'https://example.test/v1?access_token=url-token&client_secret=url-secret&ok=1' --data '{"access_token":"body-token","client_secret":"body-secret","value":"keep"}'`
+	clean := SanitizeCurl(command)
+	for _, secret := range []string{"cookie-secret", "header-secret", "url-token", "url-secret", "body-token", "body-secret"} {
+		if strings.Contains(clean, secret) {
+			t.Fatalf("sanitized cURL contains %q: %s", secret, clean)
+		}
+	}
+	for _, expected := range []string{"ok=1", `"value":"keep"`} {
+		if !strings.Contains(clean, expected) {
+			t.Fatalf("sanitized cURL lost %q: %s", expected, clean)
+		}
+	}
+}
+
+func TestSanitizeCurlRemovesEscapedQuotedJSONCredential(t *testing.T) {
+	command := `curl --data '{"access_token":"part\"tail-secret","value":"keep"}'`
+	clean := SanitizeCurl(command)
+	for _, secret := range []string{"part", "tail-secret"} {
+		if strings.Contains(clean, secret) {
+			t.Fatalf("sanitized cURL contains %q: %s", secret, clean)
+		}
+	}
+	if !strings.Contains(clean, `"access_token":"[REDACTED]"`) || !strings.Contains(clean, `"value":"keep"`) {
+		t.Fatalf("sanitized cURL did not preserve expected JSON fields: %s", clean)
 	}
 }
 
@@ -129,6 +174,25 @@ func TestImportBundleRejectsMalformedAndTrailingData(t *testing.T) {
 		if _, err := ImportBundle([]byte(input)); err == nil {
 			t.Fatalf("ImportBundle(%q) succeeded", input)
 		}
+	}
+}
+
+func TestImportBundleRejectsNullCurlWithActionableChineseError(t *testing.T) {
+	data, err := ExportBundle(json.RawMessage(`{"model":"local"}`), Metadata{})
+	if err != nil {
+		t.Fatalf("export bundle: %v", err)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		t.Fatalf("decode exported bundle: %v", err)
+	}
+	envelope["curl"] = json.RawMessage(`null`)
+	data, err = json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("encode bundle: %v", err)
+	}
+	if _, err := ImportBundle(data); err == nil || !strings.Contains(err.Error(), "导入失败") || !strings.Contains(err.Error(), "cURL 字段格式无效") || !strings.Contains(err.Error(), "重新导出") {
+		t.Fatalf("invalid cURL error = %v", err)
 	}
 }
 

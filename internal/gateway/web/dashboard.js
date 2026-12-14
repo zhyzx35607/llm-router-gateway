@@ -2944,6 +2944,13 @@ function createReplayState() {
     replayCurlStatus: '',
     replayCurlError: false,
     replayCurlGenerating: false,
+    bundle: null,
+    bundleRequestSnapshot: null,
+    bundleReadyStatus: '',
+    bundleStatus: '导出当前编辑内容以生成重放包，或导入已有 JSON 重放包。',
+    bundleError: false,
+    bundleStale: false,
+    bundleResult: null,
   };
 }
 
@@ -2979,6 +2986,211 @@ function renderTemplateReplay() {
 function renderReplayState(state) {
   if (state === requestTemplateReplayState) renderTemplateReplay();
   else renderRequests(requestsCache);
+}
+
+function replayBundleFailure(action, error) {
+  const message = error.message || '网关未返回详细错误信息';
+  const suggestions = {
+    导出: '请检查消息和其他参数是否为有效 JSON，并确认网关可用后重试。',
+    导入: '请确认文件是完整的 JSON 重放包且包含有效请求；修复文件格式或重新导出后再导入。',
+    运行: '请检查重放包中的模型是否可用、网关服务商配置和凭据是否正确，并确认上游服务可连接。',
+  };
+  return `${action}重放包失败：${message} 建议：${suggestions[action]}`;
+}
+
+function downloadReplayBundle(bundle, id) {
+  const file = new Blob([`${JSON.stringify(bundle, null, 2)}\n`], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(file);
+  const link = element('a');
+  link.href = url;
+  link.download = `request-replay-bundle-${id}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportReplayBundle(id, state) {
+  if (state.busy) return;
+  let request;
+  try {
+    request = replayRequestBody(state);
+  } catch (error) {
+    state.bundleStatus = replayBundleFailure('导出', error);
+    state.bundleError = true;
+    renderReplayState(state);
+    return;
+  }
+  const metadata = { source: id === 'template' ? 'request-template-replay' : 'request-history-replay' };
+  if (id !== 'template') metadata.request_id = id;
+  state.busy = true;
+  state.bundleStatus = '正在导出 JSON 重放包…';
+  state.bundleError = false;
+  renderReplayState(state);
+  try {
+    const result = await fetch('/dashboard/api/request-replay/bundle/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ request, metadata }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法导出 JSON 重放包'));
+    const payload = await result.json();
+    if (!payload.bundle || typeof payload.bundle !== 'object' || Array.isArray(payload.bundle)) {
+      throw new Error('导出接口未返回有效的重放包。');
+    }
+    state.bundle = payload.bundle;
+    state.bundleRequestSnapshot = JSON.stringify(request);
+    state.bundleStale = false;
+    state.bundleResult = null;
+    state.bundleReadyStatus = '重放包已下载；也可以直接运行当前重放包。';
+    state.bundleStatus = state.bundleReadyStatus;
+    state.bundleError = false;
+    downloadReplayBundle(payload.bundle, id);
+  } catch (error) {
+    state.bundleStatus = replayBundleFailure('导出', error);
+    state.bundleError = true;
+  } finally {
+    state.busy = false;
+    renderReplayState(state);
+  }
+}
+
+async function importReplayBundleFile(id, state, input) {
+  const file = input.files?.[0];
+  if (!file || state.busy) return;
+  state.busy = true;
+  state.bundleStatus = '正在读取并导入 JSON 重放包…';
+  state.bundleError = false;
+  renderReplayState(state);
+  try {
+    const text = await file.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('文件内容不是有效 JSON，请检查引号、逗号和括号是否完整。');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('文件顶层必须是 JSON 对象，请选择重放包 JSON 文件。');
+    }
+    const result = await fetch('/dashboard/api/request-replay/bundle/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ bundle: text }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法导入 JSON 重放包'));
+    const payload = await result.json();
+    if (!payload.request || typeof payload.request !== 'object' || Array.isArray(payload.request)) {
+      throw new Error('导入接口未返回有效请求，请重新导出该重放包。');
+    }
+    const importedBundle = payload.bundle && typeof payload.bundle === 'object' && !Array.isArray(payload.bundle)
+      ? payload.bundle
+      : parsed;
+    const bundle = { ...importedBundle, request: payload.request };
+    initializeReplayDraft(state, payload.request);
+    state.bundle = bundle;
+    state.bundleRequestSnapshot = JSON.stringify(replayRequestBody(state));
+    state.bundleStale = false;
+    state.bundleResult = null;
+    state.result = null;
+    state.newRecord = null;
+    invalidateReplayCurl(state);
+    state.bundleReadyStatus = '重放包已导入，请核对请求字段后点击“运行重放包”；导入不会自动发送请求。';
+    state.bundleStatus = state.bundleReadyStatus;
+    state.bundleError = false;
+    state.opened = true;
+  } catch (error) {
+    state.bundleStatus = replayBundleFailure('导入', error);
+    state.bundleError = true;
+  } finally {
+    state.busy = false;
+    input.value = '';
+    renderReplayState(state);
+  }
+}
+
+async function runReplayBundle(state) {
+  if (state.busy || !state.bundle || state.bundleStale) return;
+  state.busy = true;
+  state.bundleResult = null;
+  state.bundleStatus = '正在通过网关运行重放包…';
+  state.bundleError = false;
+  const started = performance.now();
+  renderReplayState(state);
+  try {
+    const result = await fetch('/dashboard/api/request-replay/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ bundle: state.bundle }),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '重放包运行失败'));
+    const payload = await result.json();
+    const completion = payload.completion && typeof payload.completion === 'object' ? payload.completion : payload;
+    if (completion.error) {
+      const message = typeof completion.error === 'object' ? completion.error.message : completion.error;
+      throw new Error(message || '上游返回错误。');
+    }
+    const content = responseContent(completion.choices?.[0]?.message?.content);
+    state.bundleResult = {
+      content,
+      model: completion.model || state.bundle.request?.model || '',
+      latencyMs: performance.now() - started,
+      completion,
+    };
+    state.bundleStatus = '重放包运行完成。';
+    state.bundleError = false;
+  } catch (error) {
+    state.bundleStatus = replayBundleFailure('运行', error);
+    state.bundleError = true;
+  } finally {
+    state.busy = false;
+    renderReplayState(state);
+  }
+}
+
+function createReplayBundleControls(id, state) {
+  const section = element('section', 'request-replay-bundle');
+  const actions = element('div', 'request-replay-bundle-actions');
+  const exportButton = element('button', 'text-button', '导出 JSON 重放包');
+  exportButton.type = 'button';
+  exportButton.disabled = state.busy;
+  exportButton.addEventListener('click', () => exportReplayBundle(id, state));
+  const importButton = element('button', 'text-button', '导入 JSON 重放包');
+  importButton.type = 'button';
+  importButton.disabled = state.busy;
+  const fileInput = element('input');
+  fileInput.type = 'file';
+  fileInput.accept = '.json,application/json';
+  fileInput.hidden = true;
+  fileInput.disabled = state.busy;
+  fileInput.addEventListener('change', () => importReplayBundleFile(id, state, fileInput));
+  importButton.addEventListener('click', () => fileInput.click());
+  const runButton = element('button', 'text-button', state.busy && state.bundleStatus.startsWith('正在通过网关运行') ? '正在运行…' : '运行重放包');
+  runButton.type = 'button';
+  runButton.disabled = state.busy || !state.bundle || state.bundleStale;
+  runButton.addEventListener('click', () => runReplayBundle(state));
+  actions.append(exportButton, importButton, runButton, fileInput);
+  const status = element('p', `request-replay-status${state.bundleError ? ' error' : ''}`, state.bundleStatus);
+  status.dataset.replayBundleStatus = 'true';
+  runButton.dataset.replayBundleRun = 'true';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  section.append(actions, status);
+  return section;
+}
+
+function renderReplayBundleResult(state) {
+  if (!state.bundleResult) return null;
+  const result = element('section', 'request-replay-bundle-result');
+  result.append(element('h4', '', '重放包运行结果'));
+  const facts = element('div', 'request-replay-facts');
+  facts.append(element('span', '', `模型 ${state.bundleResult.model || '—'}`));
+  facts.append(element('span', '', `耗时 ${formatElapsed(state.bundleResult.latencyMs)}`));
+  result.append(facts, element('p', 'request-detail-content', state.bundleResult.content || '模型未返回文本内容。'));
+  const details = element('details', 'request-replay-bundle-raw');
+  details.append(element('summary', '', '查看完整 JSON 响应'));
+  const raw = element('pre', 'request-replay-bundle-raw-content', JSON.stringify(state.bundleResult.completion, null, 2));
+  details.append(raw);
+  result.append(details);
+  return result;
 }
 
 function invalidateReplayCurl(state) {
@@ -3093,6 +3305,7 @@ function createReplayEditor(id, state) {
   modelOptions.id = `replay-model-options-${id}`;
   modelInput.setAttribute('list', modelOptions.id);
   modelInput.value = state.draft.model;
+  modelInput.disabled = state.busy;
   modelInput.dataset.replayField = 'model';
   modelInput.required = true;
   const availableModels = new Set([
@@ -3117,12 +3330,17 @@ function createReplayEditor(id, state) {
   const advanced = element('details', 'request-replay-advanced');
   advanced.open = Boolean(state.advancedOpen) || !prompt;
   advanced.addEventListener('toggle', () => { state.advancedOpen = advanced.open; });
-  advanced.append(element('summary', '', '完整消息与生成参数'));
+  const advancedSummary = element('summary', '', '完整消息与生成参数');
+  advancedSummary.addEventListener('click', (event) => {
+    if (state.busy) event.preventDefault();
+  });
+  advanced.append(advancedSummary);
   const advancedFields = element('div', 'request-replay-advanced-fields');
   const messagesInput = element('textarea');
   messagesInput.id = `replay-messages-${id}`;
   messagesInput.rows = 8;
   messagesInput.value = state.draft.messages;
+  messagesInput.disabled = state.busy;
   messagesInput.dataset.replayField = 'messages';
   messagesInput.spellcheck = false;
   advancedFields.append(replayField('消息（JSON）', messagesInput, 'replay-messages-field'));
@@ -3134,6 +3352,7 @@ function createReplayEditor(id, state) {
     input.type = 'number';
     input.step = 'any';
     input.value = state.draft.values[name];
+    input.disabled = state.busy;
     input.dataset.replayField = name;
     params.append(replayField(label, input));
   }
@@ -3141,6 +3360,7 @@ function createReplayEditor(id, state) {
   stopInput.id = `replay-stop-${id}`;
   stopInput.type = 'text';
   stopInput.value = state.draft.values.stop;
+  stopInput.disabled = state.busy;
   stopInput.placeholder = 'JSON 字符串或数组';
   stopInput.dataset.replayField = 'stop';
   params.append(replayField('停止序列（JSON）', stopInput));
@@ -3149,6 +3369,7 @@ function createReplayEditor(id, state) {
   const streamInput = element('input');
   streamInput.type = 'checkbox';
   streamInput.checked = state.draft.values.stream;
+  streamInput.disabled = state.busy;
   streamInput.dataset.replayField = 'stream';
   streamLabel.append(streamInput, element('span', '', '流式响应'));
   params.append(streamLabel);
@@ -3158,6 +3379,7 @@ function createReplayEditor(id, state) {
   extraInput.id = `replay-extra-${id}`;
   extraInput.rows = 5;
   extraInput.value = state.draft.extra;
+  extraInput.disabled = state.busy;
   extraInput.dataset.replayField = 'extra';
   extraInput.spellcheck = false;
   advancedFields.append(replayField('其他请求参数（JSON）', extraInput, 'replay-extra-field'));
@@ -3181,10 +3403,45 @@ function createReplayEditor(id, state) {
   actions.append(status, send, close);
   form.append(actions);
 
-  form.addEventListener('input', (event) => updateReplayDraft(state, event.target));
-  form.addEventListener('change', (event) => updateReplayDraft(state, event.target));
+  form.addEventListener('input', (event) => {
+    updateReplayDraft(state, event.target);
+    updateReplayBundleValidity(state, form);
+  });
+  form.addEventListener('change', (event) => {
+    updateReplayDraft(state, event.target);
+    updateReplayBundleValidity(state, form);
+  });
   form.addEventListener('submit', (event) => sendReplayRequest(event, id, state));
+  form.append(createReplayBundleControls(id, state));
+  const bundleResult = renderReplayBundleResult(state);
+  if (bundleResult) form.append(bundleResult);
   return form;
+}
+
+function updateReplayBundleValidity(state, form) {
+  if (!state.bundle) return;
+  let matchesSnapshot = false;
+  try {
+    matchesSnapshot = JSON.stringify(replayRequestBody(state)) === state.bundleRequestSnapshot;
+  } catch {
+    matchesSnapshot = false;
+  }
+  if (!matchesSnapshot) {
+    if (!state.bundleStale) state.bundleResult = null;
+    state.bundleStale = true;
+    state.bundleStatus = '请求内容已更改，当前重放包已失效；请重新导出或导入。';
+  } else {
+    state.bundleStale = false;
+    state.bundleStatus = state.bundleReadyStatus || '当前重放包可运行。';
+  }
+  state.bundleError = false;
+  const status = form.querySelector('[data-replay-bundle-status]');
+  if (status) {
+    status.textContent = state.bundleStatus;
+    status.classList.remove('error');
+  }
+  const runButton = form.querySelector('[data-replay-bundle-run]');
+  if (runButton) runButton.disabled = state.busy || state.bundleStale;
 }
 
 function updateReplayDraft(state, input) {

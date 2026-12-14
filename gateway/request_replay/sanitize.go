@@ -25,10 +25,11 @@ const (
 var (
 	// These expressions are intentionally conservative. They operate on the
 	// command text only and never execute a pasted command.
-	curlHeaderCredentialRE = regexp.MustCompile(`(?i)(?m)([-]{1,2}(?:H|header)(?:=|\s+)["']?)([^\r\n"']*?)(["']?(?:authorization|api[_-]?key|x-api-key|token|secret|password)\s*:\s*)[^\r\n"']*(["']?)`)
-	curlJSONCredentialRE   = regexp.MustCompile(`(?i)(["'](?:authorization|api[_-]?key|x-api-key|token|secret|password)["']\s*:\s*["'])[^"']*(["'])`)
+	curlHeaderCredentialRE = regexp.MustCompile(`(?i)(?m)([-]{1,2}(?:H|header)(?:=|\s+))(["']?)([^:\r\n"']*(?:authorization|auth|api[_-]?key|x-api-key|token|secret|password|credential|cookie|bearer|private[_-]?key|access[_-]?key)[^:\r\n"']*:\s*)[^\r\n"']*(["']?)`)
+	curlJSONCredentialRE   = regexp.MustCompile(`(?i)("(?:authorization|auth|api[_-]?key|x-api-key|access[_-]?key|private[_-]?key|token|secret|password|credential|cookie|bearer|[a-z0-9_-]*(?:token|secret|credential))"\s*:\s*")((?:\\.|[^"\\])*)(")`)
 	curlQueryCredentialRE  = regexp.MustCompile(`(?i)([?&](?:api[_-]?key|x-api-key|token|secret|password|authorization|key)=)[^&#\s"']+`)
 	curlUserInfoRE         = regexp.MustCompile(`(?i)(https?://)([^/@\s"']+):([^/@\s"']+)@`)
+	curlURLRE              = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 )
 
 // SensitiveKey reports whether a JSON object key can carry a credential.
@@ -234,27 +235,70 @@ func sanitizeURLString(value string) string {
 	if candidate == "" {
 		return value
 	}
-	parsed, err := url.Parse(candidate)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	schemeEnd := strings.Index(candidate, "://")
+	if schemeEnd < 0 || (!strings.EqualFold(candidate[:schemeEnd], "http") && !strings.EqualFold(candidate[:schemeEnd], "https")) {
 		return value
 	}
 	changed := false
-	if parsed.User != nil {
-		parsed.User = nil
+	authorityStart := schemeEnd + 3
+	authorityEnd := len(candidate)
+	if relativeEnd := strings.IndexAny(candidate[authorityStart:], "/?#"); relativeEnd >= 0 {
+		authorityEnd = authorityStart + relativeEnd
+	}
+	authority := candidate[authorityStart:authorityEnd]
+	if authority == "" {
+		return value
+	}
+	if userInfoEnd := strings.LastIndexByte(authority, '@'); userInfoEnd >= 0 {
+		authority = authority[userInfoEnd+1:]
 		changed = true
 	}
-	query := parsed.Query()
-	for key := range query {
-		if queryCredentialKey(key) {
-			query.Del(key)
+	rest := candidate[authorityEnd:]
+	fragment := ""
+	if fragmentStart := strings.IndexByte(rest, '#'); fragmentStart >= 0 {
+		fragment = rest[fragmentStart:]
+		rest = rest[:fragmentStart]
+	}
+	queryStart := strings.IndexByte(rest, '?')
+	if queryStart >= 0 {
+		query, removed := sanitizeURLQuery(rest[queryStart+1:])
+		if removed {
+			rest = rest[:queryStart]
+			if query != "" {
+				rest += "?" + query
+			}
 			changed = true
 		}
 	}
 	if !changed {
 		return value
 	}
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	return candidate[:authorityStart] + authority + rest + fragment
+}
+
+func sanitizeURLQuery(rawQuery string) (string, bool) {
+	var safeParts []string
+	changed := false
+	for _, ampersandPart := range strings.Split(rawQuery, "&") {
+		for _, part := range strings.Split(ampersandPart, ";") {
+			key := part
+			if equals := strings.IndexByte(key, '='); equals >= 0 {
+				key = key[:equals]
+			}
+			decodedKey, err := url.QueryUnescape(key)
+			if err != nil || queryCredentialKey(decodedKey) {
+				changed = true
+				continue
+			}
+			if part != "" {
+				safeParts = append(safeParts, part)
+			}
+		}
+	}
+	if !changed {
+		return rawQuery, false
+	}
+	return strings.Join(safeParts, "&"), true
 }
 
 // SanitizeCurl strips credential-bearing headers, query parameters, userinfo,
@@ -263,10 +307,11 @@ func SanitizeCurl(command string) string {
 	if command == "" {
 		return ""
 	}
-	clean := curlHeaderCredentialRE.ReplaceAllString(command, `$1$3[REDACTED]$4`)
-	clean = curlJSONCredentialRE.ReplaceAllString(clean, `${1}[REDACTED]${2}`)
+	clean := curlHeaderCredentialRE.ReplaceAllString(command, `$1$2$3[REDACTED]$4`)
+	clean = curlJSONCredentialRE.ReplaceAllString(clean, `${1}[REDACTED]${3}`)
 	clean = curlQueryCredentialRE.ReplaceAllString(clean, `${1}[REDACTED]`)
 	clean = curlUserInfoRE.ReplaceAllString(clean, `${1}`)
+	clean = curlURLRE.ReplaceAllStringFunc(clean, sanitizeURLString)
 	return clean
 }
 
