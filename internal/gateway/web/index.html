@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/provider-latency.css">
     <link rel="stylesheet" href="/usage-trends.css">
     <link rel="stylesheet" href="/project-usage.css">
+    <script src="/curl-import.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/request-templates.js" defer></script>
     <script src="/model-compare.js" defer></script>
@@ -566,6 +567,21 @@
             </label>
           </div>
 
+          <section class="curl-import" aria-labelledby="curl-import-title">
+            <div class="curl-import-heading">
+              <div>
+                <p class="eyebrow">快速填入请求</p>
+                <h3 id="curl-import-title">从 cURL 导入</h3>
+              </div>
+              <button id="curl-import-button" class="copy-request-button" type="button">解析并导入</button>
+            </div>
+            <p class="curl-import-target"><span>实际发送目标</span><code id="gateway-target">POST /v1/chat/completions</code></p>
+            <label class="field-label" for="curl-import-input">cURL 命令</label>
+            <textarea id="curl-import-input" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在此粘贴 cURL 命令" aria-describedby="curl-import-help"></textarea>
+            <p id="curl-import-help" class="curl-import-help">导入仅解析支持的模型、消息与流式选项，不会执行命令、连接粘贴的地址或发送请求。粘贴的地址与认证头会被忽略，解析后会清空粘贴框；实际发送使用本页同源网关，认证沿用网关配置。请核对并编辑后，再手动发送。</p>
+            <p id="curl-import-status" class="curl-import-status" role="status" aria-live="polite">尚未导入请求。</p>
+          </section>
+
           <form id="chat-form">
             <label class="field-label" for="model-select">模型别名</label>
             <div class="model-row">
@@ -597,6 +613,13 @@
                   <button id="remove-image" class="text-button" type="button">移除</button>
                 </div>
               </div>
+            </div>
+
+            <div id="chat-messages-field" class="chat-messages-field" hidden>
+              <label class="field-label" for="chat-messages">消息列表（JSON）</label>
+              <textarea id="chat-messages" name="messages" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="chat-messages-help"></textarea>
+              <p id="chat-messages-help" class="chat-messages-help">保留每条消息的角色、内容与顺序。可直接编辑 JSON 数组，再核对模型和流式选项后手动发送。</p>
+              <button id="chat-messages-exit" class="text-button" type="button">改用单条消息</button>
             </div>
 
             <label class="field-label prompt-label" for="prompt">你的消息</label>

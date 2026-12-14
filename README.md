@@ -4,6 +4,8 @@
 
 首次体验可以[手动查看路由经过](#本地运行示例)，也可以[用浏览器自动验收](#路由经过浏览器验收)。两种方式都不需要 API 密钥，也不用下载模型。
 
+已有 OpenAI 兼容聊天请求时，可在[主仪表盘从 cURL 导入](#主仪表盘从-curl-导入)，先核对并编辑请求内容，再手动发送。
+
 ## 功能
 
 - 通过 `POST /v1/chat/completions` 调用多个上游模型，支持路由策略及按模型配置的有序故障切换。
@@ -22,6 +24,7 @@
 - 在请求记录中按日期范围、模型、状态和关键词筛选历史调用，查看请求量、成功率和平均延迟，展开失败详情，并将当前筛选结果导出为 Markdown 或 CSV。
 - 在仪表盘的请求模板管理区保存、编辑、载入和删除完整聊天请求；可从请求历史保存请求内容，载入后向真实上游发起请求。
 - 在仪表盘的“代码示例”中生成并复制 cURL、Python 或 JavaScript 代码，也可直接试运行同一请求，在当前面板查看模型回答。
+- 在主仪表盘的“请求调试台”（`/#playground`）粘贴 cURL 请求，导入模型、文本消息和流式开关；命令不会执行，导入后需核对、编辑并手动发送。
 - 在独立的“模型用量与费用”页面按 API 客户端、日期范围和模型筛选真实调用，逐日查看各模型的请求数、输入/输出令牌及可估算费用，并查看请求明细、跳转请求详情或导出 CSV。日期按 UTC 统计，费用按当前保存的每千令牌 USD 单价估算；缺少上游用量或所需单价时显示未知，不按零费用处理。
 - 调用聊天接口时可通过 `X-Project` 标记项目；仪表盘“项目用量”按日期、项目和模型汇总请求数及上游实际返回的令牌数，未标记请求归入“未分类”。
 - 在主仪表盘的“密钥用量”中按日期范围比较各客户端 API 密钥的请求数、令牌用量和估算费用，查看单个密钥的模型分布和每日用量，并导出带匿名密钥标签的请求明细 CSV。
@@ -440,6 +443,69 @@ curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
 页面和 cURL 都会通过网关调用真实上游，可能产生费用或消耗配额。没有可用的服务商凭据或上游服务时，只能检查页面和命令生成，不能完成真实模型验证。
 
 本地 fixture 浏览器冒烟可运行 `python3 -B scripts/smoke_stream_preview.py`。它会启动真实网关、明确标注的本地可控 OpenAI 兼容测试上游和浏览器，检查主调试页的分段显示、首段计时、停止生成、复制并执行流式 cURL，以及非流式请求；不访问真实服务商。这只是本地 UI/链路冒烟，不是商业模型实测、性能基准或真实上游验收，也不替代上述主调试页的真实上游验证。运行记录、网络计时、验证结果和页面截图保存在 `STREAM_PREVIEW_ARTIFACT_DIR` 指定目录。
+
+### 主仪表盘从 cURL 导入
+
+打开主仪表盘的[请求调试台](http://127.0.0.1:8080/#playground)，在“从 cURL 导入”区域粘贴聊天请求并点击“解析并导入”。页面读取模型别名、文本消息、`stream` 及支持的生成参数。单条 `user` 文本消息直接显示为可编辑的普通文本；多条消息或单条其他角色消息以可编辑的 JSON 显示，可保留角色和多轮上下文。模型请使用当前网关中已配置的别名，并在发送前确认别名可用。
+
+当前支持范围：
+
+- 以 `curl` 开头的单条命令，使用一个完整的 HTTP 或 HTTPS 地址（位置参数或 `--url`）；地址不能带认证信息、查询参数或片段。支持引号和反斜杠续行，不会展开环境变量。
+- 仅支持 POST 请求，可用 `-X POST` / `--request POST` 显式指定；未指定方法时，由数据参数表示 POST。支持 `-H` / `--header` 和一个 `-d` / `--data` / `--data-raw` 内联 JSON 请求体；`-N`、`-s`、`-S` 等显示或缓冲选项不影响导入结果。
+- 请求体仅支持 `model`、`messages`、`stream`，以及可选的 `temperature`（0 到 2）和 `max_tokens`（正整数）。`messages` 必须是非空数组，每条消息只包含 `role` 和纯文本 `content`，角色限 `system`、`user`、`assistant`；未提供 `stream` 时按非流式处理。
+
+未知请求或消息字段、图片或工具消息、文件或标准输入（如 `@request.json`、`@-`）、多条命令、管道、重定向、变量展开、命令替换及不支持的 cURL 选项都会以中文提示拒绝，不会悄悄丢弃这些内容后继续导入。
+
+导入不会执行粘贴的命令、连接命令中的地址或自动发送请求。原命令的所有请求头（包括 `Authorization` 等认证头）都会被丢弃，成功导入后会清空粘贴框；粘贴前仍建议删除凭据。后续发送固定使用当前站点的 `/v1/chat/completions` 接口和网关当前配置，不会沿用命令中的目标地址或认证信息。请先核对模型、消息、流式开关和生成参数，按需编辑后手动发送。
+
+没有真实上游时，可复用项目自带的 `examples/demo.yaml` 和本地演示端点，无需 API 密钥或外部模型服务。需要 Python 3 和 Go 1.22 或更新版本，并确保本机的 9011 和 8080 端口未被占用。在仓库根目录打开两个终端，先在第一个终端启动本地上游，并保持运行：
+
+```sh
+python3 scripts/demo_provider.py --name local --port 9011
+```
+
+确认上游已监听 9011 后，再在第二个终端启动网关，并保持运行。Go 会按 `go.mod` 下载所需模块，首次构建可能需要联网：
+
+```sh
+go run ./cmd/llm-router --config examples/demo.yaml
+```
+
+`examples/demo.yaml` 中的 `budget` 别名指向 9011 端口上的 `demo-budget-model`；本示例不使用 `rapid`，无需启动 9012 端口。确认网关已监听 8080 后，打开上述请求调试台，复制下面的整段 cURL 命令，粘贴并点击“解析并导入”。确认模型为 `budget`、消息内容正确后，按需编辑并手动发送，即可看到本地演示端点的响应；此请求不会访问真实模型服务。
+
+```sh
+curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  -d '{"model":"budget","messages":[{"role":"user","content":"请用一句话介绍流式响应。"}],"stream":true}'
+```
+
+演示结束后在两个终端分别按 `Ctrl+C` 停止上游和网关。
+
+本地浏览器冒烟需要 Python Playwright 和 Chromium；已有可用环境时，在仓库根目录直接运行 `python3 scripts/smoke_curl_import.py`，无需事先启动上面的服务。脚本自行构建真实网关，并以动态端口启动本地可控上游，检查导入时不发送请求、编辑后的模型/消息/生成参数确实到达网关和上游、流式与非流式响应、复制后重新导入，以及认证信息不被沿用。它不会访问商业模型，不是模型性能测试或真实服务商验收。
+
+若需从空缓存准备环境，以下 Linux 示例在现有 `${TMPDIR:-/tmp}` 下创建新目录，不改写 `TMPDIR`。除 Go 和 Python 3 外，需要 Python 的 `venv`、`pip`；首次下载 Go 模块、Playwright 和 Chromium 需要联网，Chromium 系统依赖安装可能需要管理员权限：
+
+```sh
+(
+  set -e
+  check_dir="$(mktemp -d "${TMPDIR:-/tmp}/curl-import-check.XXXXXX")"
+  export GOCACHE="$check_dir/go-build"
+  export GOMODCACHE="$check_dir/go-mod"
+  export GOPATH="$check_dir/go-path"
+  export XDG_CACHE_HOME="$check_dir/cache"
+  export PIP_CACHE_DIR="$check_dir/pip-cache"
+  export PLAYWRIGHT_BROWSERS_PATH="$check_dir/browsers"
+  python3 -m venv "$check_dir/venv"
+  . "$check_dir/venv/bin/activate"
+  python3 -m pip install playwright
+  python3 -m playwright install --with-deps chromium
+  go mod download
+  export CURL_IMPORT_ARTIFACT_DIR="$check_dir/artifacts"
+  python3 scripts/smoke_curl_import.py
+)
+```
+
+`CURL_IMPORT_ARTIFACT_DIR` 指定验收产物目录；未设置时，脚本在系统临时目录中自动创建 `curl-import-smoke-*` 目录。正常验收会保存截图 `curl-import.png`、`browser-events.json`、`network-timing.json`、`gateway-requests.json`、`upstream-requests.json`、`gateway.log`、`provider.log`、`validation.json` 和 `exit-code.txt`，失败时另存 `failure.log`。成功时终端输出 `cURL 导入冒烟测试通过；产物目录：<输出目录>`；失败时将“通过”替换为“失败”。`validation.json` 中的 `status` 为 `passed`，`exit-code.txt` 为 `0`；可结合截图、网络计时和上下游请求记录核对结果。
 
 ## 模型调用预设
 
@@ -917,6 +983,7 @@ fi
 go vet ./...
 go test ./...
 node --check internal/gateway/web/dashboard.js
+node --check internal/gateway/web/curl-import.js
 node --check internal/gateway/web/request-templates.js
 node --check internal/gateway/web/model-compare.js
 node --check internal/gateway/web/provider-latency.js
@@ -929,8 +996,10 @@ node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 node --check gateway/model_compare/web/app.js
 node --check gateway/stream_playground/web/app.js
+node --test scripts/curl-import.test.js
 go build ./...
 bash scripts/smoke-model-compare.sh
+bash scripts/smoke_model_comparison.sh
 bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
 bash scripts/smoke-request-preview.sh
@@ -948,7 +1017,9 @@ bash scripts/smoke-request-templates.sh
 )
 bash scripts/smoke_copy_curl.sh
 python3 -B scripts/smoke_stream_preview.py
+python3 scripts/smoke_curl_import.py
 bash scripts/smoke_route_journey.sh
+bash scripts/smoke_history_to_debug.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
@@ -960,7 +1031,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_route_journey.sh` 和 `smoke_history_to_debug.sh` 共用 Playwright 和 Chromium；历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_stream_preview.py`、`smoke_curl_import.py`、`smoke_route_journey.sh` 和 `smoke_history_to_debug.sh` 共用 Playwright 和 Chromium。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 
