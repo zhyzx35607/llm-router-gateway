@@ -58,6 +58,14 @@ const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
 const promptInput = document.querySelector('#prompt');
+const promptLabel = chatForm.querySelector('label[for="prompt"]');
+const chatMessagesField = document.querySelector('#chat-messages-field');
+const chatMessagesInput = document.querySelector('#chat-messages');
+const curlImportInput = document.querySelector('#curl-import-input');
+const curlImportButton = document.querySelector('#curl-import-button');
+const curlImportStatus = document.querySelector('#curl-import-status');
+const gatewayTarget = document.querySelector('#gateway-target');
+const refreshModelsButton = document.querySelector('#refresh-models');
 const streamMode = document.querySelector('#stream-mode');
 const chatPresetSelect = document.querySelector('#chat-preset-select');
 const chatPresetSummary = document.querySelector('#chat-preset-summary');
@@ -255,6 +263,12 @@ const maxAudioTranscriptionBytes = 25 * 1024 * 1024;
 let chatModels = [];
 let attachedImage = null;
 let imageReadVersion = 0;
+let importedModelID = '';
+let importedChatDraft = false;
+let chatMessagesMode = false;
+let playgroundBusy = false;
+let curlImportNotice = '尚未导入请求。';
+let curlImportNoticeIsError = false;
 let configuredModels = [];
 let favoriteModels = [];
 let favoriteModelOptions = [];
@@ -312,6 +326,33 @@ function element(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
+
+const chatImportParameters = element('div', 'preset-form chat-import-parameters');
+const chatImportParameterGrid = element('div', 'preset-defaults');
+const chatTemperatureInput = document.createElement('input');
+const chatMaxTokensInput = document.createElement('input');
+
+chatImportParameters.hidden = true;
+for (const parameter of [
+  { input: chatTemperatureInput, id: 'chat-temperature', label: '温度（可选）', min: '0', max: '2', step: 'any' },
+  { input: chatMaxTokensInput, id: 'chat-max-tokens', label: '最大输出长度（可选）', min: '1', step: '1' },
+]) {
+  const field = element('div');
+  const label = element('label', 'field-label', parameter.label);
+  label.htmlFor = parameter.id;
+  parameter.input.id = parameter.id;
+  parameter.input.type = 'number';
+  parameter.input.min = parameter.min;
+  if (parameter.max) parameter.input.max = parameter.max;
+  parameter.input.step = parameter.step;
+  parameter.input.autocomplete = 'off';
+  field.append(label, parameter.input);
+  chatImportParameterGrid.append(field);
+}
+chatImportParameters.append(chatImportParameterGrid, element('p', 'chat-preset-summary', '留空表示不发送该参数。'));
+const chatImageAttachment = chatForm.querySelector('.image-attachment');
+if (chatImageAttachment) chatForm.insertBefore(chatImportParameters, chatImageAttachment);
+gatewayTarget.textContent = `POST ${window.location.origin}/v1/chat/completions`;
 
 function setConnection(state, label) {
   connection.classList.toggle('is-connected', state === 'connected');

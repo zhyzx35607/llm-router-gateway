@@ -54,6 +54,21 @@ h2 { margin: 0; font-size: 17px; letter-spacing: -.035em; font-weight: 600; }
 .stream-toggle input:checked + .toggle-track { border-color: #78994f; background: #35472b; }
 .stream-toggle input:checked + .toggle-track::after { left: 15px; background: var(--accent); }
 .stream-toggle input:focus-visible + .toggle-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+.curl-import { display: grid; min-width: 0; gap: 10px; margin-top: 22px; padding: 16px; border: 1px solid #303b2b; border-radius: 6px; background: #101610; }
+.curl-import-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.curl-import-heading .eyebrow { margin-bottom: 6px; }
+.curl-import-heading h3 { margin: 0; color: #e4ebdf; font-size: 14px; font-weight: 600; }
+.curl-import-target { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; color: #87929c; font-size: 11px; }
+.curl-import-target code { color: #b9d98f; font: 11px/1.6 var(--mono); overflow-wrap: anywhere; }
+.curl-import .field-label { margin-bottom: 0; }
+.curl-import textarea { min-width: 0; min-height: 110px; font: 11px/1.6 var(--mono); }
+.curl-import-help, .curl-import-status { margin: 0; color: #87929c; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.curl-import-status.error { color: #ef9785; }
+.curl-import-status:empty { display: none; }
+.chat-messages-field { margin-top: 19px; }
+.chat-messages-field[hidden] { display: none; }
+.chat-messages-field textarea { min-height: 180px; font: 11px/1.6 var(--mono); }
+.chat-messages-help { margin: 8px 0 0; color: #87929c; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 #chat-form { margin-top: 24px; }
 .field-label { display: block; margin-bottom: 8px; color: #aeb6bf; font-size: 11px; font-weight: 600; }
 .model-row { display: flex; gap: 8px; }
@@ -253,6 +268,7 @@ textarea::placeholder { color: #66717c; }
   .endpoint-card { margin-top: 23px; min-width: 0; width: max-content; max-width: 100%; }
   .workspace { grid-template-columns: 1fr; }
   .playground { padding: 19px 16px; }
+  .curl-import { padding: 12px; }
   .side-column { display: grid; grid-template-columns: 1fr; }
   .models-panel { padding: 18px 16px; }
   .model-fallbacks { padding: 19px 15px; }
