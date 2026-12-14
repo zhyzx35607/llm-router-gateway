@@ -4429,7 +4429,7 @@ function renderStreamEvent(rawEvent, onText) {
   }
 }
 
-async function streamResponse(result, startedAt) {
+async function streamResponse(result, startedAt, onFirstContent) {
   if (!result.body) throw new Error('上游未返回响应数据流。');
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
@@ -4440,6 +4440,7 @@ async function streamResponse(result, startedAt) {
     completed = renderStreamEvent(rawEvent, (text) => {
       if (firstContentElapsed === null && text.trim()) {
         firstContentElapsed = performance.now() - startedAt;
+        onFirstContent(firstContentElapsed);
         responseTime.textContent = `首段正文：${formatElapsed(firstContentElapsed)}（网关观测） · 正在生成`;
       }
     }) || completed;
@@ -4531,7 +4532,9 @@ async function sendMessage(event) {
 
     if (stream) {
       streamStarted = true;
-      const streamResult = await streamResponse(result, startedAt);
+      const streamResult = await streamResponse(result, startedAt, (elapsed) => {
+        firstContentElapsed = elapsed;
+      });
       firstContentElapsed = streamResult.firstContentElapsed;
       if (!streamResult.completed) {
         showStreamInterruption(startedAt, firstContentElapsed, false);
