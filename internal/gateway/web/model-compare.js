@@ -23,7 +23,7 @@ const compareConfirmationSystem = document.querySelector('#compare-confirmation-
 const compareConfirmationModels = document.querySelector('#compare-confirmation-models');
 const compareConfirmationCancel = document.querySelector('#compare-confirmation-cancel');
 const compareConfirmationSubmit = document.querySelector('#compare-confirmation-submit');
-const playgroundCompareStatus = document.querySelector('#playground-compare-status');
+const modelComparePlaygroundStatus = document.querySelector('#playground-compare-status');
 
 let compareModels = [];
 let lastComparison = null;
@@ -85,8 +85,8 @@ function handleCompareEdit() {
 }
 
 function setPlaygroundCompareStatus(message, isError = false) {
-  playgroundCompareStatus.textContent = message;
-  playgroundCompareStatus.classList.toggle('error', isError);
+  modelComparePlaygroundStatus.textContent = message;
+  modelComparePlaygroundStatus.classList.toggle('error', isError);
 }
 
 function showCompareConfirmation(prompt, systemPrompt, source) {
