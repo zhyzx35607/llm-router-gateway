@@ -9,6 +9,8 @@ provider_pid=
 gateway_pid=
 
 cleanup() {
+  local exit_code=$?
+  trap - EXIT INT TERM
   if [[ -n "$gateway_pid" ]]; then
     kill -TERM -- "-$gateway_pid" 2>/dev/null || kill -TERM "$gateway_pid" 2>/dev/null || true
   fi
@@ -21,9 +23,15 @@ cleanup() {
   if [[ -n "$provider_pid" ]]; then
     wait "$provider_pid" 2>/dev/null || true
   fi
-  rm -rf "$tmpdir"
+  if ! rm -rf -- "$tmpdir"; then
+    echo "无法清理冒烟测试临时目录：$tmpdir" >&2
+    exit 1
+  fi
+  exit "$exit_code"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkdir -p "$tmpdir/tmp"
 

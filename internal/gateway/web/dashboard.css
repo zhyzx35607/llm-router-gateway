@@ -447,6 +447,19 @@ textarea::placeholder { color: #66717c; }
 .request-template-field textarea[name="request"] { min-height: 260px; font: 11px/1.55 var(--mono); white-space: pre; }
 .request-template-field input:focus, .request-template-field textarea:focus { border-color: #71885b; }
 .request-template-help { display: block; margin-top: 6px; color: #77828d; font-size: 9px; line-height: 1.5; }
+.request-template-variable-editor { display: grid; min-width: 0; gap: 10px; }
+.request-template-variable-help { margin: 0; color: #77828d; font-size: 10px; line-height: 1.55; }
+.request-template-variable-help code { color: #c6d5b5; font: 10px var(--mono); }
+.request-template-variables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; min-width: 0; }
+.request-template-variables[hidden] { display: none; }
+.request-template-variables .field-label { overflow-wrap: anywhere; }
+.request-template-preview { margin: 0; padding: 0; overflow: hidden; }
+.request-template-preview-summary { padding: 11px 12px; color: #cbd4da; font-size: 10px; font-weight: 600; cursor: pointer; }
+.request-template-preview-summary:hover { color: var(--accent); }
+.request-template-preview-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.request-template-preview-empty { margin: 0; padding: 0 12px 11px; color: #77828d; font-size: 10px; line-height: 1.55; }
+.request-template-preview-code { max-height: 340px; overflow: auto; margin: 0 10px 10px; padding: 11px; color: #d0d7dc; border: 1px solid #252c33; border-radius: 5px; background: #11161b; font: 10px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.request-template-preview-code[hidden], .request-template-preview-empty[hidden] { display: none; }
 .request-template-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 12px; border-top: 1px solid #252b33; }
 .request-template-delete { color: #dc9b8e; border-color: #57332e; background: #201513; }
 .request-template-delete:hover:not(:disabled) { color: #ffc2b3; border-color: #8a5148; }

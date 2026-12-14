@@ -1046,12 +1046,21 @@
             </label>
             <label class="request-template-field" for="request-template-json">
               <span class="field-label">请求 JSON</span>
-              <textarea id="request-template-json" name="request" rows="16" spellcheck="false" placeholder="{
+              <textarea id="request-template-json" name="request" rows="16" spellcheck="false" aria-describedby="request-template-variable-help" placeholder="{
   &quot;model&quot;: &quot;模型别名&quot;,
   &quot;messages&quot;: [{ &quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;你好&quot; }]
 }" required></textarea>
               <span class="request-template-help">请输入完整请求对象；保存前请确认模型、消息和参数符合预期。</span>
             </label>
+            <div class="request-template-variable-editor">
+              <p id="request-template-variable-help" class="request-template-variable-help">在 JSON 字符串值中使用双花括号声明变量，例如 <code>{{用户问题}}</code>。填写生成的变量输入框后，即可查看替换结果。</p>
+              <div id="request-template-variables" class="request-template-variables" role="group" aria-label="模板变量" hidden></div>
+            </div>
+            <details class="request-template-preview template-preview">
+              <summary class="request-template-preview-summary">替换后的完整 JSON 预览</summary>
+              <p id="request-template-preview-empty" class="request-template-preview-empty">填写模板中所有变量的值后，这里会显示完整预览。</p>
+              <pre id="request-template-preview" class="request-template-preview-code" hidden></pre>
+            </details>
             <div class="request-template-actions">
               <button id="request-template-delete" class="text-button request-template-delete" type="button" disabled>删除</button>
               <div class="request-template-primary-actions">
