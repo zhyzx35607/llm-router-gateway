@@ -51,6 +51,8 @@ const fallbackStatus = document.querySelector('#fallback-status');
 const fallbackSaveButton = document.querySelector('#fallback-save');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
+const playgroundCompareButton = document.querySelector('#playground-compare');
+const playgroundCompareStatus = document.querySelector('#playground-compare-status');
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -5266,6 +5268,18 @@ removeImageButton.addEventListener('click', () => {
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
 chatForm.addEventListener('submit', sendMessage);
+playgroundCompareButton.addEventListener('click', () => {
+  const preset = selectedChatPreset();
+  playgroundCompareStatus.textContent = '';
+  playgroundCompareStatus.classList.remove('error');
+  window.dispatchEvent(new CustomEvent('model-compare:playground', {
+    detail: {
+      prompt: promptInput.value,
+      systemPrompt: preset?.system_prompt || '',
+      hasImage: Boolean(attachedImage),
+    },
+  }));
+});
 fallbackPrimary.addEventListener('change', () => {
   renderFallbackSettings();
   const primary = selectedFallbackPrimary();

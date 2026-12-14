@@ -64,6 +64,23 @@
 .compare-result-response.is-placeholder { color: #68727c; }
 .compare-result-actions { display: flex; justify-content: flex-end; padding: 0 10px 10px; }
 .compare-copy-button:disabled { opacity: .5; cursor: not-allowed; }
+.composer-statuses { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.chat-status:empty { display: none; }
+.compare-confirmation { width: min(600px, calc(100% - 32px)); max-height: min(84vh, 760px); overflow: auto; padding: 22px; color: #e8edf2; border: 1px solid #394239; border-radius: 9px; background: #11151a; box-shadow: 0 24px 80px #000a; }
+.compare-confirmation::backdrop { background: #050709c9; backdrop-filter: blur(3px); }
+.compare-confirmation-heading { margin-bottom: 17px; }
+.compare-confirmation-heading .eyebrow { margin-bottom: 7px; }
+.compare-confirmation-heading h2 { margin: 0; color: #edf2f7; font-size: 17px; }
+.compare-confirmation-heading > p:last-child { margin: 8px 0 0; color: #a0a8b2; font-size: 11px; line-height: 1.6; }
+.compare-confirmation-field { margin-top: 13px; }
+.compare-confirmation-field .field-label { margin-bottom: 6px; }
+.compare-confirmation-field pre { max-height: 180px; overflow: auto; margin: 0; padding: 10px 11px; color: #d0d7dc; border: 1px solid #2a3138; border-radius: 5px; background: #0c1014; font: 11px/1.6 ui-sans-serif, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compare-confirmation-models { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.compare-confirmation-models li { display: grid; gap: 4px; min-width: 0; padding: 9px 10px; border: 1px solid #2a3138; border-radius: 5px; background: #0c1014; }
+.compare-confirmation-model-name { color: #e1e7eb; font: 11px var(--mono); overflow-wrap: anywhere; }
+.compare-confirmation-model-details { color: #78838d; font: 9px/1.45 var(--mono); overflow-wrap: anywhere; }
+.compare-confirmation-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 19px; padding-top: 13px; border-top: 1px solid #252b33; }
+.compare-confirmation-actions .send-button { margin-left: 0; }
 @media (max-width: 1100px) {
   .compare-model-list, .compare-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -73,4 +90,7 @@
   .compare-model-list, .compare-results { grid-template-columns: 1fr; }
   .compare-result-card { min-height: 180px; }
   .model-compare-actions { align-items: flex-start; }
+  .compare-confirmation { padding: 17px 15px; }
+  .compare-confirmation-actions { justify-content: stretch; }
+  .compare-confirmation-actions > button { flex: 1 1 auto; justify-content: center; }
 }
