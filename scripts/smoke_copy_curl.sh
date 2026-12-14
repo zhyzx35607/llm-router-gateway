@@ -69,26 +69,53 @@ def check_request(page, stream):
     }
     command = copy_curl(page, request)
     assert not forwarded, "Generating and copying must not send a request to the provider"
-    result = subprocess.run(["bash"], input=command, text=True, cwd=root, capture_output=True,
-                            env=dict(local_env, GATEWAY_API_KEY=client_key), timeout=20)
-    assert result.returncode == 0, f"{mode} clipboard command failed: exit {result.returncode}"
+    try:
+        result = subprocess.run(["bash"], input=command, text=True, cwd=root, capture_output=True,
+                                env=dict(local_env, GATEWAY_API_KEY=client_key), timeout=20)
+    except subprocess.TimeoutExpired as error:
+        stdout = error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout or ""
+        stderr = error.stderr.decode(errors="replace") if isinstance(error.stderr, bytes) else error.stderr or ""
+        raise AssertionError(
+            f"{mode} copied cURL timed out after {error.timeout}s.\n"
+            f"命令：\n{command}\n标准输出：\n{stdout}\n标准错误：\n{stderr}"
+        ) from error
+    if result.returncode != 0:
+        raise AssertionError(
+            f"{mode} copied cURL failed with exit {result.returncode}.\n"
+            f"命令：\n{command}\n标准输出：\n{result.stdout}\n标准错误：\n{result.stderr}"
+        )
     assert all(key not in result.stdout + result.stderr for key in (client_key, provider_key)), "Credential in output"
     expected = dict(request, model=upstream_model)
     if stream:
         expected["stream_options"] = {"include_usage": True}
-    assert forwarded == [expected], f"{mode} request count, model, prompt or parameters changed"
+    assert forwarded == [expected], (
+        f"{mode} request count, model, prompt or parameters changed.\n"
+        f"Expected upstream request: {json.dumps(expected, ensure_ascii=False)}\n"
+        f"Actual upstream requests: {json.dumps(forwarded, ensure_ascii=False)}\n"
+        f"Copied command:\n{command}\nResponse:\n{result.stdout}\n"
+        f"cURL stderr:\n{result.stderr}"
+    )
     forwarded.clear()
 
     if stream:
         events = [line[6:] for line in result.stdout.splitlines() if line.startswith("data: ")]
-        assert events and events[-1] == "[DONE]", "Missing final SSE [DONE] event"
+        assert events and events[-1] == "[DONE]", (
+            f"Missing final SSE [DONE] event.\nCopied command:\n{command}\n"
+            f"Response:\n{result.stdout}\ncURL stderr:\n{result.stderr}"
+        )
         answer = "".join(choice["delta"].get("content", "")
                          for event in events[:-1] for choice in json.loads(event)["choices"])
     else:
         answer = json.loads(result.stdout)["choices"][0]["message"]["content"]
-    assert answer == f"template-curl-local echo:\n{prompt}", f"{mode} response did not echo the exact prompt"
+    assert answer == f"template-curl-local echo:\n{prompt}", (
+        f"{mode} response did not echo the exact prompt.\nCopied command:\n{command}\n"
+        f"Response:\n{result.stdout}\ncURL stderr:\n{result.stderr}"
+    )
     request_mode = "流式请求" if stream else "普通请求"
-    print(f"{request_mode}通过：剪贴板 → 本地网关 → 兼容上游；中文、换行、引号、Shell 元字符、模型、参数及响应均一致。")
+    print(f"{request_mode} cURL 命令：\n{command}")
+    print(f"{request_mode}请求：\n{json.dumps(request, ensure_ascii=False)}")
+    print(f"{request_mode}响应：\n{result.stdout.rstrip()}")
+    print(f"{request_mode}通过：剪贴板 → 本地网关 → 兼容上游；请求参数和响应一致。")
 
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
@@ -96,9 +123,7 @@ with tempfile.TemporaryDirectory(prefix="template-curl-smoke.") as tmp, HTTPServ
     root = Path(tmp).resolve()
     binary = root / "llm-router"
     os.environ["TMPDIR"] = tmp
-    build_cache = str(root / "go-cache")
-    subprocess.run(["go", "build", "-o", binary, "./cmd/llm-router"],
-                   env=dict(os.environ, GOCACHE=build_cache), check=True)
+    subprocess.run(["go", "build", "-o", binary, "./cmd/llm-router"], env=os.environ.copy(), check=True)
     local_env = {"PATH": os.environ["PATH"], "HOME": tmp, "TMPDIR": tmp, "LANG": "C.UTF-8"}
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
