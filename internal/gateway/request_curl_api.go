@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -82,12 +83,15 @@ func (g *Gateway) hasConfiguredModelAlias(alias string) bool {
 }
 
 func requestCurlBaseURL(r *http.Request) string {
-	host := firstForwardedValue(r.Header.Get("X-Forwarded-Host"))
-	if host == "" {
-		host = r.Host
+	if origin := requestCurlOrigin(r.Header.Get("Origin")); origin != "" {
+		return origin
 	}
-	if host == "" && r.URL != nil {
-		host = r.URL.Host
+
+	host := r.Host
+	if host == "" {
+		if r.URL != nil {
+			host = r.URL.Host
+		}
 	}
 	if host == "" {
 		return ""
@@ -99,16 +103,16 @@ func requestCurlBaseURL(r *http.Request) string {
 	} else if r.URL != nil && (r.URL.Scheme == "http" || r.URL.Scheme == "https") {
 		scheme = r.URL.Scheme
 	}
-	if forwardedProto := firstForwardedValue(r.Header.Get("X-Forwarded-Proto")); forwardedProto == "http" || forwardedProto == "https" {
-		scheme = forwardedProto
-	}
 
 	return scheme + "://" + host
 }
 
-func firstForwardedValue(value string) string {
-	if comma := strings.IndexByte(value, ','); comma >= 0 {
-		value = value[:comma]
+func requestCurlOrigin(value string) string {
+	origin, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") ||
+		origin.Host == "" || origin.User != nil || (origin.Path != "" && origin.Path != "/") ||
+		origin.RawQuery != "" || origin.Fragment != "" {
+		return ""
 	}
-	return strings.TrimSpace(value)
+	return origin.Scheme + "://" + origin.Host
 }

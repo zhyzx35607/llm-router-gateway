@@ -812,7 +812,7 @@ request_templates: data/request-templates.json
 export GATEWAY_API_KEY='local-demo'
 ```
 
-执行 cURL 命令会通过网关发送真实请求，可能产生费用。`GATEWAY_API_KEY` 仅用于识别网关客户端和统计用量，不要填入上游服务商密钥。可运行 [`bash scripts/smoke_template_curl.sh`](scripts/smoke_template_curl.sh) 使用本地测试上游验证模板 UI 生成、复制并执行 JSON 与 SSE cURL 命令，同时检查中文、换行、单双引号、请求参数及响应；该脚本依赖 Bash、Go、Python 3、Python Playwright、已安装的 Playwright Chromium 和 `curl`，不调用真实服务商。脚本把配置、浏览器用户数据和 Go 构建缓存放入自动清理的临时目录。CI 会在可用时复用 Playwright Chromium，否则安装后运行该 smoke。代码示例区的生成与执行可通过 [`bash scripts/smoke-request-curl.sh`](scripts/smoke-request-curl.sh) 验证；请求模板的保存、读取和重放 API 可通过 [`bash scripts/smoke-request-templates.sh`](scripts/smoke-request-templates.sh) 验证。这些本地冒烟测试不调用真实服务商。
+执行 cURL 命令会通过网关发送真实请求，可能产生费用。`GATEWAY_API_KEY` 仅用于识别网关客户端和统计用量，不要填入上游服务商密钥。可运行 [`bash scripts/smoke_copy_curl.sh`](scripts/smoke_copy_curl.sh) 使用本地测试上游验证模板 UI 生成、复制并执行 JSON 与 SSE cURL 命令，同时检查中文、换行、单双引号、反斜杠、变量、反引号及 shell 元字符，以及请求参数和响应；该脚本依赖 Bash、Go、Python 3、Python Playwright、已安装的 Playwright Chromium 和 `curl`，不调用真实服务商。脚本把配置、浏览器用户数据和 Go 构建缓存放入自动清理的临时目录。CI 会在可用时复用 Playwright Chromium，否则安装后运行该 smoke。代码示例区的生成与执行可通过 [`bash scripts/smoke-request-curl.sh`](scripts/smoke-request-curl.sh) 验证；请求模板的保存、读取和重放 API 可通过 [`bash scripts/smoke-request-templates.sh`](scripts/smoke-request-templates.sh) 验证。这些本地冒烟测试不调用真实服务商。
 
 首次启动且尚无模板时会自动创建一个经过脱敏的“简短对话”示例。示例只包含首个已配置模型别名、普通对话消息和生成参数，不含服务商 API 密钥。模板不会保存 API 密钥或其他凭据；请求发送时由网关使用服务商配置中的认证信息，带有凭据字段的请求会被拒绝。保存前仍应检查消息和自定义字段，移除个人信息、业务机密及其他不应长期留存或共享的内容。请勿把密钥写进请求 JSON。
 
@@ -912,7 +912,7 @@ bash scripts/smoke-request-templates.sh
   fi
   bash scripts/smoke-request-curl.sh
 )
-bash scripts/smoke_template_curl.sh
+bash scripts/smoke_copy_curl.sh
 bash scripts/smoke_route_journey.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
@@ -925,7 +925,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 使用 Python `requests`。`smoke_template_curl.sh` 和 `smoke_route_journey.sh` 共用 Playwright 和 Chromium。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh` 和 `smoke_route_journey.sh` 共用 Playwright 和 Chromium。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -162,6 +163,13 @@ func Generate(baseURL string, req Request) (Examples, error) {
 	if err != nil {
 		return Examples{}, fmt.Errorf("encode request body: %w", err)
 	}
+	var decodedBody any
+	if err := json.Unmarshal(body, &decodedBody); err != nil {
+		return Examples{}, fmt.Errorf("decode request body: %w", err)
+	}
+	if containsCredentialFields(decodedBody) {
+		return Examples{}, errors.New("request must not contain credential fields")
+	}
 	urlLiteral, err := json.Marshal(endpoint)
 	if err != nil {
 		return Examples{}, fmt.Errorf("encode endpoint: %w", err)
@@ -176,6 +184,55 @@ func Generate(baseURL string, req Request) (Examples, error) {
 		Python:     pythonExample(string(urlLiteral), string(bodyLiteral), req.Stream),
 		JavaScript: javascriptExample(string(urlLiteral), string(bodyLiteral), req.Stream),
 	}, nil
+}
+
+func containsCredentialFields(value any) bool {
+	switch nested := value.(type) {
+	case map[string]any:
+		for key, child := range nested {
+			if isCredentialField(key) || containsCredentialFields(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range nested {
+			if containsCredentialFields(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isCredentialField(key string) bool {
+	var normalized strings.Builder
+	for _, character := range strings.ToLower(key) {
+		if unicode.IsLetter(character) || unicode.IsDigit(character) {
+			normalized.WriteRune(character)
+		}
+	}
+	key = normalized.String()
+	for _, marker := range []string{
+		"apikey", "apitoken", "authorization", "accesstoken", "refreshtoken",
+		"clienttoken", "bearertoken", "idtoken", "secret", "password",
+		"credential", "privatekey", "accesskey", "cookie", "oauthtoken",
+	} {
+		if strings.Contains(key, marker) {
+			return true
+		}
+	}
+	switch key {
+	case "auth", "authentication", "token", "bearer":
+		return true
+	}
+	if strings.HasPrefix(key, "auth") {
+		for _, suffix := range []string{"token", "key", "header", "secret", "credential"} {
+			if strings.Contains(strings.TrimPrefix(key, "auth"), suffix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func chatCompletionsURL(baseURL string) (string, error) {
