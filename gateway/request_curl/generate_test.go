@@ -82,6 +82,36 @@ func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
 	}
 }
 
+func TestGenerateRejectsCredentialFieldsWithoutRejectingSimilarNames(t *testing.T) {
+	for _, field := range []string{"api_key", "Authorization", "auth_token", "session_cookie"} {
+		t.Run(field, func(t *testing.T) {
+			request := Request{
+				Model:            "local",
+				Messages:         []Message{{Role: "user", Content: "hello"}},
+				AdditionalFields: map[string]json.RawMessage{field: json.RawMessage(`"do-not-export"`)},
+			}
+			if _, err := Generate("https://gateway.example", request); err == nil {
+				t.Fatalf("Generate accepted credential field %q", field)
+			}
+		})
+	}
+
+	request := Request{
+		Model:    "local",
+		Messages: []Message{{Role: "user", Content: "hello", AdditionalFields: map[string]json.RawMessage{"author": json.RawMessage(`"Ada"`)}}},
+		AdditionalFields: map[string]json.RawMessage{
+			"tool": json.RawMessage(`{"name":"lookup","author":"Ada"}`),
+		},
+	}
+	examples, err := Generate("https://gateway.example", request)
+	if err != nil {
+		t.Fatalf("Generate rejected non-credential author fields: %v", err)
+	}
+	if !strings.Contains(examples.Curl, `"author":"Ada"`) {
+		t.Fatalf("generated request omitted author fields:\n%s", examples.Curl)
+	}
+}
+
 func TestGenerateNonStreamingUsesJSONResponses(t *testing.T) {
 	examples, err := Generate("http://gateway.example", Request{
 		Model: "example", Messages: []Message{{Role: "user", Content: "hello"}},

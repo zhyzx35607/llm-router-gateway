@@ -2,6 +2,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if [[ -n "${TMPDIR:-}" ]]; then
+  mkdir -p "$TMPDIR"
+fi
 exec python3 -B - <<'PY'
 import io
 import json
@@ -56,7 +59,7 @@ def copy_curl(page, request):
 
 def check_request(page, stream):
     mode = "SSE" if stream else "JSON"
-    prompt = f'{mode} 中文第一行\n第二行：\'单引号\' 和 "双引号"'
+    prompt = f'{mode} 中文第一行\n第二行：\'单引号\' 和 "双引号"；反斜杠 \\、变量 ${{value}}、反引号 `、& 与 <tag>'
     request = {
         "model": "template-stream" if stream else "template-json",
         "messages": [{"role": "user", "content": prompt}],
@@ -84,7 +87,8 @@ def check_request(page, stream):
     else:
         answer = json.loads(result.stdout)["choices"][0]["message"]["content"]
     assert answer == f"template-curl-local echo:\n{prompt}", f"{mode} response did not echo the exact prompt"
-    print(f"{mode} passed: clipboard → local gateway → demo provider; 中文、换行、单双引号、模型和参数、响应均一致。")
+    request_mode = "流式请求" if stream else "普通请求"
+    print(f"{request_mode}通过：剪贴板 → 本地网关 → 兼容上游；中文、换行、引号、Shell 元字符、模型、参数及响应均一致。")
 
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
@@ -92,8 +96,9 @@ with tempfile.TemporaryDirectory(prefix="template-curl-smoke.") as tmp, HTTPServ
     root = Path(tmp).resolve()
     binary = root / "llm-router"
     os.environ["TMPDIR"] = tmp
+    build_cache = str(root / "go-cache")
     subprocess.run(["go", "build", "-o", binary, "./cmd/llm-router"],
-                   env=dict(os.environ, GOCACHE=str(root / "go-cache")), check=True)
+                   env=dict(os.environ, GOCACHE=build_cache), check=True)
     local_env = {"PATH": os.environ["PATH"], "HOME": tmp, "TMPDIR": tmp, "LANG": "C.UTF-8"}
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -129,9 +134,16 @@ with tempfile.TemporaryDirectory(prefix="template-curl-smoke.") as tmp, HTTPServ
                 context.grant_permissions(["clipboard-read", "clipboard-write"], origin=gateway_url)
                 page = context.new_page()
                 page.set_default_timeout(10000)
+                browser_errors = []
+                page.on("console", lambda message: browser_errors.append(f"console.error: {message.text}")
+                        if message.type == "error" else None)
+                page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
+                page.on("response", lambda response: browser_errors.append(
+                    f"HTTP {response.status}: {response.url}") if response.status >= 500 else None)
                 page.goto(gateway_url + "/#request-templates", wait_until="domcontentloaded")
                 check_request(page, False)
                 check_request(page, True)
+                assert not browser_errors, "Browser errors or HTTP 5xx: " + "; ".join(browser_errors)
         finally:
             gateway.terminate()
             provider.shutdown()

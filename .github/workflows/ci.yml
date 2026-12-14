@@ -62,12 +62,12 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
-      - name: Smoke test generated template cURL
+      - name: Smoke test copied template cURL
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
-          bash scripts/smoke_template_curl.sh
+          bash scripts/smoke_copy_curl.sh
       - name: Smoke test browser routing journey
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

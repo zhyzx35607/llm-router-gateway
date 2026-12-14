@@ -13,8 +13,9 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 	g := New(testConfig("http://upstream.invalid", providerSecret))
 	requestBody := `{"model":"local","messages":[{"role":"user","content":"hello"}],"temperature":0,"max_tokens":32,"stream":true,"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}],"response_format":{"type":"json_object"},"vendor_options":{"reasoning_effort":"high","metadata":{"trace":true}}}`
 	request := httptest.NewRequest(http.MethodPost, "http://internal:8080/dashboard/api/request-curl", strings.NewReader(requestBody))
-	request.Header.Set("X-Forwarded-Host", "gateway.example")
-	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("Origin", "https://gateway.example")
+	request.Header.Set("X-Forwarded-Host", "attacker.example")
+	request.Header.Set("X-Forwarded-Proto", "http")
 	recorder := httptest.NewRecorder()
 
 	g.ServeHTTP(recorder, request)
@@ -47,6 +48,60 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 	}
 	if strings.Contains(recorder.Body.String(), providerSecret) {
 		t.Fatal("generated examples exposed the configured provider API key")
+	}
+}
+
+func TestRequestCurlAPIIgnoresForwardedHeadersWithoutBrowserOrigin(t *testing.T) {
+	g := New(testConfig("http://upstream.invalid", ""))
+	request := httptest.NewRequest(http.MethodPost, "http://internal:8080/dashboard/api/request-curl", strings.NewReader(
+		`{"model":"local","messages":[{"role":"user","content":"hello"}]}`,
+	))
+	request.Header.Set("X-Forwarded-Host", "attacker.example")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	recorder := httptest.NewRecorder()
+
+	g.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("request-curl status = %d, body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "http://internal:8080/v1/chat/completions") {
+		t.Fatalf("generated examples trusted forwarded headers: %s", recorder.Body.String())
+	}
+}
+
+func TestRequestCurlAPIRejectsCredentialFields(t *testing.T) {
+	g := New(testConfig("http://upstream.invalid", ""))
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{"top-level API key", `{"model":"local","messages":[{"role":"user","content":"hello"}],"api_key":"user-secret"}`},
+		{"header authorization", `{"model":"local","messages":[{"role":"user","content":"hello","headers":{"Authorization":"user-secret"}}]}`},
+		{"nested cookie", `{"model":"local","messages":[{"role":"user","content":"hello"}],"vendor_options":{"session_cookie":"user-secret"}}`},
+		{"auth token", `{"model":"local","messages":[{"role":"user","content":"hello"}],"vendor_options":{"auth_token":"user-secret"}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "http://gateway.example/dashboard/api/request-curl", strings.NewReader(test.body))
+			g.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d. body: %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+			}
+			if strings.Contains(recorder.Body.String(), "user-secret") {
+				t.Fatal("error response exposed a credential value")
+			}
+		})
+	}
+}
+
+func TestRequestCurlOriginRejectsInvalidOrigins(t *testing.T) {
+	for _, origin := range []string{
+		"null", "javascript://gateway.example", "https://user:secret@gateway.example",
+		"https://gateway.example/path", "https://gateway.example/?query=1", "https://gateway.example#fragment",
+	} {
+		if got := requestCurlOrigin(origin); got != "" {
+			t.Errorf("requestCurlOrigin(%q) = %q, want empty", origin, got)
+		}
 	}
 }
 
