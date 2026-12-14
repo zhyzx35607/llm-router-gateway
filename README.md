@@ -415,7 +415,7 @@ curl --fail --show-error http://127.0.0.1:8080/v1/audio/speech \
 
 ## 流式调试台
 
-调试台直接读取网关当前配置的模型，并通过同一个 `/v1/chat/completions` 接口发送流式请求。它会逐段显示回答、首字延迟、总耗时和上游实际返回的令牌用量；上游没有提供用量时显示“未提供”。可在同一会话中连续追问、停止生成、复制完整回答，或复制可直接执行的 `curl -N` 请求。
+调试台直接读取网关当前配置的模型，并通过同一个 `/v1/chat/completions` 接口发送流式请求。默认入口是 [http://127.0.0.1:8080/stream-playground/](http://127.0.0.1:8080/stream-playground/)，可以直接打开，不必先从主仪表盘跳转（带或不带尾斜杠的路径均可）。它会逐段显示回答、首字延迟、总耗时和上游实际返回的令牌用量；上游没有提供用量时显示“未提供”。
 
 使用真实 OpenAI 兼容服务进行短冒烟验证：先在终端设置密钥并启动示例配置，再打开调试台。
 
@@ -424,7 +424,20 @@ export OPENAI_API_KEY='你的 API 密钥'
 go run ./cmd/llm-router --config examples/openai.yaml
 ```
 
-访问 [http://127.0.0.1:8080/stream-playground/](http://127.0.0.1:8080/stream-playground/)，选择当前账号可用的模型，发送一个需要较长回答的问题，确认文字在生成过程中逐段出现；再在同一会话中追问并核对完整回答。测试停止按钮后发送新问题，确认会话仍可继续。最后复制页面提供的 `curl` 命令并在终端执行，检查请求地址仍为本地网关且模型别名与页面选择一致。该流程会调用真实上游并可能产生费用；没有可用密钥或上游服务时，真实模型冒烟未验证。
+打开上述地址，选择当前账号可用的模型，发送一个需要较长回答的问题，确认文字在生成过程中逐段出现；再在同一会话中追问并核对完整回答。点击“停止生成”只会中断本次请求，已显示的部分回答会保留在会话中，但不会自动补全或自动重试；在同一会话中输入新问题并再次发送即可继续，也可以复制当前 cURL，核对消息和模型后手动重试。
+
+页面复制的命令和下面的最小示例都使用本地网关地址、配置中的模型别名（示例为 `cloud`），不应填入或复制真实的上游服务商 API 密钥：
+
+```sh
+curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"请用一句话介绍流式响应。"}],"stream":true}'
+```
+
+其中 `-N` 用于关闭 cURL 输出缓冲，让 SSE 片段实时显示；`stream: true` 不能删除，否则请求将不再是流式请求。若需要按客户端统计用量，可先设置 `GATEWAY_API_KEY='local-demo'`，并在命令中追加 `-H "Authorization: Bearer ${GATEWAY_API_KEY}"`；这个值只是网关客户端标识，不是上游服务商密钥。
+
+页面和 cURL 都会通过网关调用真实上游，可能产生费用或消耗配额。没有可用的服务商凭据或上游服务时，只能检查页面和命令生成，不能完成真实模型验证。
 
 ## 模型调用预设
 
@@ -913,6 +926,7 @@ node --check gateway/usage_calendar/web/app.js
 node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 node --check gateway/model_compare/web/app.js
+node --check gateway/stream_playground/web/app.js
 go build ./...
 bash scripts/smoke-model-compare.sh
 bash scripts/smoke-model-favorites.sh
@@ -931,6 +945,7 @@ bash scripts/smoke-request-templates.sh
   bash scripts/smoke-request-curl.sh
 )
 bash scripts/smoke_copy_curl.sh
+python3 -B scripts/smoke_stream_preview.py
 bash scripts/smoke_route_journey.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
