@@ -42,7 +42,8 @@ primary_provider = "history-debug-primary"
 backup_provider = "history-debug-backup"
 primary_model = ("debug-fixture-model", "debug-fixture-primary-upstream")
 backup_model = ("debug-fixture-backup", "debug-fixture-backup-upstream")
-provider_keys = {primary_provider: "HISTORY_DEBUG_PRIMARY_KEY", backup_provider: "HISTORY_DEBUG_BACKUP_KEY"}
+provider_key_env_vars = {primary_provider: "HISTORY_DEBUG_PRIMARY_KEY", backup_provider: "HISTORY_DEBUG_BACKUP_KEY"}
+provider_keys = {primary_provider: "history-debug-primary-key", backup_provider: "history-debug-backup-key"}
 upstream_requests = []
 upstream_lock = threading.Lock()
 browser_events = []
@@ -353,8 +354,8 @@ with tempfile.TemporaryDirectory(prefix="history-debug-smoke.") as tmp, ExitStac
         upstream.provider = provider
         threading.Thread(target=upstream.serve_forever, daemon=True).start()
         stack.callback(upstream.shutdown)
-        key_var = provider_keys[provider]
-        env[key_var] = f"history-debug-{provider}-key"
+        key_var = provider_key_env_vars[provider]
+        env[key_var] = provider_keys[provider]
         model = {"alias": alias, "model": upstream_model}
         if provider == primary_provider:
             model["fallback_models"] = [backup_model[0]]
