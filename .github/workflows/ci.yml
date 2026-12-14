@@ -83,6 +83,22 @@ jobs:
         with:
           name: routing-journey-browser-smoke
           path: ${{ runner.temp }}/routing-journey-artifacts/
+      - name: Smoke test browser history to debug
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export HISTORY_DEBUG_ARTIFACT_DIR="$RUNNER_TEMP/history-debug-artifacts"
+          bash scripts/smoke_history_to_debug.sh
+          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
+          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
+          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
+          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-to-debug-browser-smoke
+          path: ${{ runner.temp }}/history-debug-artifacts/
       - run: bash scripts/smoke-request-replay.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh

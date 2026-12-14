@@ -2104,6 +2104,11 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	keyID := inboundKeyID(r)
 	lastFailureReason := ""
 	attempts := make([]ModelAttempt, 0, len(routes))
+	replayProvider := ""
+	if len(routes) == 1 {
+		replayProvider = routes[0].Provider.Name
+	}
+	replayRequest := request_replay.Capture(input, routes[0].Alias, profileName, replayProvider)
 	for index, model := range routes {
 		if r.Context().Err() != nil {
 			return
@@ -2139,7 +2144,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			Model:     model, Profile: profileName, RequestedModel: alias, Project: project,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
 			Attempts:      attempts,
-			ReplayRequest: request_replay.Capture(input, model.Alias, profileName, model.Provider.Name),
+			ReplayRequest: replayRequest,
 		}
 		route.attemptStarted = time.Now()
 		response, err := g.client.Do(req)

@@ -82,6 +82,30 @@ func TestConfiguredModelFallbackRetriesTransportFailure(t *testing.T) {
 	if request.RequestedModel != "preferred" || request.Model != "backup" || request.Provider != "backup-provider" || !request.Fallback || request.FallbackReason != "上游网络请求失败" || request.Content != "backup response" {
 		t.Fatalf("fallback request record = %+v", request)
 	}
+	var replayRequest struct {
+		Model          string `json:"model"`
+		RouterProvider string `json:"router_provider"`
+	}
+	detailResponse, err := http.Get(gateway.URL + "/api/requests/" + request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detailResponse.Body.Close()
+	var detail struct {
+		ReplayRequest json.RawMessage `json:"replay_request"`
+	}
+	if err := json.NewDecoder(detailResponse.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if detailResponse.StatusCode != http.StatusOK {
+		t.Fatalf("request detail status = %d", detailResponse.StatusCode)
+	}
+	if err := json.Unmarshal(detail.ReplayRequest, &replayRequest); err != nil {
+		t.Fatalf("decode fallback replay request: %v", err)
+	}
+	if replayRequest.Model != "preferred" || replayRequest.RouterProvider != "" {
+		t.Fatalf("fallback replay request = %+v, want the original model without a pinned fallback provider", replayRequest)
+	}
 	if len(request.Attempts) != 2 || request.Attempts[0].StatusCode != 0 || request.Attempts[0].Outcome != "failed" || request.Attempts[0].Reason != "上游网络请求失败" {
 		t.Fatalf("transport failure attempts = %+v", request.Attempts)
 	}
