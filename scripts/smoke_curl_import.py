@@ -292,6 +292,13 @@ def browser_chat_requests(context):
     ]
 
 
+def provider_chat_requests(history):
+    return [
+        entry for entry in history
+        if entry.get("method") == "POST" and entry.get("path") == "/v1/chat/completions"
+    ]
+
+
 def launch_browser(context, gateway_url, provider_url):
     from playwright.sync_api import sync_playwright
 
@@ -375,6 +382,20 @@ def launch_browser(context, gateway_url, provider_url):
         arg=[IMPORT_MODEL, SEND_MODEL],
         timeout=15000,
     )
+    page.wait_for_function(
+        "document.querySelector('#health-last-checked').textContent !== '上次检查：从未'",
+        timeout=15000,
+    )
+    startup_upstream = read_provider_history(context)
+    context["provider_history_baseline"] = startup_upstream
+    verify(
+        context,
+        "浏览器初始化仅触发一次上游模型探测",
+        len(startup_upstream) == 1
+        and startup_upstream[0].get("method") == "GET"
+        and startup_upstream[0].get("path") == "/v1/models",
+        json.dumps(startup_upstream, ensure_ascii=False),
+    )
     gateway_target = page.locator("#gateway-target").inner_text().strip()
     context["validation"]["browser"]["gateway_target"] = gateway_target
     verify(
@@ -421,14 +442,16 @@ def launch_browser(context, gateway_url, provider_url):
     page.wait_for_timeout(200)
     pre_send_requests = browser_chat_requests(context)
     pre_send_upstream = read_provider_history(context)
+    startup_upstream = context["provider_history_baseline"]
     verify(context, "导入时未向浏览器聊天接口发送请求", not pre_send_requests, f"发现 {len(pre_send_requests)} 个聊天 POST 请求")
-    verify(context, "导入时未执行粘贴的 cURL", not pre_send_upstream, f"发现 {len(pre_send_upstream)} 个上游请求")
+    verify(context, "导入时未执行粘贴的 cURL", pre_send_upstream == startup_upstream, f"上游历史从启动基线 {len(startup_upstream)} 条变为 {len(pre_send_upstream)} 条")
 
     model_select.select_option(value=SEND_MODEL)
     messages_input.fill(json.dumps(STREAM_MESSAGES, ensure_ascii=False, indent=2))
     verify(context, "已切换到目标模型", model_select.input_value() == SEND_MODEL, model_select.input_value())
     verify(context, "首次发送的多条流式消息已编辑", json.loads(messages_input.input_value()) == STREAM_MESSAGES, messages_input.input_value())
-    verify(context, "显式发送前没有聊天请求", not browser_chat_requests(context) and not read_provider_history(context), "浏览器与上游均未收到请求")
+    upstream_before_send = read_provider_history(context)
+    verify(context, "显式发送前没有聊天请求", not browser_chat_requests(context) and upstream_before_send == startup_upstream, "浏览器聊天请求为空，上游历史仍与启动基线一致")
     page.locator("#send-button").click()
     page.wait_for_function("expected => document.querySelector('#response').textContent === expected", arg=FIRST_CHUNK)
     first_chunk = page.locator("#response").text_content()
@@ -466,7 +489,7 @@ def launch_browser(context, gateway_url, provider_url):
     copied_command = page.evaluate("navigator.clipboard.readText()")
     verify(context, "复制的 cURL 指向当前网关", copied_command.startswith("curl ") and f"{gateway_url}/v1/chat/completions" in copied_command and provider_url not in copied_command, "复制命令使用当前同源网关地址")
     verify(context, "复制的 cURL 不含粘贴的认证信息", SECRET not in copied_command and "authorization" not in copied_command.lower(), "命令中没有粘贴的密钥或认证头")
-    verify(context, "复制操作未发送请求", len(browser_chat_requests(context)) == 1 and len(read_provider_history(context)) == 1, "目前仅有一条已完成的流式请求")
+    verify(context, "复制操作未发送请求", len(browser_chat_requests(context)) == 1 and len(provider_chat_requests(read_provider_history(context))) == 1, "目前仅有一条已完成的流式聊天请求")
 
     model_select.select_option(value=IMPORT_MODEL)
     messages_input.fill(json.dumps(IMPORTED_MESSAGES, ensure_ascii=False))
@@ -484,7 +507,7 @@ def launch_browser(context, gateway_url, provider_url):
     verify(context, "复制的 cURL 保留编辑后的 temperature", float(temperature_input.input_value()) == EDITED_TEMPERATURE, temperature_input.input_value())
     verify(context, "复制的 cURL 保留编辑后的 max_tokens", int(max_tokens_input.input_value()) == EDITED_MAX_TOKENS, max_tokens_input.input_value())
     page.wait_for_timeout(200)
-    verify(context, "回导复制的 cURL 时未发送请求", len(browser_chat_requests(context)) == 1 and len(read_provider_history(context)) == 1, "目前仍只有一条已完成的流式请求")
+    verify(context, "回导复制的 cURL 时未发送请求", len(browser_chat_requests(context)) == 1 and len(provider_chat_requests(read_provider_history(context))) == 1, "目前仍只有一条已完成的流式聊天请求")
     page.locator("#send-button").click()
     page.wait_for_function("document.querySelector('#chat-status').textContent.trim() === '响应完成' && !document.querySelector('#send-button').disabled", timeout=30000)
 
@@ -539,8 +562,10 @@ def launch_browser(context, gateway_url, provider_url):
 
     upstream = read_provider_history(context)
     context["provider_history"] = upstream
-    verify(context, "明确发送后上游恰好收到两条请求", len(upstream) == 2, f"发现 {len(upstream)} 条上游请求")
-    for index, (entry, expected) in enumerate(zip(upstream, expected_requests), start=1):
+    upstream_chat = provider_chat_requests(upstream)
+    verify(context, "明确发送后上游恰好收到两条聊天请求", len(upstream_chat) == 2, f"发现 {len(upstream_chat)} 条上游聊天请求")
+    verify(context, "上游历史仅包含启动探测和明确发送的聊天请求", upstream[:len(startup_upstream)] == startup_upstream and len(upstream) == len(startup_upstream) + 2, f"启动基线 {len(startup_upstream)} 条，最终上游历史 {len(upstream)} 条")
+    for index, (entry, expected) in enumerate(zip(upstream_chat, expected_requests), start=1):
         body = entry.get("body", {})
         verify(context, f"上游请求 {index} 使用聊天接口", entry.get("method") == "POST" and entry.get("path") == "/v1/chat/completions", f"{entry.get('method')} {entry.get('path')}")
         verify(context, f"上游请求 {index} 使用所选映射模型", body.get("model") == SEND_UPSTREAM_MODEL, str(body.get("model")))
@@ -666,6 +691,7 @@ def main():
         "network_timings": [],
         "gateway_requests": {"requests": []},
         "provider_history": [],
+        "provider_history_baseline": [],
         "provider": None,
         "gateway": None,
         "provider_history_path": None,

@@ -61,6 +61,7 @@ const promptInput = document.querySelector('#prompt');
 const promptLabel = chatForm.querySelector('label[for="prompt"]');
 const chatMessagesField = document.querySelector('#chat-messages-field');
 const chatMessagesInput = document.querySelector('#chat-messages');
+const chatMessagesExitButton = document.querySelector('#chat-messages-exit');
 const curlImportInput = document.querySelector('#curl-import-input');
 const curlImportButton = document.querySelector('#curl-import-button');
 const curlImportStatus = document.querySelector('#curl-import-status');
@@ -396,6 +397,7 @@ function renderChatPresetOptions() {
 }
 
 function selectChatPreset(name, focusPlayground = false) {
+  if (chatMessagesMode && name) return;
   selectedChatPresetName = modelPresets.some((preset) => preset.name === name) ? name : '';
   if (selectedChatPresetName) localStorage.setItem('dashboard.selectedModelPreset', selectedChatPresetName);
   else localStorage.removeItem('dashboard.selectedModelPreset');
@@ -407,9 +409,36 @@ function selectChatPreset(name, focusPlayground = false) {
   }
 }
 
+function chatDraftValidationError() {
+  if (!modelSelect.value) return '请选择一个可用模型。';
+  if (!chatModels.some((model) => model.id === modelSelect.value)) return '导入的模型别名尚未配置，请选择可用模型后再继续。';
+  if (attachedImage) return '消息列表不支持图片；请先切换回单条消息或移除图片。';
+  try {
+    CurlImport.validateMessages(JSON.parse(chatMessagesInput.value));
+  } catch (error) {
+    return error.message || '消息 JSON 无效。';
+  }
+  if (chatTemperatureInput.value && !chatTemperatureInput.validity.valid) return '温度必须是零到二之间的有限数字。';
+  if (chatMaxTokensInput.value && !chatMaxTokensInput.validity.valid) return '最大输出长度必须是正整数。';
+  return '';
+}
+
 function currentChatRequest() {
+  if (!modelSelect.value) return null;
+  if (chatMessagesMode) {
+    if (chatDraftValidationError()) return null;
+    const request = {
+      model: modelSelect.value,
+      messages: CurlImport.validateMessages(JSON.parse(chatMessagesInput.value)),
+      stream: streamMode.checked,
+    };
+    if (chatTemperatureInput.value) request.temperature = Number(chatTemperatureInput.value);
+    if (chatMaxTokensInput.value) request.max_tokens = Number(chatMaxTokensInput.value);
+    return request;
+  }
+
   const prompt = promptInput.value.trim();
-  if (!modelSelect.value || !prompt) return null;
+  if (!prompt) return null;
   const preset = selectedChatPreset();
   if (preset && (preset.model !== modelSelect.value || !chatModels.some((model) => model.id === preset.model))) return null;
   if (attachedImage && !selectedModelSupportsVision()) return null;
@@ -428,13 +457,27 @@ function currentChatRequest() {
 }
 
 function updateCopyRequestButton() {
-  const available = currentChatRequest() !== null;
+  const validationError = chatMessagesMode ? chatDraftValidationError() : '';
+  const available = !validationError && currentChatRequest() !== null;
   copyRequestButton.disabled = !available;
   exportRequestButton.disabled = !available;
+  if (chatMessagesMode) {
+    curlImportStatus.textContent = validationError || curlImportNotice;
+    curlImportStatus.classList.toggle('error', Boolean(validationError) || curlImportNoticeIsError);
+  }
 }
 
-function selectedModelSupportsVision() {
-  return chatModels.some((model) => model.id === modelSelect.value && healthCapabilities(model).vision);
+function setChatMessagesMode(enabled) {
+  chatMessagesMode = enabled;
+  chatMessagesField.hidden = !enabled;
+  chatMessagesExitButton.hidden = !enabled;
+  promptLabel.hidden = enabled;
+  promptInput.hidden = enabled;
+  promptInput.required = !enabled;
+  chatImportParameters.hidden = !enabled;
+  chatPresetSelect.disabled = enabled;
+  attachImageButton.disabled = enabled;
+  updateCopyRequestButton();
 }
 
 function renderChatModelOptions(selectedModel = modelSelect.value) {
@@ -446,7 +489,8 @@ function renderChatModelOptions(selectedModel = modelSelect.value) {
   modelSelect.replaceChildren();
 
   if (!models.length) {
-    modelSelect.add(new Option(attachedImage ? '没有支持图片的模型' : '尚未配置模型', ''));
+    if (importedChatDraft && importedModelID) modelSelect.add(new Option(`${importedModelID}（未配置）`, importedModelID));
+    else modelSelect.add(new Option(attachedImage ? '没有支持图片的模型' : '尚未配置模型', ''));
     modelSelect.disabled = true;
     chatNoModelsMessage.hidden = chatModels.length > 0;
     return;
@@ -456,7 +500,51 @@ function renderChatModelOptions(selectedModel = modelSelect.value) {
   modelSelect.disabled = false;
   for (const model of models) modelSelect.add(new Option(model.id, model.id));
   if (models.some((model) => model.id === selectedModel)) modelSelect.value = selectedModel;
-  else modelSelect.selectedIndex = 0;
+  else if (importedChatDraft && importedModelID) {
+    modelSelect.add(new Option(`${importedModelID}（未配置）`, importedModelID));
+    modelSelect.value = importedModelID;
+  } else modelSelect.selectedIndex = 0;
+}
+
+function setCurlImportNotice(message, isError = false) {
+  curlImportNotice = message;
+  curlImportNoticeIsError = isError;
+  curlImportStatus.textContent = message;
+  curlImportStatus.classList.toggle('error', isError);
+}
+
+function importCurlRequest() {
+  if (attachedImage) {
+    setCurlImportNotice('请先移除图片附件，再导入文本消息；图片与 cURL 消息列表不能同时发送。', true);
+    return;
+  }
+  try {
+    const request = CurlImport.parse(curlImportInput.value);
+    const previousPreset = selectedChatPresetName;
+    selectedChatPresetName = '';
+    localStorage.removeItem('dashboard.selectedModelPreset');
+    chatPresetSelect.value = '';
+    importedModelID = request.model;
+    importedChatDraft = true;
+    chatMessagesInput.value = JSON.stringify(request.messages, null, 2);
+    chatTemperatureInput.value = request.temperature === undefined ? '' : String(request.temperature);
+    chatMaxTokensInput.value = request.max_tokens === undefined ? '' : String(request.max_tokens);
+    streamMode.checked = request.stream;
+    setChatMessagesMode(true);
+    renderChatModelOptions(request.model);
+    curlImportInput.value = '';
+    const notices = ['已导入请求草稿；实际发送仅使用本页同源网关。', ...request.warnings];
+    if (!chatModels.some((model) => model.id === request.model)) notices.push('导入的模型别名尚未配置；选择可用模型后才能发送。');
+    if (previousPreset) notices.push('原调用预设已停用；消息与参数以导入内容为准。');
+    setCurlImportNotice(notices.join(' '));
+    updateCopyRequestButton();
+  } catch (error) {
+    setCurlImportNotice(error.message || '无法解析此 cURL 命令。', true);
+  }
+}
+
+function selectedModelSupportsVision() {
+  return chatModels.some((model) => model.id === modelSelect.value && healthCapabilities(model).vision);
 }
 
 function updateImagePreview() {
@@ -5357,7 +5445,21 @@ audioSpeechVoice.addEventListener('change', handleAudioSpeechParameterChange);
 audioSpeechInput.addEventListener('input', handleAudioSpeechParameterChange);
 audioSpeechCopyCurl.addEventListener('click', copyAudioSpeechCurl);
 promptInput.addEventListener('input', updateCopyRequestButton);
+chatMessagesInput.addEventListener('input', updateCopyRequestButton);
+chatTemperatureInput.addEventListener('input', updateCopyRequestButton);
+chatMaxTokensInput.addEventListener('input', updateCopyRequestButton);
+curlImportButton.addEventListener('click', importCurlRequest);
+chatMessagesExitButton.addEventListener('click', () => {
+  if (!window.confirm('切换后将改为发送单条消息；导入的消息仍保留在编辑器中，但不会随单条消息发送。')) return;
+  importedChatDraft = false;
+  importedModelID = '';
+  setChatMessagesMode(false);
+  setCurlImportNotice('已切换为单条消息模式。');
+  renderChatModelOptions();
+  updateCopyRequestButton();
+});
 modelSelect.addEventListener('change', () => {
+  if (importedChatDraft) importedModelID = modelSelect.value;
   const preset = selectedChatPreset();
   if (preset && modelSelect.value !== preset.model) selectChatPreset('');
   updateCopyRequestButton();
