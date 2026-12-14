@@ -3262,7 +3262,7 @@ function requestDetail(request) {
     detail.append(element('p', 'request-detail-content', content));
   }
   const replayActions = element('div', 'request-replay-toolbar');
-  const replayButton = element('button', 'text-button', replay.loading ? '正在恢复…' : (replay.opened ? '收起重放' : '重新发送'));
+  const replayButton = element('button', 'text-button', replay.loading ? '正在带入…' : (replay.opened ? '收起调试' : '带入调试'));
   replayButton.type = 'button';
   replayButton.disabled = replay.loading || replay.busy;
   replayButton.addEventListener('click', () => {
@@ -3302,11 +3302,11 @@ async function loadReplayRequest(id, state) {
     if (!result.ok) throw new Error(`无法读取请求详情（${result.status}）`);
     const payload = await result.json();
     if (!payload.replay_request || typeof payload.replay_request !== 'object') {
-      throw new Error('这条请求没有可恢复的输入快照。新请求输入超过 1 MiB 时不会保存重放参数。');
+      throw new Error('这条历史记录没有可恢复的输入快照，输入无法带入调试。');
     }
     initializeReplayDraft(state, payload.replay_request);
     state.opened = true;
-    state.status = '已恢复原请求，可修改后再次发送。';
+    state.status = '已将快照中留存的请求字段带入调试编辑器；未留存的字段不会恢复。不会自动发送；确认后点击“发送请求”才会发出，并使用当前网关认证。';
   } catch (error) {
     state.status = error.message || '无法恢复原请求。';
     state.error = true;
