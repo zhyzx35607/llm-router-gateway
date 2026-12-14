@@ -805,6 +805,10 @@ bash scripts/smoke_current_head_recovery.sh
 
 脚本复用现有历史调试浏览器验收，不另建历史或调试模块。它启动真实网关和本地可控协议上游，再通过 Playwright/Chromium 验证请求历史、路由详情、“带入调试”入口、编辑后显式发送、原记录不变及缺失输入快照时的提示；并确认请求确实到达上游。脚本复用本机可用的 Playwright/Chromium，不访问真实服务商。验收截图和脱敏证据默认写入自动创建的临时目录；设置 `HISTORY_DEBUG_ARTIFACT_DIR` 可指定并保留产物。
 
+### CI 故障恢复记录
+
+本轮可见的失败记录指向 `CI` 工作流运行 `49197781508`，失败提交为 `e479a2452e2b4a8359e556f0c0865193fb085d5f`；失败步骤为 `Smoke test browser history to debug`，可本地复现的命令是 `bash scripts/smoke_history_to_debug.sh`。在隔离 worktree 重放失败提交时，旧脚本确实记录了主上游 `401` 并因路由断言失败退出；代码检查显示，fixture 把 `HISTORY_DEBUG_PRIMARY_KEY` 等环境变量名当成 Bearer 密钥值，因此实际密钥未能进入用例要验证的主上游 `503`、备用上游 `429` 故障路由。本轮未能读取远端原始日志，所以本地重放结果不等于对该次 CI 运行日志的直接确认。修复提交 `b99b73511bc5ebcb75b06b49e6504cf76af3914d` 分离变量名与测试密钥，并保留路由详情断言。当前一键验收命令为 `bash scripts/smoke_current_head_recovery.sh`。完整复现过程、CI 证据字段及日志访问限制见[历史调试 CI 恢复记录](docs/history-debug-ci-recovery.md)。
+
 ## 完整请求模板
 
 请求模板用于保存完整的聊天请求 JSON，包括模型别名、消息和生成参数等字段。仪表盘的“请求模板”区支持新建、编辑、复制和删除模板，也可将模板载入请求重放编辑器进行检查或修改。选中模板后点击“查看命令”可生成对应的 cURL 命令，再点击“复制 curl”复制。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：

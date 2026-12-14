@@ -11,6 +11,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 记录本次 CI 证据版本
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
+        run: |
+          checked_out_sha="$(git rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          artifact_dir="$RUNNER_TEMP/history-debug-artifacts"
+          mkdir -p "$artifact_dir"
+          printf '{\n  "run_id": "%s",\n  "run_url": "%s",\n  "checked_out_sha": "%s",\n  "pr_head_sha": "%s",\n  "event_name": "%s"\n}\n' \
+            "$GITHUB_RUN_ID" "$run_url" "$checked_out_sha" "${PR_HEAD_SHA:-}" "$GITHUB_EVENT_NAME" \
+            > "$artifact_dir/revision.json"
+          {
+            printf '## 历史调试冒烟验收证据\n\n'
+            printf -- '- CI 运行：[`%s`](%s)\n' "$GITHUB_RUN_ID" "$run_url"
+            printf -- '- 检出提交：`%s`\n' "$checked_out_sha"
+            if [[ -n "${PR_HEAD_SHA:-}" ]]; then
+              printf -- '- Pull Request 源提交：`%s`\n' "$PR_HEAD_SHA"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
