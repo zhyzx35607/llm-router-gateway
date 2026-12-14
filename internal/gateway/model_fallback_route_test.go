@@ -165,8 +165,9 @@ func TestConfiguredModelFallbackRetriesStreamReadFailureBeforeResponse(t *testin
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if response.StatusCode != http.StatusOK || response.Header.Get("X-LLM-Router-Model") != "backup" || response.Header.Get("X-LLM-Router-Fallback") != "true" || !strings.Contains(string(body), "backup stream") {
-		t.Fatalf("response = status %d model %q fallback %q body %s", response.StatusCode, response.Header.Get("X-LLM-Router-Model"), response.Header.Get("X-LLM-Router-Fallback"), body)
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-LLM-Router-Requested-Model") != "preferred" || response.Header.Get("X-LLM-Router-Model") != "backup" || response.Header.Get("X-LLM-Router-Provider") != "backup-provider" || response.Header.Get("X-LLM-Router-Upstream-Model") != "backup-model" || response.Header.Get("X-LLM-Router-Fallback") != "true" || !strings.Contains(string(body), "backup stream") {
+		t.Fatalf("response = status %d content type %q requested model %q model %q provider %q upstream model %q fallback %q body %s",
+			response.StatusCode, response.Header.Get("Content-Type"), response.Header.Get("X-LLM-Router-Requested-Model"), response.Header.Get("X-LLM-Router-Model"), response.Header.Get("X-LLM-Router-Provider"), response.Header.Get("X-LLM-Router-Upstream-Model"), response.Header.Get("X-LLM-Router-Fallback"), body)
 	}
 
 	historyResponse, err := http.Get(gateway.URL + "/api/requests?range=all")

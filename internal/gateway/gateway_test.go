@@ -802,8 +802,12 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	}
 	streamBody, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(streamBody), `"content":"rain"`) || !strings.Contains(string(streamBody), `"content":"bow"`) || !strings.Contains(string(streamBody), `"total_tokens":6`) || !strings.Contains(string(streamBody), "data: [DONE]") {
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || !strings.Contains(string(streamBody), `"content":"rain"`) || !strings.Contains(string(streamBody), `"content":"bow"`) || !strings.Contains(string(streamBody), `"total_tokens":6`) || !strings.Contains(string(streamBody), "data: [DONE]") {
 		t.Fatalf("stream response = %d %s", response.StatusCode, streamBody)
+	}
+	if response.Header.Get("X-LLM-Router-Requested-Model") != "local" || response.Header.Get("X-LLM-Router-Model") != "local" || response.Header.Get("X-LLM-Router-Provider") != "test-upstream" || response.Header.Get("X-LLM-Router-Upstream-Model") != "upstream-model" {
+		t.Fatalf("stream route headers = requested %q, model %q, provider %q, upstream model %q",
+			response.Header.Get("X-LLM-Router-Requested-Model"), response.Header.Get("X-LLM-Router-Model"), response.Header.Get("X-LLM-Router-Provider"), response.Header.Get("X-LLM-Router-Upstream-Model"))
 	}
 
 	requests, err := http.Get(server.URL + "/api/requests")
@@ -819,6 +823,9 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	}
 	if len(history.Requests) != 1 || history.Requests[0].Content != "rainbow" {
 		t.Fatalf("stream request history = %+v", history.Requests)
+	}
+	if request := history.Requests[0]; request.RequestedModel != "local" || request.Model != "local" || request.Provider != "test-upstream" || request.UpstreamModel != "upstream-model" {
+		t.Fatalf("stream route history = %+v", request)
 	}
 	if requestID := response.Header.Get("X-LLM-Router-Request-ID"); requestID == "" || requestID != history.Requests[0].ID {
 		t.Fatalf("stream response request ID = %q, history ID = %q", requestID, history.Requests[0].ID)

@@ -248,7 +248,12 @@ async function responseError(response, fallback) {
   const body = await response.text();
   try {
     const payload = JSON.parse(body);
-    return payload.error || fallback;
+    const detail = payload?.error;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (detail && typeof detail.message === 'string' && detail.message.trim()) return detail.message;
+    if (detail && typeof detail === 'object') return JSON.stringify(detail);
+    if (typeof payload?.message === 'string' && payload.message.trim()) return payload.message;
+    return body || fallback;
   } catch (_) {
     return body || fallback;
   }
@@ -546,6 +551,12 @@ function addAssistantMessage(model) {
     total: (value) => totalMetric.set(value),
     usage: (value) => usageMetric.set(value),
     stop() {
+      stopped.textContent = '已停止生成，已保留已生成内容';
+      stopped.hidden = false;
+      body.classList.remove('pending');
+    },
+    interrupt() {
+      stopped.textContent = '上游响应中断，已保留已生成内容';
       stopped.hidden = false;
       body.classList.remove('pending');
     },
@@ -588,24 +599,41 @@ function parseEvent(rawEvent) {
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice(5).replace(/^ /, ''))
     .join('\n');
-  if (!data || data === '[DONE]') return null;
+  if (!data) return { done: false, chunk: null };
+  if (data.trim() === '[DONE]') return { done: true, chunk: null };
   try {
-    return JSON.parse(data);
+    return { done: false, chunk: JSON.parse(data) };
   } catch (error) {
     throw new Error('无法解析模型返回的流式数据。');
   }
 }
 
+function deltaText(value) {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  return value.map((part) => {
+    if (typeof part === 'string') return part;
+    if (!part || typeof part !== 'object') return '';
+    if (typeof part.text === 'string') return part.text;
+    if (part.text && typeof part.text.value === 'string') return part.text.value;
+    if (typeof part.content === 'string') return part.content;
+    return '';
+  }).join('');
+}
+
 function consumeEvent(rawEvent, onDelta, onUsage) {
-  const chunk = parseEvent(rawEvent);
-  if (!chunk) return;
+  const event = parseEvent(rawEvent);
+  if (event.done) return true;
+  const chunk = event.chunk;
+  if (!chunk) return false;
   if (chunk.error) {
-    const message = typeof chunk.error === 'string' ? chunk.error : chunk.error.message;
+    const message = typeof chunk.error === 'string' ? chunk.error : chunk.error?.message;
     throw new Error(message || '模型服务返回了流式错误。');
   }
   if (chunk.usage && typeof chunk.usage === 'object') onUsage(chunk.usage);
-  const delta = chunk.choices?.[0]?.delta?.content;
-  if (typeof delta === 'string' && delta) onDelta(delta);
+  const delta = deltaText(chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.text);
+  if (delta) onDelta(delta);
+  return false;
 }
 
 async function readStream(result, onDelta, onUsage) {
@@ -613,6 +641,7 @@ async function readStream(result, onDelta, onUsage) {
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let doneSeen = false;
   while (true) {
     const { value, done } = await reader.read();
     buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
@@ -620,13 +649,19 @@ async function readStream(result, onDelta, onUsage) {
       .replace(/\r/g, '\n');
     let boundary = buffer.indexOf('\n\n');
     while (boundary !== -1) {
-      consumeEvent(buffer.slice(0, boundary), onDelta, onUsage);
+      doneSeen = consumeEvent(buffer.slice(0, boundary), onDelta, onUsage) || doneSeen;
       buffer = buffer.slice(boundary + 2);
       boundary = buffer.indexOf('\n\n');
     }
     if (done) break;
   }
-  if (buffer.trim()) consumeEvent(buffer, onDelta, onUsage);
+  if (buffer.trim()) doneSeen = consumeEvent(buffer, onDelta, onUsage) || doneSeen;
+  if (!doneSeen) {
+    const error = new Error('上游流式响应提前结束，未收到完成标记。');
+    error.code = 'STREAM_INTERRUPTED';
+    throw error;
+  }
+  return { done: true };
 }
 
 function curlCommand(request) {
@@ -680,20 +715,26 @@ async function sendMessage(event) {
       signal: controller.signal,
     });
     if (!result.ok) {
-      const detail = await result.text();
-      throw new Error(detail || `请求失败（HTTP ${result.status}）`);
+      throw new Error(await responseError(result, `请求失败（HTTP ${result.status}）`));
     }
     setRequestStatus(`正在接收 ${request.model} 的回答…`);
     await readStream(result, (delta) => {
+      if (controller.signal.aborted) return;
       if (!firstTokenSeen) {
         firstTokenSeen = true;
         assistant.firstToken(formatElapsed(performance.now() - startedAt));
       }
       assistant.append(delta);
     }, (usage) => {
+      if (controller.signal.aborted) return;
       receivedUsage = true;
       assistant.usage(usageText(usage));
     });
+    if (controller.signal.aborted) {
+      const error = new Error('生成已停止。');
+      error.name = 'AbortError';
+      throw error;
+    }
     if (!firstTokenSeen) assistant.firstToken('未生成');
     if (!receivedUsage) assistant.usage('未提供');
     assistant.total(formatElapsed(performance.now() - startedAt));
@@ -707,6 +748,12 @@ async function sendMessage(event) {
       if (assistant.answer()) messages.push({ role: 'assistant', content: assistant.answer() });
       assistant.stop();
       setRequestStatus('已停止生成，可以继续提问。');
+    } else if (error.code === 'STREAM_INTERRUPTED') {
+      if (!firstTokenSeen) assistant.firstToken('未生成');
+      if (!receivedUsage) assistant.usage('未提供');
+      if (assistant.answer()) messages.push({ role: 'assistant', content: assistant.answer() });
+      assistant.interrupt();
+      setRequestStatus('上游响应中断，已保留已生成内容。', true);
     } else {
       if (!firstTokenSeen) assistant.firstToken('未生成');
       if (!receivedUsage) assistant.usage('未提供');

@@ -51,6 +51,7 @@ const fallbackStatus = document.querySelector('#fallback-status');
 const fallbackSaveButton = document.querySelector('#fallback-save');
 const chatStatus = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
+const stopStreamButton = document.querySelector('#stop-stream-button');
 const playgroundCompareButton = document.querySelector('#playground-compare');
 const playgroundCompareStatus = document.querySelector('#playground-compare-status');
 const copyRequestButton = document.querySelector('#copy-request');
@@ -278,6 +279,7 @@ let providerHealth = null;
 let savedConversations = [];
 let activeConversation = null;
 let generationController = null;
+let playgroundRequestController = null;
 let conversationBusy = false;
 let promptTemplates = [];
 let selectedPromptTemplateID = '';
@@ -4403,27 +4405,46 @@ function parseSSEEvent(rawEvent) {
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice(5).trimStart())
     .join('\n');
-  if (!data || data === '[DONE]') return null;
-  return JSON.parse(data);
+  if (!data) return null;
+  if (data.trim() === '[DONE]') return { done: true };
+  return { done: false, chunk: JSON.parse(data) };
 }
 
-function renderStreamEvent(rawEvent) {
+function renderStreamEvent(rawEvent, onText) {
   try {
-    const chunk = parseSSEEvent(rawEvent);
-    if (!chunk) return;
+    const event = parseSSEEvent(rawEvent);
+    if (!event) return false;
+    if (event.done) return true;
+    const chunk = event.chunk;
     const delta = chunk.choices?.[0]?.delta?.content;
-    if (typeof delta === 'string') appendResponse(delta);
+    if (typeof delta === 'string' && delta) {
+      appendResponse(delta);
+      onText(delta);
+    }
     if (chunk.usage) responseMeta.textContent = formatUsage(chunk.usage);
+    return false;
   } catch (error) {
     console.error('Could not parse a streamed response chunk:', error);
+    return false;
   }
 }
 
-async function streamResponse(result) {
+async function streamResponse(result, startedAt, onFirstContent) {
   if (!result.body) throw new Error('上游未返回响应数据流。');
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let completed = false;
+  let firstContentElapsed = null;
+  const consumeEvent = (rawEvent) => {
+    completed = renderStreamEvent(rawEvent, (text) => {
+      if (firstContentElapsed === null && text.trim()) {
+        firstContentElapsed = performance.now() - startedAt;
+        onFirstContent(firstContentElapsed);
+        responseTime.textContent = `首段正文：${formatElapsed(firstContentElapsed)}（网关观测） · 正在生成`;
+      }
+    }) || completed;
+  };
 
   while (true) {
     const { value, done } = await reader.read();
@@ -4432,11 +4453,31 @@ async function streamResponse(result) {
     while ((boundary = buffer.indexOf('\n\n')) !== -1) {
       const rawEvent = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-      renderStreamEvent(rawEvent);
+      consumeEvent(rawEvent);
     }
     if (done) break;
   }
-  if (buffer.trim()) renderStreamEvent(buffer);
+  if (buffer.trim()) consumeEvent(buffer);
+  return { completed, firstContentElapsed };
+}
+
+function updateChatResponseTime(startedAt, stream, firstContentElapsed) {
+  const total = formatElapsed(performance.now() - startedAt);
+  responseTime.textContent = stream
+    ? `首段正文：${firstContentElapsed === null ? '未收到' : formatElapsed(firstContentElapsed)}（网关观测） · 总耗时：${total}`
+    : `耗时：${total}`;
+}
+
+function showStreamInterruption(startedAt, firstContentElapsed, stopped) {
+  updateChatResponseTime(startedAt, true, firstContentElapsed);
+  const message = stopped
+    ? '已停止生成，已保留已收到的正文。'
+    : '上游响应中断，已保留已收到的正文。';
+  const placeholder = response.querySelector('.response-placeholder');
+  if (placeholder) placeholder.textContent = stopped ? '已停止生成，尚未收到正文。' : '上游响应中断，尚未收到正文。';
+  responseErrorPanel.textContent = message;
+  responseErrorPanel.hidden = false;
+  setChatStatus(message, !stopped);
 }
 
 function showResponseRoute(result, requestedModel, responseModelName = '') {
@@ -4459,7 +4500,14 @@ async function sendMessage(event) {
   const submittedImage = attachedImage;
 
   const startedAt = performance.now();
+  const stream = request.stream;
+  const controller = stream ? new AbortController() : null;
+  let streamStarted = false;
+  let firstContentElapsed = null;
+  playgroundRequestController = controller;
   sendButton.disabled = true;
+  stopStreamButton.hidden = !stream;
+  stopStreamButton.disabled = !stream;
   setChatStatus('正在等待模型响应…');
   response.replaceChildren();
   appendSubmittedImage(submittedImage);
@@ -4469,13 +4517,13 @@ async function sendMessage(event) {
   responseTime.textContent = '';
   responseErrorPanel.textContent = '';
   responseErrorPanel.hidden = true;
-  const stream = request.stream;
 
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify(request),
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!result.ok) {
       const detail = await result.text();
@@ -4483,7 +4531,16 @@ async function sendMessage(event) {
     }
 
     if (stream) {
-      await streamResponse(result);
+      streamStarted = true;
+      const streamResult = await streamResponse(result, startedAt, (elapsed) => {
+        firstContentElapsed = elapsed;
+      });
+      firstContentElapsed = streamResult.firstContentElapsed;
+      if (!streamResult.completed) {
+        showStreamInterruption(startedAt, firstContentElapsed, false);
+        await loadRequests();
+        return;
+      }
       showResponseRoute(result, request.model);
     } else {
       const payload = await result.json();
@@ -4492,12 +4549,19 @@ async function sendMessage(event) {
       if (payload.usage) responseMeta.textContent = formatUsage(payload.usage);
       showResponseRoute(result, request.model, payload.model || '');
     }
-    responseTime.textContent = `耗时：${formatElapsed(performance.now() - startedAt)}`;
+    updateChatResponseTime(startedAt, stream, firstContentElapsed);
     if (response.querySelector('.response-placeholder')) response.replaceChildren(element('span', 'response-placeholder', '模型未返回文本内容。'));
     setChatStatus('响应完成');
     await loadRequests();
   } catch (error) {
-    responseTime.textContent = `耗时：${formatElapsed(performance.now() - startedAt)}`;
+    const stopped = controller?.signal.aborted || error.name === 'AbortError';
+    if (streamStarted && (stopped || streamStarted)) {
+      showStreamInterruption(startedAt, firstContentElapsed, stopped);
+      if (!stopped) console.error('Chat stream was interrupted:', error);
+      await loadRequests();
+      return;
+    }
+    updateChatResponseTime(startedAt, stream, firstContentElapsed);
     response.replaceChildren();
     appendSubmittedImage(submittedImage);
     response.append(element('span', 'response-placeholder', '请求失败，请查看上方错误信息。'));
@@ -4507,6 +4571,9 @@ async function sendMessage(event) {
     console.error('Chat request failed:', error);
     await loadRequests();
   } finally {
+    if (playgroundRequestController === controller) playgroundRequestController = null;
+    stopStreamButton.hidden = true;
+    stopStreamButton.disabled = true;
     sendButton.disabled = false;
   }
 }
@@ -5267,6 +5334,7 @@ removeImageButton.addEventListener('click', () => {
 });
 copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
+stopStreamButton.addEventListener('click', () => playgroundRequestController?.abort());
 chatForm.addEventListener('submit', sendMessage);
 playgroundCompareButton.addEventListener('click', () => {
   const preset = selectedChatPreset();

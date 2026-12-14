@@ -413,18 +413,33 @@ curl --fail --show-error http://127.0.0.1:8080/v1/audio/speech \
 
 真实上游验收需要配置有效且已开通语音合成的服务商密钥。在页面生成中文语音后，实际播放并下载 MP3，确认朗读内容与输入文字一致；然后复制页面生成的 curl 命令，在终端执行并用本机播放器打开输出文件。该流程会调用真实上游并可能产生费用。没有可用上游凭据时，真实生成、播放和下载验收仍未完成，静态音频不能作为生成结果。完整步骤和当前验收状态见[语音生成真实上游验收](docs/speech-generation-acceptance.md)。
 
-## 流式调试台
+## 主调试页的流式请求
 
-调试台直接读取网关当前配置的模型，并通过同一个 `/v1/chat/completions` 接口发送流式请求。它会逐段显示回答、首字延迟、总耗时和上游实际返回的令牌用量；上游没有提供用量时显示“未提供”。可在同一会话中连续追问、停止生成、复制完整回答，或复制可直接执行的 `curl -N` 请求。
+默认使用主调试页 [http://127.0.0.1:8080/](http://127.0.0.1:8080/) 中的“请求调试台”。它通过 `/v1/chat/completions` 调用网关当前配置的模型，流式输出开关默认开启；关闭“流式输出”后会改为等待完整回答再显示。开启时，回答会逐段显示，页面还会展示首段正文延迟和总耗时。计时由浏览器页面从发出网关请求开始，分别到收到首段非空正文、流结束为止；这是页面观测到的网关请求链路耗时，不是服务商提供的模型指标或上游单独耗时，网络、网关处理和代理缓冲都会影响结果。上游实际返回的令牌用量会一并显示；上游未提供时显示“未提供”。
 
-使用真实 OpenAI 兼容服务进行短冒烟验证：先在终端设置密钥并启动示例配置，再打开调试台。
+`/stream-playground/` 是另一个独立的流式调试入口，可用于单独检查流式请求，但它不是主调试页。使用真实 OpenAI 兼容服务进行短冒烟验证：先在终端设置密钥并启动示例配置，再打开主调试页。
 
 ```sh
 export OPENAI_API_KEY='你的 API 密钥'
 go run ./cmd/llm-router --config examples/openai.yaml
 ```
 
-访问 [http://127.0.0.1:8080/stream-playground/](http://127.0.0.1:8080/stream-playground/)，选择当前账号可用的模型，发送一个需要较长回答的问题，确认文字在生成过程中逐段出现；再在同一会话中追问并核对完整回答。测试停止按钮后发送新问题，确认会话仍可继续。最后复制页面提供的 `curl` 命令并在终端执行，检查请求地址仍为本地网关且模型别名与页面选择一致。该流程会调用真实上游并可能产生费用；没有可用密钥或上游服务时，真实模型冒烟未验证。
+打开主调试页，选择当前账号可用的模型，发送一个需要较长回答的问题，确认文字在生成过程中逐段出现，并查看页面显示的首段正文延迟与总耗时；再在同一会话中追问并核对完整回答。点击“停止生成”或遇到流中断时，页面会保留已收到的部分正文，不会自动续传、补全或重试；如需继续，请编辑或重新输入问题后手动再次发送。页面可复制与当前网关请求对应的流式 cURL；复制后可核对模型、消息和参数，再手动执行重试。
+
+页面复制的流式 cURL 与当前请求使用相同的网关接口、配置模型别名、消息和请求参数，并包含 `-N`、`Accept: text/event-stream` 与 `stream: true`。下面是一个等价的最小请求示例，使用本地网关地址和配置中的模型别名（示例为 `cloud`）；不应填入或复制真实的上游服务商 API 密钥：
+
+```sh
+curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  -d '{"model":"cloud","messages":[{"role":"user","content":"请用一句话介绍流式响应。"}],"stream":true}'
+```
+
+其中 `-N` 用于关闭 cURL 输出缓冲，让 SSE 片段实时显示；`stream: true` 不能删除，否则请求将不再是流式请求。若需要按客户端统计用量，可先设置 `GATEWAY_API_KEY='local-demo'`，并在命令中追加 `-H "Authorization: Bearer ${GATEWAY_API_KEY}"`；这个值只是网关客户端标识，不是上游服务商密钥。
+
+页面和 cURL 都会通过网关调用真实上游，可能产生费用或消耗配额。没有可用的服务商凭据或上游服务时，只能检查页面和命令生成，不能完成真实模型验证。
+
+本地 fixture 浏览器冒烟可运行 `python3 -B scripts/smoke_stream_preview.py`。它会启动真实网关、明确标注的本地可控 OpenAI 兼容测试上游和浏览器，检查主调试页的分段显示、首段计时、停止生成、复制并执行流式 cURL，以及非流式请求；不访问真实服务商。这只是本地 UI/链路冒烟，不是商业模型实测、性能基准或真实上游验收，也不替代上述主调试页的真实上游验证。运行记录、网络计时、验证结果和页面截图保存在 `STREAM_PREVIEW_ARTIFACT_DIR` 指定目录。
 
 ## 模型调用预设
 
@@ -913,6 +928,7 @@ node --check gateway/usage_calendar/web/app.js
 node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 node --check gateway/model_compare/web/app.js
+node --check gateway/stream_playground/web/app.js
 go build ./...
 bash scripts/smoke-model-compare.sh
 bash scripts/smoke-model-favorites.sh
@@ -931,6 +947,7 @@ bash scripts/smoke-request-templates.sh
   bash scripts/smoke-request-curl.sh
 )
 bash scripts/smoke_copy_curl.sh
+python3 -B scripts/smoke_stream_preview.py
 bash scripts/smoke_route_journey.sh
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
