@@ -16,11 +16,20 @@ const compareHistoryOpenButton = document.querySelector('#compare-history-open')
 const compareHistorySaveButton = document.querySelector('#compare-history-save');
 const compareHistoryDeleteButton = document.querySelector('#compare-history-delete');
 const compareHistoryStatus = document.querySelector('#compare-history-status');
+const compareConfirmation = document.querySelector('#compare-confirmation');
+const compareConfirmationPrompt = document.querySelector('#compare-confirmation-prompt');
+const compareConfirmationSystemWrap = document.querySelector('#compare-confirmation-system-wrap');
+const compareConfirmationSystem = document.querySelector('#compare-confirmation-system');
+const compareConfirmationModels = document.querySelector('#compare-confirmation-models');
+const compareConfirmationCancel = document.querySelector('#compare-confirmation-cancel');
+const compareConfirmationSubmit = document.querySelector('#compare-confirmation-submit');
+const modelComparePlaygroundStatus = document.querySelector('#playground-compare-status');
 
 let compareModels = [];
 let lastComparison = null;
 let comparisonHistory = [];
 let comparisonRunning = false;
+let pendingComparison = null;
 const compareHistoryStorageKey = 'llm-router-gateway.model-compare.history.v1';
 
 function selectedCompareModels() {
@@ -73,6 +82,58 @@ function invalidateComparison() {
 function handleCompareEdit() {
   updateCompareControls();
   invalidateComparison();
+}
+
+function setPlaygroundCompareStatus(message, isError = false) {
+  modelComparePlaygroundStatus.textContent = message;
+  modelComparePlaygroundStatus.classList.toggle('error', isError);
+}
+
+function showCompareConfirmation(prompt, systemPrompt, source) {
+  const selected = selectedCompareModels();
+  if (selected.length < 2 || selected.length > 4) {
+    const message = '请先在模型对照区选择 2 到 4 个模型，再发起对照。';
+    compareRunStatus.textContent = message;
+    compareRunStatus.classList.add('error');
+    if (source === 'playground') {
+      setPlaygroundCompareStatus(message, true);
+      document.querySelector('#model-compare').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return;
+  }
+  if (!prompt.trim()) {
+    const message = '请先输入共同问题，再发起对照。';
+    compareRunStatus.textContent = message;
+    compareRunStatus.classList.add('error');
+    if (source === 'playground') setPlaygroundCompareStatus(message, true);
+    comparePrompt.focus();
+    return;
+  }
+
+  pendingComparison = {
+    models: [...selected],
+    prompt: prompt.trim(),
+    systemPrompt: systemPrompt.trim(),
+    source,
+  };
+  compareConfirmationPrompt.textContent = pendingComparison.prompt;
+  compareConfirmationSystem.textContent = pendingComparison.systemPrompt;
+  compareConfirmationSystemWrap.hidden = !pendingComparison.systemPrompt;
+  compareConfirmationModels.replaceChildren();
+  pendingComparison.models.forEach((model) => {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'compare-confirmation-model-name';
+    name.textContent = model.name || model.alias || model.id;
+    const details = document.createElement('span');
+    details.className = 'compare-confirmation-model-details';
+    details.textContent = [model.provider || '服务商未知', model.alias || model.id, model.upstream_model || '上游模型未知'].join(' · ');
+    item.append(name, details);
+    compareConfirmationModels.append(item);
+  });
+  compareConfirmationSubmit.disabled = false;
+  compareRunStatus.classList.remove('error');
+  compareConfirmation.showModal();
 }
 
 function renderCompareHistory(selectedID = '') {
@@ -520,12 +581,8 @@ function displayComparison(comparison) {
   compareRunStatus.textContent = '已打开本地对比记录。';
 }
 
-compareForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const selected = selectedCompareModels();
-  const prompt = comparePrompt.value.trim();
-  const systemPrompt = compareSystemPrompt.value.trim();
-  if (selected.length < 2 || selected.length > 4 || !prompt || comparisonRunning) return;
+async function runComparison(selected, prompt, systemPrompt) {
+  if (comparisonRunning) return;
 
   comparisonRunning = true;
   lastComparison = null;
@@ -548,6 +605,49 @@ compareForm.addEventListener('submit', async (event) => {
   saveComparisonHistory(lastComparison);
   comparisonRunning = false;
   updateCompareControls();
+}
+
+compareForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (comparisonRunning) return;
+  showCompareConfirmation(comparePrompt.value, compareSystemPrompt.value, 'compare-form');
+});
+
+compareConfirmationCancel.addEventListener('click', () => compareConfirmation.close());
+compareConfirmation.addEventListener('cancel', () => {
+  pendingComparison = null;
+});
+compareConfirmation.addEventListener('close', () => {
+  if (!comparisonRunning) pendingComparison = null;
+});
+compareConfirmationSubmit.addEventListener('click', async () => {
+  if (!pendingComparison || comparisonRunning) return;
+  const confirmed = pendingComparison;
+  pendingComparison = null;
+  compareConfirmation.close();
+  if (comparePrompt.value.trim() !== confirmed.prompt || compareSystemPrompt.value.trim() !== confirmed.systemPrompt) {
+    comparePrompt.value = confirmed.prompt;
+    compareSystemPrompt.value = confirmed.systemPrompt;
+    handleCompareEdit();
+  }
+  if (confirmed.source === 'playground') setPlaygroundCompareStatus('已确认，正在请求所选模型…');
+  await runComparison(confirmed.models, confirmed.prompt, confirmed.systemPrompt);
+  if (confirmed.source === 'playground') {
+    setPlaygroundCompareStatus('对照已完成；请在模型回答区查看各模型结果。');
+    compareResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
+
+window.addEventListener('model-compare:playground', (event) => {
+  const detail = event.detail || {};
+  if (detail.hasImage) {
+    setPlaygroundCompareStatus('已附加图片；多模型对照暂不支持图片。请先移除图片，或使用“发送消息”调用当前模型。', true);
+    return;
+  }
+  comparePrompt.value = String(detail.prompt || '');
+  compareSystemPrompt.value = String(detail.systemPrompt || '');
+  handleCompareEdit();
+  showCompareConfirmation(comparePrompt.value, compareSystemPrompt.value, 'playground');
 });
 
 comparePrompt.addEventListener('input', handleCompareEdit);

@@ -602,14 +602,42 @@
             <label class="field-label prompt-label" for="prompt">你的消息</label>
             <textarea id="prompt" name="prompt" rows="4" placeholder="输入问题…" required></textarea>
             <div class="composer-footer">
-              <span id="chat-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
+              <div class="composer-statuses">
+                <span id="chat-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
+                <span id="playground-compare-status" class="chat-status" role="status" aria-live="polite"></span>
+              </div>
               <div class="composer-actions">
                 <button class="copy-request-button" id="copy-request" type="button" disabled>复制 curl</button>
                 <button class="copy-request-button" id="export-request" type="button" disabled>导出请求参数</button>
+                <button class="copy-request-button" id="playground-compare" type="button">多模型对照</button>
                 <button class="send-button" id="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
               </div>
             </div>
           </form>
+
+          <dialog id="compare-confirmation" class="compare-confirmation" aria-labelledby="compare-confirmation-title" lang="zh-CN">
+            <div class="compare-confirmation-heading">
+              <p class="eyebrow">发送前确认</p>
+              <h2 id="compare-confirmation-title">确认多模型对照</h2>
+              <p>确认后会向下列每个模型发送请求，可能产生费用。</p>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">共同问题</span>
+              <pre id="compare-confirmation-prompt"></pre>
+            </div>
+            <div id="compare-confirmation-system-wrap" class="compare-confirmation-field" hidden>
+              <span class="field-label">系统提示</span>
+              <pre id="compare-confirmation-system"></pre>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">将请求以下模型</span>
+              <ul id="compare-confirmation-models" class="compare-confirmation-models"></ul>
+            </div>
+            <div class="compare-confirmation-actions">
+              <button id="compare-confirmation-cancel" class="text-button" type="button">返回修改</button>
+              <button id="compare-confirmation-submit" class="send-button" type="button"><span>确认并对照</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </dialog>
 
           <section class="response-wrap" aria-live="polite" aria-label="模型回答">
             <div class="response-heading">
