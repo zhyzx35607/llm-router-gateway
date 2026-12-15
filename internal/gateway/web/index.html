@@ -632,7 +632,7 @@
               <div class="composer-actions">
                 <button class="copy-request-button" id="copy-request" type="button" disabled>复制 curl</button>
                 <button class="copy-request-button" id="export-request" type="button" disabled>导出请求参数</button>
-                <button class="copy-request-button" id="playground-compare" type="button">多模型对照</button>
+                <button class="copy-request-button" id="playground-compare" type="button">对照两个模型</button>
                 <button class="copy-request-button" id="stop-stream-button" type="button" hidden>停止生成</button>
                 <button class="send-button" id="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
               </div>
@@ -668,6 +668,26 @@
               <div id="provider-comparison-results" class="compare-results"></div>
             </section>
           </section>
+
+          <dialog id="provider-comparison-confirmation" class="compare-confirmation" aria-labelledby="provider-comparison-confirmation-title" lang="zh-CN">
+            <div class="compare-confirmation-heading">
+              <p class="eyebrow">发送前确认</p>
+              <h2 id="provider-comparison-confirmation-title">确认双模型对照</h2>
+              <p>确认后会向以下两个模型并行发送上方完整请求，可能产生费用。</p>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">将请求以下模型</span>
+              <ul id="provider-comparison-confirmation-models" class="compare-confirmation-models"></ul>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">共同请求内容</span>
+              <pre id="provider-comparison-confirmation-request"></pre>
+            </div>
+            <div class="compare-confirmation-actions">
+              <button id="provider-comparison-confirmation-cancel" class="text-button" type="button">返回修改</button>
+              <button id="provider-comparison-confirmation-submit" class="send-button" type="button"><span>确认并对照</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </dialog>
 
           <dialog id="compare-confirmation" class="compare-confirmation" aria-labelledby="compare-confirmation-title" lang="zh-CN">
             <div class="compare-confirmation-heading">

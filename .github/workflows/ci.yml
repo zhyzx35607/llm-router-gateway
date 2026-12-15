@@ -80,6 +80,18 @@ jobs:
         with:
           name: model-compare-browser-smoke
           path: ${{ runner.temp }}/model-compare-artifacts/
+      - name: 核验调试页双模型对比
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export TWO_MODEL_PLAYGROUND_ARTIFACT_DIR="$RUNNER_TEMP/two-model-playground-artifacts"
+          python scripts/smoke_two_model_playground.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: two-model-playground-smoke
+          path: ${{ runner.temp }}/two-model-playground-artifacts/
       - name: Smoke test request-template browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

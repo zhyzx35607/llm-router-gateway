@@ -236,3 +236,87 @@ func TestModelCompareRejectsOversizedSSEAfterValidChunk(t *testing.T) {
 		t.Fatalf("oversized comparison result = %+v (HTTP %d)", result, response.StatusCode)
 	}
 }
+
+func TestModelCompareFullRequestIsForwardedAndRecordsUsage(t *testing.T) {
+	const providerKey = "provider-secret"
+	const bodyKey = "request-body-secret"
+	const nestedSecret = "nested-request-secret"
+	const headerSecret = "request-header-secret"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+providerKey {
+			t.Errorf("upstream authorization = %q", r.Header.Get("Authorization"))
+		}
+		var request struct {
+			Model       string   `json:"model"`
+			Temperature float64  `json:"temperature"`
+			TopP        float64  `json:"top_p"`
+			MaxTokens   int      `json:"max_tokens"`
+			Stream      bool     `json:"stream"`
+			Stop        []string `json:"stop"`
+			APIKey      string   `json:"api_key"`
+			Metadata    struct {
+				ClientSecret string `json:"client_secret"`
+			} `json:"metadata"`
+			Headers  map[string]string `json:"headers"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode full comparison request: %v", err)
+			return
+		}
+		if request.Model != "upstream-model" || request.Temperature != 0.42 || request.TopP != 0.91 || request.MaxTokens != 31 || request.Stream ||
+			len(request.Stop) != 1 || request.Stop[0] != "END" || request.APIKey != bodyKey ||
+			request.Metadata.ClientSecret != nestedSecret || request.Headers["Authorization"] != "Bearer "+headerSecret ||
+			len(request.Messages) != 1 || request.Messages[0].Role != "user" || request.Messages[0].Content != "keep these inputs" {
+			t.Errorf("full comparison request was not preserved (with model override): %+v", request)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"model":"actual-upstream-model","choices":[{"message":{"role":"assistant","content":"json answer"}}],"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`)
+	}))
+	defer upstream.Close()
+
+	gateway := New(testConfig(upstream.URL, providerKey))
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	modelID := modelCompareID(gateway.modelList[0])
+	body := fmt.Sprintf(`{"model_id":%q,"request":{"model":"client-model","messages":[{"role":"user","content":"keep these inputs"}],"temperature":0.42,"top_p":0.91,"max_tokens":31,"stream":false,"stop":["END"],"api_key":%q,"metadata":{"client_secret":%q},"headers":{"Authorization":%q}}}`,
+		modelID, bodyKey, nestedSecret, "Bearer "+headerSecret)
+	response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result modelCompareResult
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		response.Body.Close()
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || result.StatusCode != http.StatusOK || result.ActualModel != "actual-upstream-model" ||
+		result.Response != "json answer" || result.Usage == nil || result.Usage.PromptTokens != 3 || result.Usage.CompletionTokens != 5 || result.Usage.TotalTokens != 8 {
+		t.Fatalf("full comparison result = %+v (HTTP %d)", result, response.StatusCode)
+	}
+
+	recordsResponse, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(recordsResponse.Body).Decode(&history); err != nil {
+		recordsResponse.Body.Close()
+		t.Fatal(err)
+	}
+	recordsResponse.Body.Close()
+	if recordsResponse.StatusCode != http.StatusOK || len(history.Requests) != 1 || history.Requests[0].Status != "completed" ||
+		history.Requests[0].Model != "local" || history.Requests[0].Provider != "test-upstream" ||
+		history.Requests[0].UpstreamModel != "upstream-model" || history.Requests[0].Content != "json answer" ||
+		history.Requests[0].Usage == nil || history.Requests[0].Usage.PromptTokens != 3 ||
+		history.Requests[0].Usage.CompletionTokens != 5 || history.Requests[0].Usage.TotalTokens != 8 {
+		t.Fatalf("full comparison history = %+v (HTTP %d)", history.Requests, recordsResponse.StatusCode)
+	}
+}
