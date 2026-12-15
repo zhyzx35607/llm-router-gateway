@@ -27,8 +27,9 @@ func Capture(input map[string]json.RawMessage, model, profile, provider string) 
 		request[field] = append(json.RawMessage(nil), value...)
 	}
 	encoded, _ := json.Marshal(request)
-	if len(encoded) > maxSnapshotBytes {
+	clean, err := SanitizeRequestJSON(encoded)
+	if err != nil || len(clean) > maxSnapshotBytes {
 		return nil
 	}
-	return encoded
+	return clean
 }

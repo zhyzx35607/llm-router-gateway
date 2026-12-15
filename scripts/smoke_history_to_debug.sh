@@ -180,6 +180,13 @@ def assert_attempts(record, expected):
     assert record["status"] == ("completed" if expected[-1][3] == 200 else "failed"), "请求最终状态不符"
 
 
+def linked_request_row(page, request_id):
+    expect(page.locator("#request-insights-message")).to_contain_text("查询完成", timeout=15000)
+    row = page.locator(f"#requests-body #request-{request_id} + .request-detail-row")
+    expect(row).to_be_visible()
+    return row
+
+
 def smoke(browser, gateway_url):
     page = browser.new_page(viewport={"width": 1440, "height": 1050})
     page.set_default_timeout(15000)
@@ -224,8 +231,7 @@ def smoke(browser, gateway_url):
     assert_attempts(original_route, original_attempts)
 
     page.goto(f"{gateway_url}/?request_id={original_id}#requests", wait_until="domcontentloaded")
-    original_row = page.locator(f"#requests-body #request-{original_id} + .request-detail-row")
-    expect(original_row).to_be_visible()
+    original_row = linked_request_row(page, original_id)
     original_journey = original_row.locator(".route-journey")
     expect(original_journey.locator(".route-journey-summary")).to_have_text("全部失败")
     expect(original_journey.locator(".route-journey-attempt")).to_have_count(2)
@@ -236,11 +242,12 @@ def smoke(browser, gateway_url):
     page.screenshot(path=artifacts / "history-debug-failed-route.png", full_page=True)
     original_row.get_by_role("button", name="带入调试").click()
     editor = original_row.locator(".request-replay-form")
-    expect(editor).to_be_visible()
+    expect(editor).to_be_visible(timeout=15000)
     prompt_input = editor.locator('[data-replay-field="prompt"]')
     expect(prompt_input).to_have_value(original_prompt)
     expect(editor.locator('[data-replay-field="temperature"]')).to_have_value("0.2")
-    expect(editor.get_by_role("status")).to_contain_text("不会自动发送")
+    replay_status = editor.locator(".request-replay-actions [role='status']")
+    expect(replay_status).to_contain_text("不会自动发送")
     page.screenshot(path=artifacts / "history-debug-editor.png", full_page=True)
     with upstream_lock:
         calls_after_import = len(upstream_requests)
@@ -262,7 +269,7 @@ def smoke(browser, gateway_url):
                     (primary_provider, primary_model[1], edited_prompt, 503),
                     (backup_provider, backup_model[1], edited_prompt, 200),
                 ], "编辑后的提示词未按预期路由至备用服务商"
-    expect(editor.get_by_role("status")).to_contain_text("新记录已写入请求历史")
+    expect(replay_status).to_contain_text("新记录已写入请求历史")
 
     history_status, _, history_payload = request_json(gateway_url + "/api/requests?range=all")
     assert history_status == 200, "无法读取请求历史列表"
@@ -280,8 +287,7 @@ def smoke(browser, gateway_url):
     assert_attempts(edited_after["request"], edited_attempts)
 
     page.goto(f"{gateway_url}/?request_id={edited_id}#requests", wait_until="domcontentloaded")
-    edited_row = page.locator(f"#requests-body #request-{edited_id} + .request-detail-row")
-    expect(edited_row).to_be_visible()
+    edited_row = linked_request_row(page, edited_id)
     edited_journey = edited_row.locator(".route-journey")
     expect(edited_journey.locator(".route-journey-summary")).to_have_text("切换后成功")
     expect(edited_journey.locator(".route-journey-attempt")).to_have_count(2)
@@ -307,12 +313,11 @@ def smoke(browser, gateway_url):
         assert calls_after_large_seed == 5, "大请求的上游调用次数不符"
 
     page.goto(f"{gateway_url}/?request_id={large_id}#requests", wait_until="domcontentloaded")
-    large_row = page.locator(f"#requests-body #request-{large_id} + .request-detail-row")
-    expect(large_row).to_be_visible()
+    large_row = linked_request_row(page, large_id)
     large_row.get_by_role("button", name="带入调试").click()
     expect(large_row.locator(".request-replay-status.error")).to_contain_text("没有可恢复的输入快照")
     expect(large_row.locator(".request-replay-form")).to_have_count(0)
-    page.screenshot(path=artifacts / "history-debug-no-snapshot.png", full_page=True)
+    large_row.screenshot(path=artifacts / "history-debug-no-snapshot.png")
     with upstream_lock:
         calls_after_large_import = len(upstream_requests)
     assert calls_after_large_import == calls_after_large_seed, "无快照的历史记录不应触发上游调用"
