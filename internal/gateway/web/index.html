@@ -258,7 +258,7 @@
           <div>
             <p class="eyebrow">多模型对照</p>
             <h2 id="model-compare-heading">同一个问题，并排看回答</h2>
-            <p class="model-compare-intro">选择 2 到 4 个已配置模型，输入一次问题后同时发送；回答、用量和记录保存在当前浏览器，可重新打开或导出。</p>
+            <p class="model-compare-intro">选择两个已配置模型，输入一次问题后同时发送两次请求；回答、用量和记录保存在当前浏览器，可重新打开或导出。</p>
           </div>
           <div class="compare-export-actions">
             <button id="compare-export-csv" class="text-button" type="button" disabled>导出 CSV</button>
@@ -646,7 +646,7 @@
                 <h3 id="provider-comparison-heading">并排比较当前请求</h3>
               </div>
             </div>
-            <p class="model-compare-intro">使用上方调试台当前的完整请求内容，分别发送给所选的 2–4 个已配置模型；实际请求可能产生费用。</p>
+            <p class="model-compare-intro">使用上方调试台当前的完整请求内容，同时发送给所选的两个已配置模型；每次比较会发送两次请求，实际请求可能产生费用。</p>
             <div class="model-compare-select-heading">
               <span id="provider-comparison-model-label" class="field-label">选择服务商模型</span>
               <span id="provider-comparison-selection-status" class="compare-status" role="status" aria-live="polite">正在读取模型列表…</span>
@@ -655,7 +655,7 @@
               <p class="compare-empty">正在读取已配置模型…</p>
             </div>
             <div class="model-compare-actions">
-              <p id="provider-comparison-status" class="compare-status" role="status" aria-live="polite">填写有效请求并选择 2–4 个模型后即可比较。</p>
+              <p id="provider-comparison-status" class="compare-status" role="status" aria-live="polite">填写有效请求并选择两个模型后即可比较。</p>
               <button id="provider-comparison-run" class="send-button" type="button" disabled><span>并排比较</span><span aria-hidden="true">↗</span></button>
             </div>
             <section id="provider-comparison-results-wrap" aria-label="服务商模型比较结果" hidden>
@@ -672,8 +672,8 @@
           <dialog id="compare-confirmation" class="compare-confirmation" aria-labelledby="compare-confirmation-title" lang="zh-CN">
             <div class="compare-confirmation-heading">
               <p class="eyebrow">发送前确认</p>
-              <h2 id="compare-confirmation-title">确认多模型对照</h2>
-              <p>确认后会向下列每个模型发送请求，可能产生费用。</p>
+              <h2 id="compare-confirmation-title">确认双模型对照</h2>
+              <p>确认后会向这两个模型发送请求，可能产生费用。</p>
             </div>
             <div class="compare-confirmation-field">
               <span class="field-label">共同问题</span>

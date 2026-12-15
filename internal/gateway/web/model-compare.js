@@ -31,6 +31,7 @@ let comparisonHistory = [];
 let comparisonRunning = false;
 let pendingComparison = null;
 const compareHistoryStorageKey = 'llm-router-gateway.model-compare.history.v1';
+const compareRequestTimeoutMS = 60_000;
 
 function selectedCompareModels() {
   const selectedIDs = new Set([...compareModelList.querySelectorAll('input:checked')].map((input) => input.value));
@@ -43,17 +44,17 @@ function updateCompareControls() {
   compareModelList.querySelectorAll('.compare-model-option').forEach((option) => {
     const checkbox = option.querySelector('input');
     option.classList.toggle('selected', checkbox.checked);
-    checkbox.disabled = comparisonRunning || (!checkbox.checked && selected >= 4);
+    checkbox.disabled = comparisonRunning || (!checkbox.checked && selected >= 2);
   });
-  compareModelCount.textContent = `${selected} / 4 个已选`;
-  compareRunButton.disabled = comparisonRunning || selected < 2 || !hasPrompt;
+  compareModelCount.textContent = `${selected} / 2 个已选`;
+  compareRunButton.disabled = comparisonRunning || selected !== 2 || !hasPrompt;
   comparePrompt.disabled = comparisonRunning;
   compareSystemPrompt.disabled = comparisonRunning;
   compareRunButton.querySelector('span:first-child').textContent = comparisonRunning ? '正在对照…' : '开始对照';
   if (!comparisonRunning && compareModels.length) {
     compareRunStatus.textContent = selected < 2
       ? '至少选择两个模型并输入问题。'
-      : (selected >= 4 ? '已选满四个模型，可提交问题。' : `已选择 ${selected} 个模型。`);
+      : (selected > 2 ? '最多选择两个模型。' : '已选择两个模型，可提交问题。');
   }
   updateCompareHistoryControls();
 }
@@ -91,8 +92,8 @@ function setPlaygroundCompareStatus(message, isError = false) {
 
 function showCompareConfirmation(prompt, systemPrompt, source) {
   const selected = selectedCompareModels();
-  if (selected.length < 2 || selected.length > 4) {
-    const message = '请先在模型对照区选择 2 到 4 个模型，再发起对照。';
+  if (selected.length !== 2) {
+    const message = '请先在模型对照区选择两个模型，再发起对照。';
     compareRunStatus.textContent = message;
     compareRunStatus.classList.add('error');
     if (source === 'playground') {
@@ -422,6 +423,8 @@ function setCompareCardResult(card, model, result, elapsedMS) {
 
 async function requestCompareModel(model, prompt, systemPrompt, card) {
   const startedAt = performance.now();
+  const controller = new AbortController();
+  const timeoutID = window.setTimeout(() => controller.abort(), compareRequestTimeoutMS);
   card.querySelector('.compare-result-status').textContent = '正在生成';
   card.querySelector('.compare-result-status').classList.add('running');
   try {
@@ -429,6 +432,7 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ model_id: model.id, prompt, system_prompt: systemPrompt }),
+      signal: controller.signal,
     });
     const raw = await response.text();
     let payload = {};
@@ -437,13 +441,19 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
       const detail = payload && typeof payload === 'object' ? payload : {};
       return setCompareCardResult(card, model, {
         ...detail,
-        error: detail.error || raw || `网关返回 ${response.status}`,
+        error: response.status === 429
+          ? '请求过于频繁（429），请稍后重试。'
+          : detail.error || raw || `网关返回 ${response.status}`,
       }, performance.now() - startedAt);
     }
     return setCompareCardResult(card, model, payload, performance.now() - startedAt);
   } catch (error) {
-    const message = error instanceof TypeError ? '无法连接网关，请检查服务后重试。' : (error.message || '请求失败');
+    const message = error.name === 'AbortError'
+      ? '模型请求超时，请稍后重试。'
+      : (error instanceof TypeError ? '无法连接网关，请检查服务后重试。' : (error.message || '请求失败'));
     return setCompareCardResult(card, model, { model_id: model.id, error: message }, performance.now() - startedAt);
+  } finally {
+    window.clearTimeout(timeoutID);
   }
 }
 
@@ -583,6 +593,12 @@ function displayComparison(comparison) {
 
 async function runComparison(selected, prompt, systemPrompt) {
   if (comparisonRunning) return;
+  if (selected.length !== 2) {
+    const message = '请先在模型对照区选择两个模型，再发起对照。';
+    compareRunStatus.textContent = message;
+    compareRunStatus.classList.add('error');
+    return;
+  }
 
   comparisonRunning = true;
   lastComparison = null;
