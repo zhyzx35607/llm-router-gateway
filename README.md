@@ -2,9 +2,44 @@
 
 这是一个轻量级 OpenAI 兼容模型网关。应用只需连接一个接口，即可调用已配置的模型；仪表盘提供请求记录、模型路由、对话工作区，以及按 API 客户端、日期和模型查看调用用量与估算费用。
 
-首次体验可以[手动查看路由经过](#本地运行示例)，也可以[用浏览器自动验收](#路由经过浏览器验收)。两种方式都不需要 API 密钥，也不用下载模型。
+首次体验可以[运行无密钥双模型演示](#无密钥双模型演示)，也可以[用浏览器自动验收路由经过](#路由经过浏览器验收)，都不需要模型 API 密钥或下载模型。准备调用真实模型时，请参阅[真实提供方配置](#真实提供方配置)。
 
 已有 OpenAI 兼容聊天请求时，可在[主仪表盘从 cURL 导入](#主仪表盘从-curl-导入)，先核对并编辑请求内容，再手动发送。
+
+## 快速开始
+
+### 无密钥双模型演示
+
+此演示使用两个本地 OpenAI 兼容测试端点和 `examples/demo.yaml` 中的 `budget`、`rapid` 模型别名。它不连接外部服务，也不需要 API 密钥或模型下载。测试端点会回显提示词并返回固定格式的示例回答，不会生成真实模型回答。需要 Go 1.22 或更新版本、Python 3；首次运行 `go run` 时可能需要联网下载 Go 模块。
+
+在仓库根目录打开三个终端，分别运行以下命令并保持进程运行：
+
+```sh
+python3 scripts/demo_provider.py --name 预算演示 --port 9011 --latency-ms 100 --echo-prompt
+```
+
+```sh
+python3 scripts/demo_provider.py --name 快速演示 --port 9012 --latency-ms 30 --echo-prompt
+```
+
+```sh
+go run ./cmd/llm-router --config examples/demo.yaml
+```
+
+打开 [http://127.0.0.1:8080/#playground](http://127.0.0.1:8080/#playground)，在“模型对照”区域选择 `budget` 和 `rapid`，输入一个共同问题，点击“多模型对照”，核对确认框后点击“确认并对照”。页面会并排显示两个本地端点的示例回答和耗时。结束后在三个终端分别按 `Ctrl+C` 停止进程。
+
+### 真实提供方配置
+
+`examples/openai.yaml` 已配置 OpenAI 的 `cloud` 和 `cloud-4.1-mini` 两个模型。将有权限调用这两个模型的密钥放入环境变量并启动网关：
+
+```sh
+export OPENAI_API_KEY='你的 API 密钥'
+go run ./cmd/llm-router --config examples/openai.yaml
+```
+
+打开上面的“模型对照”页面，选择 `cloud` 和 `cloud-4.1-mini` 并提交共同问题。每个模型都会产生一次真实上游请求，可能产生费用。密钥只放在环境变量和提供方配置中，不要填入聊天请求或模型别名。
+
+使用其他 OpenAI 兼容服务商时，复制 `examples/openai.yaml`，按服务商提供的信息修改 `base_url`、`api_key` 环境变量名及每个模型的上游 `model` ID。`alias` 是客户端和仪表盘使用的网关模型名。配置可以包含一个或多个提供方，每个提供方可配置多个模型；例如跨提供方比较时，网关配置格式见[模型对照](#模型对照)。
 
 ## 功能
 
@@ -489,7 +524,7 @@ curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
 
 导入不会执行粘贴的命令、连接命令中的地址或自动发送请求。原命令的所有请求头（包括 `Authorization` 等认证头）都会被丢弃，成功导入后会清空粘贴框；粘贴前仍建议删除凭据。后续发送固定使用当前站点的 `/v1/chat/completions` 接口和网关当前配置，不会沿用命令中的目标地址或认证信息。请先核对模型、消息、流式开关和生成参数，按需编辑后手动发送。
 
-没有真实上游时，可复用项目自带的 `examples/demo.yaml` 和本地演示端点，无需 API 密钥或外部模型服务。需要 Python 3 和 Go 1.22 或更新版本，并确保本机的 9011 和 8080 端口未被占用。在仓库根目录打开两个终端，先在第一个终端启动本地上游，并保持运行：
+没有真实上游时，可复用项目自带的 `examples/demo.yaml` 和本地演示端点，无需 API 密钥或外部模型服务。这里的 cURL 导入流程只向 `budget` 发送单模型请求，因此只需启动 9011 端点；要并排比较 `budget` 和 `rapid`，请按[无密钥双模型演示](#无密钥双模型演示)启动两个端点。以下本地单模型示例需要 Python 3 和 Go 1.22 或更新版本，并确保本机的 9011 和 8080 端口未被占用。在仓库根目录打开两个终端，先在第一个终端启动本地上游，并保持运行：
 
 ```sh
 python3 scripts/demo_provider.py --name local --port 9011
@@ -501,7 +536,7 @@ python3 scripts/demo_provider.py --name local --port 9011
 go run ./cmd/llm-router --config examples/demo.yaml
 ```
 
-`examples/demo.yaml` 中的 `budget` 别名指向 9011 端口上的 `demo-budget-model`；本示例不使用 `rapid`，无需启动 9012 端口。确认网关已监听 8080 后，打开上述请求调试台，复制下面的整段 cURL 命令，粘贴并点击“解析并导入”。确认模型为 `budget`、消息内容正确后，按需编辑并手动发送，即可看到本地演示端点的响应；此请求不会访问真实模型服务。
+`examples/demo.yaml` 中的 `budget` 别名指向 9011 端口上的 `demo-budget-model`。确认网关已监听 8080 后，打开上述请求调试台，复制下面的整段 cURL 命令，粘贴并点击“解析并导入”。确认模型为 `budget`、消息内容正确后，按需编辑并手动发送，即可看到本地演示端点的响应；此请求不会访问真实模型服务。
 
 ```sh
 curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
