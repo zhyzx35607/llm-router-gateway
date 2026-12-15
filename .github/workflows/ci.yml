@@ -157,6 +157,7 @@ jobs:
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh
       - run: bash scripts/smoke_usage_insights.sh
+      - run: python3 scripts/smoke_model_health_summary.py
       - run: bash scripts/smoke-speech-generation.sh
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
