@@ -40,6 +40,8 @@ jobs:
           node --check gateway/routing_playground/web/app.js
           node --check gateway/model_compare/web/app.js
           node --check gateway/stream_playground/web/app.js
+          node --check gateway/usage_insights/web/app.js
+          node --check scripts/smoke-chat-workspace.mjs
       - run: node --test scripts/curl-import.test.js
       - run: go build ./...
       - run: bash scripts/smoke-model-compare.sh
@@ -155,6 +157,7 @@ jobs:
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh
       - run: bash scripts/smoke_usage_insights.sh
+      - run: python3 scripts/smoke_model_health_summary.py
       - run: bash scripts/smoke-speech-generation.sh
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
