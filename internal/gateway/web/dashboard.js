@@ -76,6 +76,12 @@ const providerComparisonStatus = document.querySelector('#provider-comparison-st
 const providerComparisonRunButton = document.querySelector('#provider-comparison-run');
 const providerComparisonResultsWrap = document.querySelector('#provider-comparison-results-wrap');
 const providerComparisonResults = document.querySelector('#provider-comparison-results');
+const providerComparisonConfirmation = document.querySelector('#provider-comparison-confirmation');
+const providerComparisonConfirmationRequest = document.querySelector('#provider-comparison-confirmation-request');
+const providerComparisonConfirmationModels = document.querySelector('#provider-comparison-confirmation-models');
+const providerComparisonConfirmationCancel = document.querySelector('#provider-comparison-confirmation-cancel');
+const providerComparisonConfirmationSubmit = document.querySelector('#provider-comparison-confirmation-submit');
+const providerComparisonRequestTimeoutMS = 65000;
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -286,6 +292,7 @@ const maxAudioTranscriptionBytes = 25 * 1024 * 1024;
 let chatModels = [];
 let providerComparisonModels = [];
 let providerComparisonBusy = false;
+let pendingProviderComparison = null;
 let attachedImage = null;
 let imageReadVersion = 0;
 let importedModelID = '';
@@ -498,7 +505,7 @@ function renderProviderComparisonModels(selectedIDs = selectedProviderComparison
     checkbox.type = 'checkbox';
     checkbox.value = model.id;
     checkbox.checked = selectedIDs.includes(model.id);
-    checkbox.disabled = providerComparisonBusy || (!checkbox.checked && selectedIDs.length >= 4);
+    checkbox.disabled = providerComparisonBusy || (!checkbox.checked && selectedIDs.length >= 2);
     const copy = element('span', 'compare-model-copy');
     copy.append(element('span', 'compare-model-name', model.name || model.id));
     copy.append(element('span', 'compare-model-details', [model.provider, model.upstream_model].filter(Boolean).join(' · ') || model.id));
@@ -514,23 +521,24 @@ function updateProviderComparisonSelectionStatus() {
     providerComparisonSelectionStatus.textContent = '当前没有可选模型。';
     return;
   }
-  providerComparisonSelectionStatus.textContent = selectedCount < 2
-    ? `已选择 ${selectedCount} 个；至少选择 2 个，最多 4 个。`
-    : `已选择 ${selectedCount} 个；最多 4 个。`;
+  providerComparisonSelectionStatus.textContent = `已选择 ${selectedCount} / 2 个模型。`;
 }
 
 function updateProviderComparisonButton() {
   const selectedCount = selectedProviderComparisonIDs().length;
   providerComparisonRunButton.disabled = providerComparisonBusy
     || providerComparisonModels.length === 0
-    || selectedCount < 2
-    || selectedCount > 4
+    || selectedCount !== 2
     || currentChatRequest() === null;
+  playgroundCompareButton.disabled = providerComparisonBusy;
+  providerComparisonRunButton.querySelector('span:first-child').textContent = providerComparisonBusy ? '正在对比…' : '并排比较';
 }
 
 function setProviderComparisonStatus(message, isError = false) {
   providerComparisonStatus.textContent = message;
   providerComparisonStatus.classList.toggle('error', isError);
+  playgroundCompareStatus.textContent = message;
+  playgroundCompareStatus.classList.toggle('error', isError);
 }
 
 async function loadProviderComparisonModels() {
@@ -548,7 +556,7 @@ async function loadProviderComparisonModels() {
     updateProviderComparisonSelectionStatus();
     updateProviderComparisonButton();
     if (!providerComparisonModels.length) setProviderComparisonStatus('请先配置服务商模型，再进行比较。', true);
-    else setProviderComparisonStatus('选择 2–4 个模型，并核对上方请求内容后开始比较。');
+    else setProviderComparisonStatus('选择两个模型，并核对上方请求内容后开始比较。');
   } catch (error) {
     providerComparisonModels = [];
     providerComparisonModelList.replaceChildren(element('p', 'compare-empty', '模型列表暂时无法读取，请刷新页面重试。'));
@@ -559,73 +567,135 @@ async function loadProviderComparisonModels() {
 }
 
 function createProviderComparisonResultCard(model, result, pending = false) {
-  const failed = !pending && (Boolean(result?.error) || result?.status !== 'success');
+  const failed = !pending && Boolean(result?.error);
+  const statusCode = Number(result?.status_code) || 0;
+  const timedOut = statusCode === 408 || statusCode === 504 || result?.timed_out;
   const card = element('article', `compare-result-card${pending ? ' is-pending' : failed ? ' is-error' : ''}`);
+  card.dataset.modelId = model.id;
   const heading = element('div', 'compare-result-card-heading');
   const identity = element('div', 'compare-result-identity');
   identity.append(element('h4', 'compare-result-name', result?.name || model.name || model.id));
-  identity.append(element('span', 'compare-result-model', [result?.provider || model.provider, result?.upstream_model || model.upstream_model].filter(Boolean).join(' · ') || model.id));
-  const status = element('span', `compare-result-status ${pending ? 'pending' : failed ? 'failed' : ''}`, pending ? '请求中' : failed ? '失败' : '成功');
+  identity.append(element('span', 'compare-result-model', [result?.provider || model.provider, model.alias || model.id].filter(Boolean).join(' · ')));
+  identity.append(element('span', 'compare-result-model compare-result-actual-model', `${pending ? '上游模型' : '模型'}：${result?.actual_model || result?.upstream_model || model.upstream_model || model.id}`));
+  const statusLabel = pending ? '请求中' : !failed ? '成功' : timedOut ? '超时' : statusCode === 429 ? '限流' : '失败';
+  const status = element('span', `compare-result-status ${pending ? 'pending' : failed ? 'failed' : ''}`, statusLabel);
   heading.append(identity, status);
   card.append(heading);
 
   const metadata = element('div', 'compare-result-meta');
-  metadata.append(element('span', '', pending ? '等待响应…' : Number.isFinite(Number(result?.latency_ms)) ? `${Number(result.latency_ms)} 毫秒` : '耗时未知'));
-  if (!pending && result?.status_code) metadata.append(element('span', '', `HTTP ${result.status_code}${result.status_text ? ` ${result.status_text}` : ''}`));
+  metadata.append(element('span', 'compare-result-latency', pending ? '等待响应…' : Number.isFinite(Number(result?.latency_ms)) ? `耗时：${Math.round(Number(result.latency_ms))} 毫秒` : '耗时未知'));
+  if (!pending && statusCode) metadata.append(element('span', '', `HTTP ${statusCode}`));
   card.append(metadata);
 
   if (!pending && result?.error) {
     card.append(element('pre', 'compare-result-error', result.error));
   }
-  card.append(element('pre', `compare-result-response${pending ? ' is-placeholder' : ''}`, pending ? '正在等待该模型的响应…' : (typeof result?.content === 'string' && result.content ? result.content : '模型未返回文本内容。')));
+  const content = result?.response || result?.content;
+  card.append(element('pre', `compare-result-response${pending ? ' is-placeholder' : ''}`, pending ? '正在等待该模型的响应…' : (typeof content === 'string' && content ? content : failed ? '该模型未返回回答。' : '模型未返回文本内容。')));
   return card;
 }
 
-function renderProviderComparisonResults(models, resultsByID = new Map(), pending = false, failureMessage = '') {
-  providerComparisonResults.replaceChildren();
-  for (const model of models) {
-    const result = resultsByID.get(model.id) || { error: failureMessage || '网关未返回此模型的结果。', status: 'failed' };
-    providerComparisonResults.append(createProviderComparisonResultCard(model, result, pending));
-  }
-  providerComparisonResultsWrap.hidden = false;
-}
-
-async function runProviderComparison() {
+function showProviderComparisonConfirmation() {
+  if (providerComparisonBusy || providerComparisonConfirmation.open) return;
   const request = currentChatRequest();
   const modelIDs = selectedProviderComparisonIDs();
   if (!request) {
     setProviderComparisonStatus('请先填写并校验有效的调试台请求。', true);
+    (chatMessagesMode ? chatMessagesInput : promptInput).focus();
     updateProviderComparisonButton();
     return;
   }
-  if (modelIDs.length < 2 || modelIDs.length > 4 || providerComparisonBusy) return;
+  if (modelIDs.length !== 2) {
+    setProviderComparisonStatus('请在下方选择两个模型，再发起对比。', true);
+    document.querySelector('#provider-comparison').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
 
   const selectedModels = modelIDs.map((id) => providerComparisonModels.find((model) => model.id === id)).filter(Boolean);
+  if (selectedModels.length !== 2) return;
+  const snapshot = JSON.parse(JSON.stringify(request));
+  const preset = chatMessagesMode ? null : selectedChatPreset();
+  if (preset?.system_prompt) snapshot.messages.unshift({ role: 'system', content: preset.system_prompt });
+  pendingProviderComparison = { models: selectedModels.map((model) => ({ ...model })), request: snapshot };
+  const { model: requestedModel, ...sharedRequest } = snapshot;
+  providerComparisonConfirmationRequest.textContent = JSON.stringify(sharedRequest, null, 2);
+  providerComparisonConfirmationModels.replaceChildren();
+  selectedModels.forEach((model) => {
+    const item = element('li');
+    item.append(element('span', 'compare-confirmation-model-name', model.name || model.id));
+    item.append(element('span', 'compare-confirmation-model-details', [model.provider, model.alias || model.id, model.upstream_model].filter(Boolean).join(' · ')));
+    providerComparisonConfirmationModels.append(item);
+  });
+  providerComparisonConfirmation.showModal();
+}
+
+function providerComparisonErrorMessage(statusCode, detail = '') {
+  if (statusCode === 429) return `服务商限流（HTTP 429）${detail ? `：${detail}` : '，请稍后重试。'}`;
+  if (statusCode === 408 || statusCode === 504) return `请求超时（HTTP ${statusCode}）${detail ? `：${detail}` : '，请稍后重试。'}`;
+  return detail || (statusCode ? `请求失败（HTTP ${statusCode}）。` : '无法连接网关，请检查连接后重试。');
+}
+
+async function requestProviderComparisonModel(model, request) {
+  const startedAt = performance.now();
+  const controller = new AbortController();
+  const timeoutID = window.setTimeout(() => controller.abort(), providerComparisonRequestTimeoutMS);
+  try {
+    const response = await fetch('/dashboard/api/model-compare/run', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: model.id, request }),
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let payload;
+    try { payload = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`网关返回了无法读取的响应（HTTP ${response.status}）。`); }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('网关未返回有效的模型结果。');
+    const statusCode = Number(payload.status_code) || response.status;
+    const failed = !response.ok || Boolean(payload.error) || statusCode >= 400;
+    if (!failed && typeof payload.response !== 'string') throw new Error('网关未返回有效的模型回答。');
+    return {
+      ...payload,
+      model_id: model.id,
+      status_code: statusCode,
+      latency_ms: payload.latency_ms ?? Math.round(performance.now() - startedAt),
+      error: failed ? providerComparisonErrorMessage(statusCode, typeof payload.error === 'string' ? payload.error : '') : '',
+    };
+  } catch (error) {
+    const timedOut = controller.signal.aborted || error.name === 'AbortError';
+    return {
+      model_id: model.id,
+      latency_ms: Math.round(performance.now() - startedAt),
+      timed_out: timedOut,
+      error: timedOut ? '请求超时（65 秒），请稍后重试。' : error instanceof TypeError ? '无法连接网关，请检查连接后重试。' : error.message || '比较请求失败。',
+    };
+  } finally {
+    window.clearTimeout(timeoutID);
+  }
+}
+
+async function runProviderComparison(comparison) {
+  if (providerComparisonBusy || !comparison) return;
+  const { models: selectedModels, request } = comparison;
+  const modelIDs = selectedModels.map((model) => model.id);
   providerComparisonBusy = true;
   renderProviderComparisonModels(modelIDs);
   updateProviderComparisonButton();
-  renderProviderComparisonResults(selectedModels, new Map(), true);
+  const cards = selectedModels.map((model) => createProviderComparisonResultCard(model, null, true));
+  providerComparisonResults.replaceChildren(...cards);
+  providerComparisonResultsWrap.hidden = false;
+  providerComparisonResultsWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
   setProviderComparisonStatus('正在发送真实上游请求；请稍候，可能产生费用。');
+  const resultsByID = new Map();
   try {
-    const response = await fetch('/dashboard/api/provider-comparison/run', {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_ids: modelIDs, request }),
-    });
-    const raw = await response.text();
-    let payload = {};
-    try { payload = raw ? JSON.parse(raw) : {}; } catch {}
-    if (!response.ok) throw new Error(payload.error || raw || `网关返回 HTTP ${response.status}`);
-    if (!Array.isArray(payload.results)) throw new Error('网关未返回有效的比较结果。');
-
-    const resultsByID = new Map(payload.results.filter((item) => item && typeof item.model_id === 'string').map((item) => [item.model_id, item]));
-    renderProviderComparisonResults(selectedModels, resultsByID);
-    const successCount = selectedModels.filter((model) => resultsByID.get(model.id)?.status === 'success' && !resultsByID.get(model.id)?.error).length;
+    await Promise.allSettled(selectedModels.map(async (model, index) => {
+      const result = await requestProviderComparisonModel(model, request);
+      resultsByID.set(model.id, result);
+      cards[index].replaceWith(createProviderComparisonResultCard(model, result));
+      setProviderComparisonStatus(`正在对比：${resultsByID.size} / 2 个模型已返回。`);
+    }));
+    const successCount = selectedModels.filter((model) => resultsByID.has(model.id) && !resultsByID.get(model.id).error).length;
     const failureCount = selectedModels.length - successCount;
     setProviderComparisonStatus(failureCount ? `比较完成：${successCount} 个成功，${failureCount} 个失败。` : `比较完成：${successCount} 个模型均已返回。`, failureCount > 0);
-  } catch (error) {
-    renderProviderComparisonResults(selectedModels, new Map(), false, error.message || '比较请求失败。');
-    setProviderComparisonStatus(error.message || '比较请求失败。', true);
   } finally {
     providerComparisonBusy = false;
     renderProviderComparisonModels(modelIDs);
@@ -6048,18 +6118,24 @@ providerComparisonModelList.addEventListener('change', (event) => {
   updateProviderComparisonSelectionStatus();
   updateProviderComparisonButton();
 });
-providerComparisonRunButton.addEventListener('click', runProviderComparison);
-playgroundCompareButton.addEventListener('click', () => {
-  const preset = selectedChatPreset();
-  playgroundCompareStatus.textContent = '';
-  playgroundCompareStatus.classList.remove('error');
-  window.dispatchEvent(new CustomEvent('model-compare:playground', {
-    detail: {
-      prompt: promptInput.value,
-      systemPrompt: preset?.system_prompt || '',
-      hasImage: Boolean(attachedImage),
-    },
-  }));
+providerComparisonRunButton.addEventListener('click', showProviderComparisonConfirmation);
+playgroundCompareButton.addEventListener('click', showProviderComparisonConfirmation);
+providerComparisonConfirmationCancel.addEventListener('click', () => {
+  pendingProviderComparison = null;
+  providerComparisonConfirmation.close();
+});
+providerComparisonConfirmation.addEventListener('cancel', () => {
+  pendingProviderComparison = null;
+});
+providerComparisonConfirmation.addEventListener('close', () => {
+  pendingProviderComparison = null;
+});
+providerComparisonConfirmationSubmit.addEventListener('click', async () => {
+  if (!pendingProviderComparison || providerComparisonBusy) return;
+  const comparison = pendingProviderComparison;
+  pendingProviderComparison = null;
+  providerComparisonConfirmation.close();
+  await runProviderComparison(comparison);
 });
 fallbackPrimary.addEventListener('change', () => {
   renderFallbackSettings();

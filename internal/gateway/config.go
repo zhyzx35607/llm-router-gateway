@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_sessions"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_workspace"
@@ -30,6 +31,7 @@ import (
 
 type Config struct {
 	Address               string
+	ModelCompareTimeout   time.Duration
 	Providers             []Provider
 	RoutingProfiles       []routingpolicies.Profile
 	RoutingPresetStore    *routingpresets.Store
@@ -66,7 +68,8 @@ type ModelConfig struct {
 
 type fileConfig struct {
 	Server struct {
-		Address string `yaml:"address"`
+		Address               string `yaml:"address"`
+		ModelCompareTimeoutMS int64  `yaml:"model_compare_timeout_ms"`
 	} `yaml:"server"`
 	Providers         []Provider `yaml:"providers"`
 	RoutingProfiles   string     `yaml:"routing_profiles"`
@@ -104,6 +107,14 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if raw.Server.Address == "" {
 		raw.Server.Address = ":8080"
+	}
+	const defaultModelCompareTimeoutMS = int64(60_000)
+	const maxModelCompareTimeoutMS = int64(1<<63-1) / int64(time.Millisecond)
+	if raw.Server.ModelCompareTimeoutMS == 0 {
+		raw.Server.ModelCompareTimeoutMS = defaultModelCompareTimeoutMS
+	}
+	if raw.Server.ModelCompareTimeoutMS < 0 || raw.Server.ModelCompareTimeoutMS > maxModelCompareTimeoutMS {
+		return Config{}, fmt.Errorf("server.model_compare_timeout_ms must be a positive duration in milliseconds")
 	}
 	if len(raw.Providers) == 0 {
 		return Config{}, fmt.Errorf("config must define at least one provider")
@@ -375,7 +386,7 @@ func LoadConfig(path string) (Config, error) {
 		_ = usageCosts.Close()
 		return Config{}, fmt.Errorf("check legacy key usage: %w", err)
 	}
-	return Config{Address: raw.Server.Address, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, RequestTemplatesStore: requestTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases, ModelFavoritesStore: modelFavorites}, nil
+	return Config{Address: raw.Server.Address, ModelCompareTimeout: time.Duration(raw.Server.ModelCompareTimeoutMS) * time.Millisecond, Providers: raw.Providers, RoutingProfiles: profiles, RoutingPresetStore: routingPresets, RoutingRuleStore: routingRules, PresetStore: presets, ModelFallbackStore: fallbacks, ChatStore: chats, ChatSessionStore: chatSessions, PromptBatchStore: promptBatches, PromptLibraryStore: promptLibrary, PromptTemplateStore: promptTemplates, RequestTemplatesStore: requestTemplates, UsageCostsStore: usageCosts, ModelAliasStore: modelAliases, ModelFavoritesStore: modelFavorites}, nil
 }
 
 func firstConfiguredModelAlias(providers []Provider) string {

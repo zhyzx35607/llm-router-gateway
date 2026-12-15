@@ -159,41 +159,45 @@ type RequestRecord struct {
 type ModelAttempt = route_journey.Attempt
 
 type Gateway struct {
-	audioTranscription http.Handler
-	speechGeneration   http.Handler
-	modelByProvider    map[string]map[string]Model
-	modelList          []Model
-	routingPresets     *routingpresets.Store
-	routingRules       *routingplayground.Store
-	modelAliases       *modelaliases.Store
-	modelFavorites     *modelfavorites.Store
-	presets            *model_presets.Store
-	modelFallbacks     *modelfallback.Store
-	chats              *chat_workspace.Store
-	chatSessions       *chat_sessions.Store
-	requestTemplates   *requesttemplates.Store
-	promptBatches      *prompt_batches.Store
-	promptLibrary      *prompt_library.Store
-	promptTemplates    *prompt_templates.Store
-	usageCosts         *usage_costs.Store
-	usageCalendar      *usage_calendar.Calendar
-	usageCalendarPage  http.Handler
-	usageDashboard     http.Handler
-	usageInsights      http.Handler
-	modelHealthSummary http.Handler
-	projectUsage       http.Handler
-	previewProviders   []route_preview.Provider
-	routingProfiles    []routingpolicies.Profile
-	client             *http.Client
-	mu                 sync.RWMutex
-	recent             []RequestRecord
-	healthProviders    []provider_health.Provider
-	healthCheckMu      sync.Mutex
-	healthMu           sync.RWMutex
-	healthReport       *provider_health.Report
+	audioTranscription  http.Handler
+	speechGeneration    http.Handler
+	modelByProvider     map[string]map[string]Model
+	modelList           []Model
+	routingPresets      *routingpresets.Store
+	routingRules        *routingplayground.Store
+	modelAliases        *modelaliases.Store
+	modelFavorites      *modelfavorites.Store
+	presets             *model_presets.Store
+	modelFallbacks      *modelfallback.Store
+	chats               *chat_workspace.Store
+	chatSessions        *chat_sessions.Store
+	requestTemplates    *requesttemplates.Store
+	promptBatches       *prompt_batches.Store
+	promptLibrary       *prompt_library.Store
+	promptTemplates     *prompt_templates.Store
+	usageCosts          *usage_costs.Store
+	usageCalendar       *usage_calendar.Calendar
+	usageCalendarPage   http.Handler
+	usageDashboard      http.Handler
+	usageInsights       http.Handler
+	modelHealthSummary  http.Handler
+	projectUsage        http.Handler
+	previewProviders    []route_preview.Provider
+	routingProfiles     []routingpolicies.Profile
+	client              *http.Client
+	modelCompareTimeout time.Duration
+	mu                  sync.RWMutex
+	recent              []RequestRecord
+	healthProviders     []provider_health.Provider
+	healthCheckMu       sync.Mutex
+	healthMu            sync.RWMutex
+	healthReport        *provider_health.Report
 }
 
 func New(config Config) *Gateway {
+	if config.ModelCompareTimeout <= 0 {
+		config.ModelCompareTimeout = 60 * time.Second
+	}
 	if config.RoutingRuleStore == nil {
 		config.RoutingRuleStore = routingplayground.NewMemory()
 	}
@@ -268,26 +272,27 @@ func New(config Config) *Gateway {
 		previewProviders = append(previewProviders, previewProvider)
 	}
 	gateway := &Gateway{
-		modelByProvider:  byProvider,
-		modelList:        models,
-		routingPresets:   config.RoutingPresetStore,
-		routingRules:     config.RoutingRuleStore,
-		modelAliases:     config.ModelAliasStore,
-		modelFavorites:   config.ModelFavoritesStore,
-		presets:          config.PresetStore,
-		modelFallbacks:   config.ModelFallbackStore,
-		chats:            config.ChatStore,
-		chatSessions:     config.ChatSessionStore,
-		requestTemplates: config.RequestTemplatesStore,
-		promptBatches:    config.PromptBatchStore,
-		promptLibrary:    config.PromptLibraryStore,
-		promptTemplates:  config.PromptTemplateStore,
-		usageCosts:       config.UsageCostsStore,
-		usageCalendar:    usage_calendar.New(config.UsageCostsStore),
-		previewProviders: previewProviders,
-		routingProfiles:  config.RoutingProfiles,
-		client:           &http.Client{},
-		healthProviders:  healthProviders,
+		modelByProvider:     byProvider,
+		modelList:           models,
+		routingPresets:      config.RoutingPresetStore,
+		routingRules:        config.RoutingRuleStore,
+		modelAliases:        config.ModelAliasStore,
+		modelFavorites:      config.ModelFavoritesStore,
+		presets:             config.PresetStore,
+		modelFallbacks:      config.ModelFallbackStore,
+		chats:               config.ChatStore,
+		chatSessions:        config.ChatSessionStore,
+		requestTemplates:    config.RequestTemplatesStore,
+		promptBatches:       config.PromptBatchStore,
+		promptLibrary:       config.PromptLibraryStore,
+		promptTemplates:     config.PromptTemplateStore,
+		usageCosts:          config.UsageCostsStore,
+		usageCalendar:       usage_calendar.New(config.UsageCostsStore),
+		previewProviders:    previewProviders,
+		routingProfiles:     config.RoutingProfiles,
+		client:              &http.Client{},
+		modelCompareTimeout: config.ModelCompareTimeout,
+		healthProviders:     healthProviders,
 	}
 	gateway.usageDashboard = usage_dashboard.NewHandler(gateway.usageCosts)
 	gateway.usageInsights = usageinsights.NewHandler(gateway.usageCosts)
@@ -622,10 +627,11 @@ func (g *Gateway) handleModelCompareModels(w http.ResponseWriter, r *http.Reques
 }
 
 type modelCompareRunRequest struct {
-	ModelID         string `json:"model_id"`
-	Prompt          string `json:"prompt"`
-	SystemPrompt    string `json:"system_prompt,omitempty"`
-	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+	ModelID         string          `json:"model_id"`
+	Request         json.RawMessage `json:"request,omitempty"`
+	Prompt          string          `json:"prompt"`
+	SystemPrompt    string          `json:"system_prompt,omitempty"`
+	MaxOutputTokens int             `json:"max_output_tokens,omitempty"`
 }
 
 type modelCompareResult struct {
@@ -634,6 +640,8 @@ type modelCompareResult struct {
 	Provider         string   `json:"provider"`
 	Alias            string   `json:"alias"`
 	UpstreamModel    string   `json:"upstream_model"`
+	ActualModel      string   `json:"actual_model"`
+	StatusCode       int      `json:"status_code"`
 	FirstResponseMS  *int64   `json:"first_response_ms,omitempty"`
 	LatencyMS        int64    `json:"latency_ms"`
 	Response         string   `json:"response"`
@@ -660,11 +668,12 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
 		return
 	}
-	if strings.TrimSpace(input.Prompt) == "" {
+	fullRequest := len(input.Request) > 0
+	if !fullRequest && strings.TrimSpace(input.Prompt) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入要对照的问题"})
 		return
 	}
-	if input.MaxOutputTokens < 0 {
+	if !fullRequest && input.MaxOutputTokens < 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "最大输出令牌数不能小于零"})
 		return
 	}
@@ -687,117 +696,256 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	}
 	result := modelCompareResult{
 		ModelID: input.ModelID, Name: selected.Alias, Provider: selected.Provider.Name,
-		Alias: selected.Alias, UpstreamModel: selected.Model,
+		Alias: selected.Alias, UpstreamModel: selected.Model, ActualModel: selected.Model,
 	}
-	messages := make([]map[string]string, 0, 2)
-	if strings.TrimSpace(input.SystemPrompt) != "" {
-		messages = append(messages, map[string]string{"role": "system", "content": input.SystemPrompt})
+	writeResult := func(status int) {
+		if fullRequest {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, result)
 	}
-	messages = append(messages, map[string]string{"role": "user", "content": input.Prompt})
-	requestBody := map[string]any{
-		"model": selected.Model, "messages": messages, "stream": true,
-		"stream_options": map[string]bool{"include_usage": true},
+	var body []byte
+	var err error
+	if fullRequest {
+		var requestBody map[string]json.RawMessage
+		if err := json.Unmarshal(input.Request, &requestBody); err != nil || requestBody == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "完整请求内容无效"})
+			return
+		}
+		modelJSON, _ := json.Marshal(selected.Model)
+		requestBody["model"] = modelJSON
+		body, err = json.Marshal(requestBody)
+	} else {
+		messages := make([]map[string]string, 0, 2)
+		if strings.TrimSpace(input.SystemPrompt) != "" {
+			messages = append(messages, map[string]string{"role": "system", "content": input.SystemPrompt})
+		}
+		messages = append(messages, map[string]string{"role": "user", "content": input.Prompt})
+		requestBody := map[string]any{
+			"model": selected.Model, "messages": messages, "stream": true,
+			"stream_options": map[string]bool{"include_usage": true},
+		}
+		if input.MaxOutputTokens > 0 {
+			requestBody["max_tokens"] = input.MaxOutputTokens
+		}
+		body, err = json.Marshal(requestBody)
 	}
-	if input.MaxOutputTokens > 0 {
-		requestBody["max_tokens"] = input.MaxOutputTokens
-	}
-	body, err := json.Marshal(requestBody)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法生成模型请求"})
 		return
 	}
-	var replayInput map[string]json.RawMessage
-	_ = json.Unmarshal(body, &replayInput)
-	compareRoute.ReplayRequest = request_replay.Capture(replayInput, selected.Alias, "", selected.Provider.Name)
 	upstreamURL, err := completionURL(selected.Provider.BaseURL)
 	if err != nil {
 		result.LatencyMS = time.Since(started).Milliseconds()
 		result.Error = "上游地址无效"
 		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
-		writeJSON(w, http.StatusBadGateway, result)
+		result.StatusCode = http.StatusBadGateway
+		writeResult(http.StatusBadGateway)
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(r.Context(), g.modelCompareTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(body))
 	if err != nil {
 		result.LatencyMS = time.Since(started).Milliseconds()
 		result.Error = "无法创建上游请求"
 		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
-		writeJSON(w, http.StatusBadGateway, result)
+		result.StatusCode = http.StatusBadGateway
+		writeResult(http.StatusBadGateway)
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set("Accept", "application/json, text/event-stream")
 	if selected.Provider.APIKey != "" {
 		request.Header.Set("Authorization", "Bearer "+selected.Provider.APIKey)
 	}
 	response, err := g.client.Do(request)
 	if err != nil {
 		result.LatencyMS = time.Since(started).Milliseconds()
+		if ctx.Err() == context.DeadlineExceeded {
+			result.StatusCode = http.StatusGatewayTimeout
+			result.Error = "上游请求超时，请稍后重试"
+			g.addRecord(g.newRecord(compareRoute, "failed", http.StatusGatewayTimeout, nil, "", time.Since(started)))
+			writeResult(http.StatusGatewayTimeout)
+			return
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		result.StatusCode = http.StatusBadGateway
 		result.Error = "上游请求失败，请检查网关连接和模型配置"
 		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
-		writeJSON(w, http.StatusBadGateway, result)
+		writeResult(http.StatusBadGateway)
 		return
 	}
 	defer response.Body.Close()
+	result.StatusCode = response.StatusCode
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		result.LatencyMS = time.Since(started).Milliseconds()
-		result.Error = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		if response.StatusCode == http.StatusTooManyRequests {
+			result.Error = "上游请求过于频繁，请稍后重试（HTTP 429）"
+		} else {
+			result.Error = fmt.Sprintf("上游返回 HTTP %d", response.StatusCode)
+		}
 		g.addRecord(g.newRecord(compareRoute, "failed", response.StatusCode, nil, "", time.Since(started)))
-		writeJSON(w, http.StatusBadGateway, result)
+		writeResult(http.StatusBadGateway)
 		return
 	}
-	content := &strings.Builder{}
-	var usage *Usage
-	var firstResponseMS *int64
-	var sawValidChunk bool
-	const maxResponseBytes = 8 << 20
-	reader := bufio.NewReader(io.LimitReader(response.Body, maxResponseBytes+1))
-	var responseBytes int64
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		responseBytes += int64(len(line))
-		if responseBytes > maxResponseBytes {
-			result.LatencyMS = time.Since(started).Milliseconds()
-			result.Error = "上游响应超过大小限制"
-			g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, usage, content.String(), time.Since(started)))
-			writeJSON(w, http.StatusBadGateway, result)
+	parsed, err := parseModelCompareResponse(response.Body, started)
+	if err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		if ctx.Err() == context.DeadlineExceeded {
+			result.StatusCode = http.StatusGatewayTimeout
+			result.Error = "上游请求超时，请稍后重试"
+			g.addRecord(g.newRecord(compareRoute, "failed", http.StatusGatewayTimeout, nil, "", time.Since(started)))
+			writeResult(http.StatusGatewayTimeout)
 			return
 		}
-		if len(line) > 0 && bytes.HasPrefix(bytes.TrimSpace(line), []byte("data:")) {
-			data := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")))
-			hasContent, validChunk := parseChunk(data, content, &usage)
-			sawValidChunk = sawValidChunk || validChunk
-			if hasContent && firstResponseMS == nil {
-				elapsed := time.Since(started).Milliseconds()
-				firstResponseMS = &elapsed
-			}
+		if r.Context().Err() != nil {
+			return
 		}
-		if readErr != nil {
-			if readErr != io.EOF {
-				result.LatencyMS = time.Since(started).Milliseconds()
-				result.Error = "读取上游响应失败"
-				g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, usage, content.String(), time.Since(started)))
-				writeJSON(w, http.StatusBadGateway, result)
-				return
-			}
-			break
+		result.StatusCode = http.StatusBadGateway
+		if errors.Is(err, errModelCompareResponseTooLarge) {
+			result.Error = "上游响应超过大小限制"
+		} else {
+			result.Error = "读取上游响应失败"
 		}
-	}
-	if !sawValidChunk {
-		result.LatencyMS = time.Since(started).Milliseconds()
-		result.Error = "上游返回了无效响应"
-		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
-		writeJSON(w, http.StatusBadGateway, result)
+		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, parsed.content, time.Since(started)))
+		writeResult(http.StatusBadGateway)
 		return
 	}
-	result.Response = content.String()
-	result.FirstResponseMS = firstResponseMS
+	if parsed.actualModel != "" {
+		result.ActualModel = parsed.actualModel
+	}
+	if !parsed.valid {
+		result.LatencyMS = time.Since(started).Milliseconds()
+		result.Error = "上游返回了无效响应"
+		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, parsed.content, time.Since(started)))
+		writeResult(http.StatusBadGateway)
+		return
+	}
+	result.Response = parsed.content
+	result.FirstResponseMS = parsed.firstResponseMS
 	result.LatencyMS = time.Since(started).Milliseconds()
-	record := g.newRecord(compareRoute, "completed", response.StatusCode, usage, result.Response, time.Since(started))
+	record := g.newRecord(compareRoute, "completed", response.StatusCode, parsed.usage, result.Response, time.Since(started))
 	result.Usage = record.Usage
 	result.EstimatedCostUSD = record.EstimatedCostUSD
 	g.addRecord(record)
 	writeJSON(w, http.StatusOK, result)
+}
+
+var errModelCompareResponseTooLarge = errors.New("model comparison response exceeds size limit")
+
+type modelCompareParsedResponse struct {
+	content         string
+	usage           *Usage
+	actualModel     string
+	firstResponseMS *int64
+	valid           bool
+}
+
+// Read both completion JSON and SSE, including upstreams that ignore stream:false.
+// Parse SSE as it arrives so the prompt-based comparison keeps its first-token timing.
+func parseModelCompareResponse(body io.Reader, started time.Time) (result modelCompareParsedResponse, err error) {
+	const maxResponseBytes = 8 << 20
+	reader := bufio.NewReader(io.LimitReader(body, maxResponseBytes+1))
+	var raw bytes.Buffer
+	var content strings.Builder
+	var sawSSE bool
+	consume := func(data []byte) {
+		text, usage, model, valid := parseModelCompareChunk(data)
+		if !valid {
+			return
+		}
+		result.valid = true
+		if usage != nil {
+			result.usage = usage
+		}
+		if model != "" {
+			result.actualModel = model
+		}
+		if text != "" && result.firstResponseMS == nil {
+			elapsed := time.Since(started).Milliseconds()
+			result.firstResponseMS = &elapsed
+		}
+		content.WriteString(text)
+	}
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if raw.Len()+len(line) > maxResponseBytes {
+			result.content = content.String()
+			return result, errModelCompareResponseTooLarge
+		}
+		raw.Write(line)
+		trimmed := bytes.TrimSpace(line)
+		if bytes.HasPrefix(trimmed, []byte("data:")) {
+			sawSSE = true
+			consume(bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:"))))
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				result.content = content.String()
+				return result, readErr
+			}
+			break
+		}
+	}
+	if !sawSSE {
+		consume(bytes.TrimSpace(raw.Bytes()))
+	}
+	result.content = content.String()
+	return result, nil
+}
+
+func parseModelCompareChunk(data []byte) (content string, usage *Usage, model string, valid bool) {
+	var chunk struct {
+		Model   string `json:"model"`
+		Usage   *Usage `json:"usage"`
+		Choices []struct {
+			Message struct {
+				Content json.RawMessage `json:"content"`
+				Refusal string          `json:"refusal"`
+			} `json:"message"`
+			Delta struct {
+				Content json.RawMessage `json:"content"`
+				Refusal string          `json:"refusal"`
+			} `json:"delta"`
+			Text string `json:"text"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(data, &chunk) != nil || (chunk.Choices == nil && chunk.Usage == nil) {
+		return "", nil, "", false
+	}
+	var text strings.Builder
+	for _, choice := range chunk.Choices {
+		text.WriteString(modelCompareContent(choice.Message.Content))
+		text.WriteString(choice.Message.Refusal)
+		text.WriteString(modelCompareContent(choice.Delta.Content))
+		text.WriteString(choice.Delta.Refusal)
+		text.WriteString(choice.Text)
+	}
+	return text.String(), chunk.Usage, chunk.Model, true
+}
+
+func modelCompareContent(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var content strings.Builder
+	for _, part := range parts {
+		if part.Type == "text" || part.Type == "output_text" || part.Type == "" {
+			content.WriteString(part.Text)
+		}
+	}
+	return content.String()
 }
 
 type providerComparisonRunRequest struct {
