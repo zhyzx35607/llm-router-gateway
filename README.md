@@ -1108,7 +1108,7 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-以下检查与 `.github/workflows/ci.yml` 一致。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
+以下命令覆盖 `.github/workflows/ci.yml` 中的格式、Go、JavaScript 和功能冒烟门禁；CI 另会准备 Python `requests`、Playwright/Chromium，并上传浏览器验收产物。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -1132,6 +1132,8 @@ node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 node --check gateway/model_compare/web/app.js
 node --check gateway/stream_playground/web/app.js
+node --check gateway/usage_insights/web/app.js
+node --check scripts/smoke-chat-workspace.mjs
 node --test scripts/curl-import.test.js
 go build ./...
 bash scripts/smoke-model-compare.sh
@@ -1151,15 +1153,27 @@ bash scripts/smoke-request-templates.sh
   fi
   bash scripts/smoke-request-curl.sh
 )
-bash scripts/smoke_copy_curl.sh
-python3 -B scripts/smoke_stream_preview.py
+python3 -B scripts/smoke_model_compare_browser.py
+python3 -B scripts/smoke_request_template.py
 python3 scripts/smoke_curl_import.py
+python3 -B scripts/smoke_stream_preview.py
+bash scripts/smoke_copy_curl.sh
+export ROUTE_JOURNEY_ARTIFACT_DIR="$TMPDIR/routing-journey-artifacts"
 bash scripts/smoke_route_journey.sh
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
+export HISTORY_DEBUG_ARTIFACT_DIR="$TMPDIR/history-debug-artifacts"
 bash scripts/smoke_history_to_debug.sh
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
+python3 scripts/smoke_model_health_summary.py
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
@@ -1167,7 +1181,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_stream_preview.py`、`smoke_curl_import.py`、`smoke_route_journey.sh` 和 `smoke_history_to_debug.sh` 共用 Playwright 和 Chromium。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 
