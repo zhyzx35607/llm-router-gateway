@@ -233,21 +233,51 @@ python3 -m pip install playwright
 
 ## 安装与一键启动
 
-需要 Go 1.22 或更新版本。先在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。
+需要 Go 1.22 或更新版本和 Python 3；手动发送请求时还需要 `curl`。先在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。
 
-若本机已运行 Ollama，并已下载示例配置中的模型，可直接启动：
+### 本地 Ollama
+
+安装 Ollama 后，在一个终端启动服务并下载 `examples/ollama.yaml` 默认配置的模型：
+
+```sh
+ollama serve
+ollama pull qwen2.5:7b
+```
+
+然后在仓库根目录启动网关。该示例使用 `http://127.0.0.1:11434/v1`，不需要 API 密钥：
 
 ```sh
 go run ./cmd/llm-router --config examples/ollama.yaml
 ```
 
-打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/) 使用仪表盘。网关提供 OpenAI 兼容接口：
+打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/) 使用仪表盘。网关提供 OpenAI 兼容接口，示例中的网关模型别名为 `local`：
 
 ```sh
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
+
+### OpenAI 或其他兼容服务商
+
+`examples/openai.yaml` 使用 OpenAI 的 `https://api.openai.com/v1`。先设置密钥，再启动网关；真实请求可能产生费用：
+
+```sh
+export OPENAI_API_KEY='你的 API 密钥'
+go run ./cmd/llm-router --config examples/openai.yaml
+```
+
+如果使用其他 OpenAI 兼容服务商，请复制该 YAML，修改 `base_url`、环境变量和模型的 `model` 字段，保留供客户端使用的网关 `alias`。启动后将下面示例中的 `local` 替换为配置中的别名。
+
+### 无密钥一键验证
+
+只想验证网关、真实请求记录和“近期模型健康”摘要时，无需启动 Ollama、配置 API 密钥或下载模型。在仓库根目录运行：
+
+```sh
+python3 scripts/smoke_model_health_summary.py
+```
+
+脚本会自动编译并启动临时网关和本地 OpenAI 兼容测试上游，发送成功与失败请求，检查整体/模型/服务商统计、日期和精确筛选、请求详情关联及空结果，结束后自动清理临时服务。成功时输出：`本地模型健康摘要冒烟通过：真实请求、摘要统计、筛选和历史详情一致。`
 
 ### 生成聊天请求示例
 
@@ -1032,7 +1062,9 @@ python3 scripts/smoke_model_health_summary.py
 
 ### 近期模型健康摘要
 
-主仪表盘“最近请求”区域中的“近期模型健康”面板按 UTC 日期统计模型调用结果。选择开始日期、结束日期、模型和服务商后点击“应用筛选”，面板会显示请求数、成功数、失败数、成功率、平均延迟、中位延迟、最小延迟、最大延迟和有效延迟样本数，并在表格中按模型和服务商列出相同指标。延迟只统计记录中的有效非负值，没有可用样本时显示为空。每行的“查看请求”链接会打开对应请求的历史详情，链接目标为 `/?request_id=<请求编号>#requests`；没有匹配记录时会显示“所选日期和筛选范围内暂无模型健康数据。”
+先启动网关并至少发送一条聊天请求，再打开主仪表盘的“最近请求”区域；“近期模型健康”面板按 UTC 日期统计已保存的模型调用结果。选择开始日期、结束日期、模型和服务商后点击“应用筛选”，面板会显示请求数、成功数、失败数、成功率、平均延迟、中位延迟、最小延迟、最大延迟和有效延迟样本数，并在表格中按模型和服务商列出相同指标。模型和服务商筛选都是精确匹配；没有匹配记录时会显示“所选日期和筛选范围内暂无模型健康数据。”
+
+成功率按成功请求数除以请求总数计算；记录状态为失败或 HTTP 状态码大于等于 400 的请求计为失败。延迟只统计记录中的有效非负值，没有可用样本时对应延迟字段为空。每行的“查看请求”链接会打开对应请求的历史详情，链接目标为 `/?request_id=<请求编号>#requests`，可继续核对时间、状态码、模型、服务商和实际延迟。
 
 也可以直接读取 JSON 接口。日期范围包含首尾两天，日期按 UTC 解释；省略日期时默认最近 7 天（含当天），`model` 和 `provider` 是精确筛选条件：
 
@@ -1045,14 +1077,14 @@ curl --fail --show-error --get \
   http://127.0.0.1:8080/dashboard/api/model-health-summary
 ```
 
-响应包含整体 `summary`、按模型和服务商拆分的 `models`，以及按时间从新到旧排列的 `request_ids`。每个摘要包含 `requests`、`successes`、`failures`、`success_rate`、`average_latency_ms`、`median_latency_ms`、`min_latency_ms`、`max_latency_ms` 和 `latency_samples`；延迟字段在没有有效样本时为 `null`。可用返回的请求编号读取完整历史详情：
+响应包含整体 `summary`、按模型和服务商拆分的 `models`，以及按时间从新到旧排列的 `request_ids`。每个摘要包含 `requests`、`successes`、`failures`、`success_rate`、`average_latency_ms`、`median_latency_ms`、`min_latency_ms`、`max_latency_ms` 和 `latency_samples`；延迟字段在没有有效样本时为 `null`。`models` 中每行也包含属于该模型/服务商组合的 `request_ids`。可用返回的请求编号读取完整历史详情：
 
 ```sh
 curl --fail --show-error \
   'http://127.0.0.1:8080/api/requests/<请求编号>'
 ```
 
-无需 API 密钥即可用本地临时上游验证日期、模型和服务商筛选、汇总指标、请求编号跳转及空结果：
+无需 API 密钥即可用本地临时上游验证真实网关请求、日期和模型/服务商筛选、汇总指标、请求编号跳转及空结果：
 
 ```sh
 python3 scripts/smoke_model_health_summary.py
@@ -1076,7 +1108,7 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-以下检查与 `.github/workflows/ci.yml` 一致。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
+以下命令覆盖 `.github/workflows/ci.yml` 中的格式、Go、JavaScript 和功能冒烟门禁；CI 另会准备 Python `requests`、Playwright/Chromium，并上传浏览器验收产物。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -1100,6 +1132,8 @@ node --check gateway/request_cost_estimator/web/app.js
 node --check gateway/routing_playground/web/app.js
 node --check gateway/model_compare/web/app.js
 node --check gateway/stream_playground/web/app.js
+node --check gateway/usage_insights/web/app.js
+node --check scripts/smoke-chat-workspace.mjs
 node --test scripts/curl-import.test.js
 go build ./...
 bash scripts/smoke-model-compare.sh
@@ -1119,15 +1153,27 @@ bash scripts/smoke-request-templates.sh
   fi
   bash scripts/smoke-request-curl.sh
 )
-bash scripts/smoke_copy_curl.sh
-python3 -B scripts/smoke_stream_preview.py
+python3 -B scripts/smoke_model_compare_browser.py
+python3 -B scripts/smoke_request_template.py
 python3 scripts/smoke_curl_import.py
+python3 -B scripts/smoke_stream_preview.py
+bash scripts/smoke_copy_curl.sh
+export ROUTE_JOURNEY_ARTIFACT_DIR="$TMPDIR/routing-journey-artifacts"
 bash scripts/smoke_route_journey.sh
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
+test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
+export HISTORY_DEBUG_ARTIFACT_DIR="$TMPDIR/history-debug-artifacts"
 bash scripts/smoke_history_to_debug.sh
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
+test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
 bash scripts/smoke-request-replay.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
+python3 scripts/smoke_model_health_summary.py
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
@@ -1135,7 +1181,7 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-`smoke-request-curl.sh` 使用 Python `requests`。`smoke_copy_curl.sh`、`smoke_stream_preview.py`、`smoke_curl_import.py`、`smoke_route_journey.sh` 和 `smoke_history_to_debug.sh` 共用 Playwright 和 Chromium。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
+`smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 

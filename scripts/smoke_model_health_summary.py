@@ -65,6 +65,23 @@ def unused_port():
         return listener.getsockname()[1]
 
 
+def wait_for_gateway(process, base_url, timeout=30):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            return False, f"gateway exited early with status {process.returncode}"
+        try:
+            status, _headers, _body = http_request(base_url, "/v1/models")
+            if status == 200:
+                return True, None
+            last_error = f"HTTP {status}"
+        except (OSError, urllib.error.URLError) as error:
+            last_error = error
+        time.sleep(0.1)
+    return False, f"gateway did not become ready within {timeout} seconds: {last_error}"
+
+
 def http_request(base_url, path, body=None, method="GET"):
     encoded = None if body is None else json.dumps(body).encode()
     headers = {"Accept": "application/json"}
@@ -137,53 +154,65 @@ def assert_summary(actual, expected_records):
 def run_smoke():
     with tempfile.TemporaryDirectory(prefix="model-health-summary-smoke-") as temporary:
         temp_dir = pathlib.Path(temporary)
-        gateway_port = unused_port()
-        provider = http.server.ThreadingHTTPServer(("127.0.0.1", unused_port()), FixtureProvider)
+        provider = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureProvider)
         provider_port = provider.server_address[1]
         provider_thread = threading.Thread(target=provider.serve_forever, daemon=True)
         provider_thread.start()
 
         binary = temp_dir / "llm-router"
         config_path = temp_dir / "config.yaml"
-        config_path.write_text(
-            "\n".join(
-                [
-                    "server:",
-                    f'  address: "127.0.0.1:{gateway_port}"',
-                    f"usage_costs: {json.dumps(str(temp_dir / 'usage-costs.json'))}",
-                    "providers:",
-                    "  - name: health-smoke-provider",
-                    f'    base_url: "http://127.0.0.1:{provider_port}/v1"',
-                    "    models:",
-                    "      - alias: health-smoke-model",
-                    "        model: fixture-success",
-                    "      - alias: health-smoke-other-model",
-                    "        model: fixture-other",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        gateway_log = (temp_dir / "gateway.log").open("w", encoding="utf-8")
+        gateway_log_path = temp_dir / "gateway.log"
+        gateway_log = None
         gateway = None
         try:
             subprocess.run(["go", "build", "-o", str(binary), "./cmd/llm-router"], cwd=ROOT, check=True)
-            gateway = subprocess.Popen([str(binary), "--config", str(config_path)], stdout=gateway_log, stderr=subprocess.STDOUT)
-            base_url = f"http://127.0.0.1:{gateway_port}"
             ready = False
-            for _ in range(100):
-                if gateway.poll() is not None:
+            for attempt in range(5):
+                gateway_port = unused_port()
+                config_path.write_text(
+                    "\n".join(
+                        [
+                            "server:",
+                            f'  address: "127.0.0.1:{gateway_port}"',
+                            f"usage_costs: {json.dumps(str(temp_dir / 'usage-costs.json'))}",
+                            "providers:",
+                            "  - name: health-smoke-provider",
+                            f'    base_url: "http://127.0.0.1:{provider_port}/v1"',
+                            "    models:",
+                            "      - alias: health-smoke-model",
+                            "        model: fixture-success",
+                            "      - alias: health-smoke-other-model",
+                            "        model: fixture-other",
+                            "",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                gateway_log = gateway_log_path.open("w", encoding="utf-8")
+                gateway = subprocess.Popen(
+                    [str(binary), "--config", str(config_path)], stdout=gateway_log, stderr=subprocess.STDOUT
+                )
+                gateway_log.close()
+                gateway_log = None
+                base_url = f"http://127.0.0.1:{gateway_port}"
+                ready, readiness_error = wait_for_gateway(gateway, base_url)
+                if ready:
                     break
-                try:
-                    status, _headers, _body = http_request(base_url, "/v1/models")
-                    if status == 200:
-                        ready = True
-                        break
-                except (OSError, urllib.error.URLError):
-                    pass
-                time.sleep(0.1)
+                gateway_log_contents = gateway_log_path.read_text(encoding="utf-8").strip()
+                gateway_exit_code = gateway.poll()
+                if (
+                    gateway_exit_code is not None
+                    and "address already in use" in gateway_log_contents.lower()
+                    and attempt < 4
+                ):
+                    gateway = None
+                    continue
+                raise AssertionError(
+                    "local llm-router gateway did not become ready; "
+                    f"{readiness_error}; exit status={gateway_exit_code}; "
+                    f"gateway log={gateway_log_contents or '<empty>'}"
+                )
             if not ready:
-                gateway_log.flush()
                 raise AssertionError("local llm-router gateway did not become ready")
 
             request_ids = {
@@ -249,7 +278,8 @@ def run_smoke():
                 except subprocess.TimeoutExpired:
                     gateway.kill()
                     gateway.wait(timeout=5)
-            gateway_log.close()
+            if gateway_log is not None:
+                gateway_log.close()
             provider.shutdown()
             provider.server_close()
             provider_thread.join(timeout=2)
