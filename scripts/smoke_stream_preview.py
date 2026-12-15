@@ -16,7 +16,12 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 
-ANSWER = "stream preview works"
+STOP_PROMPT = "请验证实时流式输出，然后停止生成。"
+FIRST_SEGMENT = "中文"
+SECOND_SEGMENT = "分段"
+PARTIAL_ANSWER = FIRST_SEGMENT + SECOND_SEGMENT
+FOLLOWUP_PROMPT = "停止后再次请求。"
+FOLLOWUP_ANSWER = "再次请求成功。"
 USAGE = {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}
 
 
@@ -106,24 +111,6 @@ def verify(context, name, condition, detail):
         raise AssertionError(f"{name}: {detail}")
 
 
-def validate_standalone_assets(context, gateway_url):
-    assets = [
-        ("/stream-playground", "text/html; charset=utf-8", "流式调试台"),
-        ("/stream-playground/app.css", "text/css; charset=utf-8", ".conversation"),
-        ("/stream-playground/app.js", "text/javascript; charset=utf-8", "stream: true"),
-    ]
-    for path, expected_content_type, expected_body in assets:
-        url = f"{gateway_url}{path}"
-        with urlopen(url, timeout=5) as response:
-            body = response.read().decode("utf-8")
-            content_type = response.headers.get("Content-Type", "")
-            cache_control = response.headers.get("Cache-Control", "")
-            verify(context, f"standalone asset status {path}", response.status == 200, str(response.status))
-            verify(context, f"standalone asset content type {path}", content_type == expected_content_type, content_type)
-            verify(context, f"standalone asset cache control {path}", cache_control == "no-cache", cache_control)
-            verify(context, f"standalone asset content {path}", expected_body in body, f"expected {expected_body!r}")
-
-
 def provider_server(port, history_path, ready_path):
     history_lock = threading.Lock()
     requests = []
@@ -168,13 +155,38 @@ def provider_server(port, history_path, ready_path):
                 requests.append(entry)
                 persist_history()
 
-            chunks = [
-                {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "stream "}, "finish_reason": None}]},
-                {"choices": [{"index": 0, "delta": {"content": "preview "}, "finish_reason": None}]},
-                {"choices": [{"index": 0, "delta": {"content": "works"}, "finish_reason": None}]},
-                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-                {"choices": [], "usage": USAGE},
-            ]
+            messages = request_body.get("messages", [])
+            last_user_message = next(
+                (
+                    message.get("content", "")
+                    for message in reversed(messages)
+                    if message.get("role") == "user"
+                ),
+                "",
+            )
+            if last_user_message == STOP_PROMPT:
+                chunks = [
+                    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": FIRST_SEGMENT}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"content": SECOND_SEGMENT}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"content": "不应在停止后到达"}, "finish_reason": None}]},
+                ]
+                frame_delay = 1
+            elif last_user_message == FOLLOWUP_PROMPT:
+                chunks = [
+                    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": FOLLOWUP_ANSWER}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                    {"choices": [], "usage": USAGE},
+                ]
+                frame_delay = 0.04
+            else:
+                chunks = [
+                    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "stream "}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"content": "preview "}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"content": "works"}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                    {"choices": [], "usage": USAGE},
+                ]
+                frame_delay = 0.04
             frames = [
                 "data: " + json.dumps(chunk, ensure_ascii=False, separators=(",", ":")) + "\n\n"
                 for chunk in chunks
@@ -187,9 +199,12 @@ def provider_server(port, history_path, ready_path):
             self.send_header("Content-Length", str(sum(map(len, encoded_frames))))
             self.end_headers()
             for frame in encoded_frames:
-                self.wfile.write(frame)
-                self.wfile.flush()
-                time.sleep(0.04)
+                try:
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(frame_delay)
 
         def log_message(self, format_string, *args):
             print(format_string % args, flush=True)
@@ -264,7 +279,9 @@ def launch_browser(context, gateway_url):
         if entry is not None:
             entry["failed"] = request.failure
             entry["ended_at_epoch_ms"] = round(time.time() * 1000, 3)
-            entry["duration_ms"] = round((time.perf_counter() - entry.pop("started_monotonic")) * 1000, 3)
+            started_monotonic = entry.pop("started_monotonic", None)
+            if started_monotonic is not None:
+                entry["duration_ms"] = round((time.perf_counter() - started_monotonic) * 1000, 3)
 
     page.on("request", record_request)
     page.on("response", record_response)
@@ -301,6 +318,42 @@ def launch_browser(context, gateway_url):
     usage_visible = all(value in metrics for value in ("输入 4", "输出 3", "合计 7", "令牌"))
     verify(context, "token usage display", usage_visible, metrics)
 
+    page.locator("#prompt").fill(STOP_PROMPT)
+    page.locator("#send-message").click()
+    partial_message = page.locator(".message.assistant .message-body").nth(1)
+    page.wait_for_function(
+        "document.querySelectorAll('.message.assistant .message-body')[1]?.textContent === " + json.dumps(PARTIAL_ANSWER),
+        timeout=10000,
+    )
+    page.locator("#stop-generation").click()
+    page.wait_for_function(
+        "document.querySelector('#request-status').textContent.trim() === '已停止生成，可以继续提问。'",
+        timeout=10000,
+    )
+    stopped_label = page.locator(".message.assistant .stopped-label").nth(1).inner_text().strip()
+    stop_button_hidden = page.locator("#stop-generation").is_hidden()
+    verify(context, "stopped partial answer retained", partial_message.inner_text() == PARTIAL_ANSWER, partial_message.inner_text())
+    verify(context, "stopped generation status", stopped_label == "已停止生成，已保留已生成内容", stopped_label)
+    verify(context, "composer restored after stop", stop_button_hidden and page.locator("#prompt").is_enabled(), "stop hidden and prompt enabled")
+
+    page.locator("#prompt").fill(FOLLOWUP_PROMPT)
+    verify(context, "follow-up can be sent", page.locator("#send-message").is_enabled(), "send enabled with follow-up prompt")
+    page.locator("#send-message").click()
+    page.wait_for_function(
+        "document.querySelector('#request-status').textContent.trim() === '回答完成'",
+        timeout=30000,
+    )
+    followup_answer = page.locator(".message.assistant .message-body").nth(2).inner_text()
+    verify(context, "follow-up answer", followup_answer == FOLLOWUP_ANSWER, f"expected {FOLLOWUP_ANSWER!r}, got {followup_answer!r}")
+    context["validation"]["browser"] = {
+        "answer": answer,
+        "status": page.locator("#request-status").inner_text().strip(),
+        "metrics": metrics,
+        "stopped_partial_answer": partial_message.inner_text(),
+        "stopped_status": stopped_label,
+        "followup_answer": followup_answer,
+    }
+
     verify(
         context,
         "browser errors",
@@ -309,17 +362,19 @@ def launch_browser(context, gateway_url):
         ],
         "no page errors or console errors",
     )
-    verify(
-        context,
-        "failed browser requests",
-        not context["browser_events"]["failed_requests"],
-        json.dumps(context["browser_events"]["failed_requests"], ensure_ascii=False),
-    )
+    failed_requests = context["browser_events"]["failed_requests"]
+    cancelled_chat_requests = [
+        entry for entry in failed_requests
+        if entry["method"] == "POST" and entry["url"].endswith("/v1/chat/completions")
+    ]
+    unexpected_failures = [entry for entry in failed_requests if entry not in cancelled_chat_requests]
+    verify(context, "stopped browser request cancelled", len(cancelled_chat_requests) == 1, json.dumps(cancelled_chat_requests, ensure_ascii=False))
+    verify(context, "no unexpected failed browser requests", not unexpected_failures, json.dumps(unexpected_failures, ensure_ascii=False))
     chat_requests = [
         entry for entry in context["network_timings"]
         if entry["url"].endswith("/v1/chat/completions") and entry["method"] == "POST"
     ]
-    verify(context, "browser streamed request", len(chat_requests) == 1, f"found {len(chat_requests)} chat requests")
+    verify(context, "browser streamed requests", len(chat_requests) == 3, f"found {len(chat_requests)} chat requests")
 
 
 def validate_request_history(context, gateway_url):
@@ -342,13 +397,21 @@ def validate_request_history(context, gateway_url):
     upstream = json.loads(context["provider_history_path"].read_text(encoding="utf-8"))
     context["provider_history"] = upstream
     chat_entries = [entry for entry in upstream if entry.get("method") == "POST"]
-    verify(context, "upstream request received", len(chat_entries) == 1, f"found {len(chat_entries)} POST requests")
+    verify(context, "upstream requests received", len(chat_entries) == 3, f"found {len(chat_entries)} POST requests")
     if chat_entries:
         body = chat_entries[0].get("body", {})
         verify(context, "upstream model mapping", body.get("model") == "stream-smoke-upstream", str(body.get("model")))
         verify(context, "upstream stream usage option", body.get("stream_options", {}).get("include_usage") is True, json.dumps(
             body.get("stream_options"), ensure_ascii=False
         ))
+    if len(chat_entries) >= 3:
+        followup_messages = chat_entries[2].get("body", {}).get("messages", [])
+        expected_tail = [
+            {"role": "user", "content": STOP_PROMPT},
+            {"role": "assistant", "content": PARTIAL_ANSWER},
+            {"role": "user", "content": FOLLOWUP_PROMPT},
+        ]
+        verify(context, "upstream follow-up includes retained answer", followup_messages[-3:] == expected_tail, json.dumps(followup_messages[-3:], ensure_ascii=False))
 
 
 def run_smoke(context, output_dir):
