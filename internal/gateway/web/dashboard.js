@@ -35,6 +35,22 @@ const requestInsightsFailures = document.querySelector('#request-insights-failur
 const requestInsightsModelTimings = document.querySelector('#request-insights-model-timings');
 const requestInsightsCSV = document.querySelector('#request-insights-csv');
 const requestInsightsMarkdown = document.querySelector('#request-insights-markdown');
+const requestHealthForm = document.querySelector('#request-health-filters');
+const requestHealthFrom = document.querySelector('#request-health-from');
+const requestHealthTo = document.querySelector('#request-health-to');
+const requestHealthModel = document.querySelector('#request-health-model');
+const requestHealthProvider = document.querySelector('#request-health-provider');
+const requestHealthMessage = document.querySelector('#request-health-message');
+const requestHealthModels = document.querySelector('#request-health-models');
+const requestHealthRequests = document.querySelector('#request-health-requests');
+const requestHealthSuccesses = document.querySelector('#request-health-successes');
+const requestHealthFailures = document.querySelector('#request-health-failures');
+const requestHealthSuccessRate = document.querySelector('#request-health-success-rate');
+const requestHealthAverageLatency = document.querySelector('#request-health-average-latency');
+const requestHealthMedianLatency = document.querySelector('#request-health-median-latency');
+const requestHealthMinLatency = document.querySelector('#request-health-min-latency');
+const requestHealthMaxLatency = document.querySelector('#request-health-max-latency');
+const requestHealthLatencySamples = document.querySelector('#request-health-latency-samples');
 const linkedRequestID = new URLSearchParams(window.location.search).get('request_id');
 const connectionLabel = document.querySelector('#connection-label');
 const connection = document.querySelector('.connection');
@@ -296,6 +312,7 @@ let expandedRequest = null;
 let requestsCache = [];
 let linkedRequestLookupStarted = false;
 let linkedRequestFocused = false;
+let requestHealthLoadSequence = 0;
 const requestReplayStates = new Map();
 let requestTemplateReplayState = null;
 let providerHealth = null;
@@ -3934,6 +3951,128 @@ function utcDateValue(date) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
+function initializeRequestHealthFilters() {
+  const today = new Date();
+  const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 6));
+  requestHealthFrom.value = utcDateValue(start);
+  requestHealthTo.value = utcDateValue(today);
+}
+
+function requestHealthQuery() {
+  const query = new URLSearchParams({ from: requestHealthFrom.value, to: requestHealthTo.value });
+  if (requestHealthModel.value.trim()) query.set('model', requestHealthModel.value.trim());
+  if (requestHealthProvider.value.trim()) query.set('provider', requestHealthProvider.value.trim());
+  return query;
+}
+
+function requestHealthLatency(value) {
+  return requestLatencyValue(value) === null ? '暂无有效数据' : requestInsightsLatency(value);
+}
+
+function requestHealthRate(value) {
+  const rate = Number(value);
+  return Number.isFinite(rate) ? `${(rate * 100).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%` : '—';
+}
+
+function setRequestHealthEmpty(message) {
+  requestHealthModels.replaceChildren();
+  const row = element('tr');
+  const cell = element('td', 'table-empty', message);
+  cell.colSpan = 12;
+  row.append(cell);
+  requestHealthModels.append(row);
+}
+
+function requestHealthLinks(ids) {
+  const requestIDs = Array.isArray(ids) ? ids.filter((id) => id !== null && id !== undefined && String(id) !== '') : [];
+  if (!requestIDs.length) return element('span', 'request-health-no-links', '暂无请求编号');
+
+  const details = element('details', 'request-health-request-links');
+  details.append(element('summary', '', `查看请求（${requestIDs.length}）`));
+  const linkList = element('div', 'request-health-id-list');
+  for (const requestID of requestIDs) {
+    const id = String(requestID);
+    const link = element('a', '', id);
+    link.href = `/?request_id=${encodeURIComponent(id)}#requests`;
+    link.setAttribute('aria-label', `查看请求 ${id}`);
+    linkList.append(link);
+  }
+  details.append(linkList);
+  return details;
+}
+
+function renderRequestHealth(data) {
+  const summary = data.summary || {};
+  const models = Array.isArray(data.models) ? data.models : [];
+  requestHealthRequests.textContent = requestInsightsInteger(summary.requests);
+  requestHealthSuccesses.textContent = requestInsightsInteger(summary.successes);
+  requestHealthFailures.textContent = requestInsightsInteger(summary.failures);
+  requestHealthSuccessRate.textContent = requestHealthRate(summary.success_rate);
+  requestHealthAverageLatency.textContent = requestHealthLatency(summary.average_latency_ms);
+  requestHealthMedianLatency.textContent = requestHealthLatency(summary.median_latency_ms);
+  requestHealthMinLatency.textContent = requestHealthLatency(summary.min_latency_ms);
+  requestHealthMaxLatency.textContent = requestHealthLatency(summary.max_latency_ms);
+  requestHealthLatencySamples.textContent = requestInsightsInteger(summary.latency_samples);
+  requestHealthModels.replaceChildren();
+  if (!models.length) {
+    setRequestHealthEmpty('所选日期和筛选范围内暂无模型健康数据。');
+    return;
+  }
+
+  for (const model of models) {
+    const row = element('tr');
+    row.append(
+      element('td', 'request-health-model', model.model || '—'),
+      element('td', 'request-health-provider', model.provider || '—'),
+      element('td', 'usage-token-count', requestInsightsInteger(model.requests)),
+      element('td', 'usage-token-count', requestInsightsInteger(model.successes)),
+      element('td', 'usage-token-count', requestInsightsInteger(model.failures)),
+      element('td', 'usage-token-count', requestHealthRate(model.success_rate)),
+      element('td', 'request-latency', requestHealthLatency(model.average_latency_ms)),
+      element('td', 'request-latency', requestHealthLatency(model.median_latency_ms)),
+      element('td', 'request-latency', requestHealthLatency(model.min_latency_ms)),
+      element('td', 'request-latency', requestHealthLatency(model.max_latency_ms)),
+      element('td', 'usage-token-count', requestInsightsInteger(model.latency_samples)),
+    );
+    const requestCell = element('td', 'request-health-links-cell');
+    requestCell.append(requestHealthLinks(model.request_ids));
+    row.append(requestCell);
+    requestHealthModels.append(row);
+  }
+}
+
+async function loadRequestHealth() {
+  const from = requestHealthFrom.value;
+  const to = requestHealthTo.value;
+  if (!from || !to || from > to) {
+    requestHealthMessage.textContent = '开始日期不能晚于结束日期。';
+    requestHealthMessage.classList.add('error');
+    return;
+  }
+
+  const sequence = ++requestHealthLoadSequence;
+  const query = requestHealthQuery();
+  requestHealthMessage.classList.remove('error');
+  requestHealthMessage.textContent = '正在读取模型健康数据…';
+  setRequestHealthEmpty('正在加载…');
+  try {
+    const response = await fetch(`/dashboard/api/model-health-summary?${query}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `模型健康数据读取失败（${response.status}）`);
+    if (sequence !== requestHealthLoadSequence) return;
+    renderRequestHealth(data);
+    requestHealthMessage.textContent = `查询完成 · ${requestInsightsInteger(data.summary?.requests)} 条请求`;
+  } catch (error) {
+    if (sequence !== requestHealthLoadSequence) return;
+    requestHealthMessage.classList.add('error');
+    requestHealthMessage.textContent = error.message || '读取模型健康数据失败，请稍后重试。';
+    setRequestHealthEmpty('模型健康数据暂不可用。');
+  }
+}
+
 function initializeRequestInsightsFilters() {
   const params = new URLSearchParams(window.location.search);
   const today = new Date();
@@ -5857,6 +5996,11 @@ requestInsightsForm.addEventListener('submit', (event) => {
   if (!requestInsightsForm.reportValidity()) return;
   loadRequests();
 });
+requestHealthForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!requestHealthForm.reportValidity()) return;
+  loadRequestHealth();
+});
 audioSpeechForm.addEventListener('submit', generateAudioSpeech);
 audioSpeechModel.addEventListener('change', handleAudioSpeechParameterChange);
 audioSpeechVoice.addEventListener('change', handleAudioSpeechParameterChange);
@@ -6023,7 +6167,9 @@ loadSavedConversations();
 loadRoutePreviewOptions();
 loadPresets();
 initializeRequestInsightsFilters();
+initializeRequestHealthFilters();
 loadRequests();
+loadRequestHealth();
 const usageToday = new Date().toISOString().slice(0, 10);
 usageFrom.value = `${usageToday.slice(0, 7)}-01`;
 usageTo.value = usageToday;
