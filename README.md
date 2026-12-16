@@ -1311,6 +1311,12 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
+### 本轮 CI 与 Go 格式修复记录
+
+此前 Go 格式检查发现 `cmd/llm-router/route_preview.go` 的嵌套结构体字段标签缩进不一致，且 `pinnedRoutePreviewHop` 的闭合花括号缩进错误。格式修复已在提交 `029e98588b40b598278484cb772877875e91f495` 完成，并由 `d061c71` 纳入主线；修复仅调整格式，没有删除或修改断言。当前格式门禁沿用上方工作流命令：`git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l`，本地输出为空，门禁通过。
+
+完整 CI 运行记录：`head_sha=7e7022a309c3c5598ea08e9bed43d283798f4cf0`，结论 `success`，运行地址：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49858184395>。该提交对应的 `.github/workflows/ci.yml` 全部命令已在本地逐项执行并通过，路由恢复专项冒烟和脱敏密钥扫描也通过。
+
 `smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
 本地验证路由预览时，可运行：
