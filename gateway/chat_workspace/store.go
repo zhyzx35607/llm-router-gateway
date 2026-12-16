@@ -22,10 +22,29 @@ var (
 )
 
 type Message struct {
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	Model     string `json:"model,omitempty"`
-	CreatedAt string `json:"created_at"`
+	Role                 string         `json:"role"`
+	Content              string         `json:"content"`
+	Model                string         `json:"model,omitempty"`
+	ResponseModel        string         `json:"response_model,omitempty"`
+	RouteModel           string         `json:"route_model,omitempty"`
+	Provider             string         `json:"provider,omitempty"`
+	UpstreamModel        string         `json:"upstream_model,omitempty"`
+	LatencyMS            float64        `json:"latency_ms,omitempty"`
+	Usage                map[string]any `json:"usage,omitempty"`
+	RouteAttempts        []RouteAttempt `json:"route_attempts,omitempty"`
+	RouteAttemptsAtStart bool           `json:"route_attempts_at_start,omitempty"`
+	CompletionStatus     string         `json:"completion_status,omitempty"`
+	CreatedAt            string         `json:"created_at"`
+}
+
+type RouteAttempt struct {
+	Attempt       int     `json:"attempt"`
+	Model         string  `json:"model"`
+	Upstream      string  `json:"upstream"`
+	UpstreamModel string  `json:"upstream_model,omitempty"`
+	Result        string  `json:"result"`
+	StatusCode    int     `json:"status_code,omitempty"`
+	DurationMS    float64 `json:"duration_ms"`
 }
 
 type Conversation struct {
@@ -218,6 +237,16 @@ func newID() (string, error) {
 
 func clone(chat Conversation) Conversation {
 	chat.Messages = append([]Message(nil), chat.Messages...)
+	for i := range chat.Messages {
+		if chat.Messages[i].Usage != nil {
+			usage := make(map[string]any, len(chat.Messages[i].Usage))
+			for key, value := range chat.Messages[i].Usage {
+				usage[key] = value
+			}
+			chat.Messages[i].Usage = usage
+		}
+		chat.Messages[i].RouteAttempts = append([]RouteAttempt(nil), chat.Messages[i].RouteAttempts...)
+	}
 	if chat.Messages == nil {
 		chat.Messages = []Message{}
 	}

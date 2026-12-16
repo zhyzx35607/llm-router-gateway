@@ -1811,6 +1811,37 @@ function readTrialRouteDetails(result) {
   }
 }
 
+function readRequestCurlRouteMetadata(result) {
+  return {
+    model: result.headers.get('X-LLM-Router-Model') || '',
+    provider: result.headers.get('X-LLM-Router-Provider') || '',
+    upstreamModel: result.headers.get('X-LLM-Router-Upstream-Model') || '',
+    attempts: readTrialRouteDetails(result),
+  };
+}
+
+function formatRequestCurlResponseMeta(replayed, route, elapsed, requestedModel, streaming = false) {
+  const details = [
+    replayed?.model ? `响应模型：${replayed.model}` : '',
+    `请求模型：${requestedModel}`,
+    route?.model ? `路由模型：${route.model}` : '',
+    route?.provider ? `服务商：${route.provider}` : '',
+    route?.upstreamModel ? `上游模型：${route.upstreamModel}` : '',
+    formatUsage(replayed?.usage),
+    `耗时：${formatElapsed(elapsed)}`,
+  ].filter(Boolean);
+  if (route?.attempts?.length) {
+    const outcomes = route.attempts.map((attempt) => {
+      const resultLabel = attempt.result === 'success' ? '成功' : attempt.result === 'failure' ? '失败' : attempt.result;
+      const upstream = attempt.upstream_model ? ` / ${attempt.upstream_model}` : '';
+      const statusCode = Number.isFinite(attempt.status_code) ? `，HTTP ${attempt.status_code}` : '';
+      return `第 ${attempt.attempt} 次：${attempt.model} → ${attempt.upstream}${upstream}（${resultLabel}${statusCode}，${attempt.duration_ms} ms）`;
+    });
+    details.push(`路由尝试${streaming ? '（响应开始时记录）' : ''}：${outcomes.join('；')}`);
+  }
+  return details.join('\n');
+}
+
 function renderTrialRouteDetails(result) {
   connectionCheckRouteDetails.hidden = true;
   connectionCheckRouteSummary.textContent = '';
@@ -2077,29 +2108,54 @@ async function runRequestCurlExample() {
   requestCurlResponseMeta.textContent = '';
   setRequestCurlResponseStatus('正在向当前网关发送真实请求…');
   const started = performance.now();
+  let route = null;
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: request.stream ? 'text/event-stream' : 'application/json',
+        'X-Gateway-Trial-Diagnostics': '1',
       },
       body: JSON.stringify(request),
       signal: controller.signal,
     });
+    route = readRequestCurlRouteMetadata(result);
     const replayed = await replayResponse(result, request.stream, (content) => {
       if (!controller.signal.aborted) requestCurlResponseCode.append(content);
     });
     if (controller.signal.aborted) return;
     requestCurlResponseCode.textContent = replayed.content || '（模型未返回文本内容）';
-    requestCurlResponseMeta.textContent = [replayed.model, formatUsage(replayed.usage), formatElapsed(performance.now() - started)]
-      .filter(Boolean).join(' · ');
+    const incomplete = request.stream && !replayed.complete;
+    requestCurlResponseMeta.textContent = formatRequestCurlResponseMeta(
+      replayed,
+      route,
+      performance.now() - started,
+      request.model,
+      request.stream,
+    );
+    if (incomplete) {
+      setRequestCurlResponseStatus('流式响应未收到 [DONE] 结束标记，内容可能不完整。', true);
+      setRequestCurlStatus('试运行未能确认流式响应完成。', true);
+      return;
+    }
     setRequestCurlResponseStatus('请求成功。');
     setRequestCurlStatus('试运行已完成。');
   } catch (error) {
     if (controller.signal.aborted) return;
-    requestCurlResponseCode.textContent = '';
-    setRequestCurlResponseStatus(error.message || '试运行请求失败。', true);
+    const replayed = error.partialReplay || null;
+    requestCurlResponseMeta.textContent = formatRequestCurlResponseMeta(
+      replayed,
+      route,
+      performance.now() - started,
+      request.model,
+      request.stream,
+    );
+    const message = replayed
+      ? '流式响应中断，已收到的内容已保留，但响应可能不完整。'
+      : error.message || '试运行请求失败。';
+    setRequestCurlResponseStatus(message, true);
+    setRequestCurlStatus(replayed ? '试运行流式响应不完整。' : '试运行失败。', true);
   } finally {
     if (!controller.signal.aborted) {
       requestCurlController = null;
@@ -3850,6 +3906,7 @@ async function replayResponse(result, stream, onContent = null) {
       content,
       usage: payload.usage || null,
       model: payload.model || '',
+      complete: true,
     };
   }
   if (!result.body) throw new Error('上游未返回响应数据流。');
@@ -3859,28 +3916,45 @@ async function replayResponse(result, stream, onContent = null) {
   let content = '';
   let usage = null;
   let model = '';
+  let complete = false;
   const consume = (rawEvent) => {
-    const chunk = parseSSEEvent(rawEvent);
-    if (!chunk) return;
+    const event = parseSSEEvent(rawEvent);
+    if (!event) return;
+    if (event.done) {
+      complete = true;
+      return;
+    }
+    const chunk = event.chunk;
     const delta = responseContent(conversationStreamDelta(chunk));
     content += delta;
     if (delta) onContent?.(delta);
     if (chunk.usage) usage = chunk.usage;
     if (chunk.model) model = chunk.model;
   };
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
-    let boundary;
-    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-      const rawEvent = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      consume(rawEvent);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const rawEvent = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        consume(rawEvent);
+        if (complete) break;
+      }
+      if (done || complete) break;
     }
-    if (done) break;
+    if (!complete && buffer.trim()) consume(buffer);
+  } catch (error) {
+    const interruption = new Error('流式响应中断，内容可能不完整。');
+    interruption.partialReplay = { content, usage, model, complete: false };
+    interruption.cause = error;
+    throw interruption;
+  } finally {
+    if (complete) await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (buffer.trim()) consume(buffer);
-  return { content, usage, model };
+  return { content, usage, model, complete };
 }
 
 async function sendReplayRequest(event, id, state) {
@@ -5967,7 +6041,18 @@ function renderConversationMessages() {
     const heading = element('div', 'conversation-message-heading');
     heading.append(element('span', '', message.role === 'assistant' ? '助手' : '你'));
     if (message.model) heading.append(element('span', 'conversation-message-model', message.model));
-    item.append(heading, element('p', 'conversation-message-text', message.content || ''));
+    if (message.role === 'assistant') {
+      const status = element('span', 'conversation-message-status');
+      renderConversationMessageStatus(message, status);
+      heading.append(status);
+    }
+    const text = element('p', 'conversation-message-text', message.content || '');
+    item.append(heading, text);
+    if (message.role === 'assistant') {
+      const details = element('p', 'conversation-message-details');
+      renderConversationMessageDetails(message, details);
+      item.append(details);
+    }
     conversationMessages.append(item);
   }
   conversationMessages.scrollTop = conversationMessages.scrollHeight;
@@ -6173,34 +6258,96 @@ function conversationStreamDelta(chunk) {
   return chunk?.choices?.[0]?.delta?.content;
 }
 
+function renderConversationMessageDetails(message, detailsNode) {
+  if (!detailsNode) return;
+  const details = [
+    message.route_model ? `实际路由模型：${message.route_model}` : '',
+    message.provider ? `服务商：${message.provider}` : '',
+    message.upstream_model ? `上游模型：${message.upstream_model}` : '',
+    Number.isFinite(message.latency_ms) ? `耗时：${formatElapsed(message.latency_ms)}` : '',
+    formatUsage(message.usage),
+  ].filter(Boolean);
+  if (message.route_attempts?.length) {
+    const attempts = message.route_attempts.map((attempt) => {
+      const labels = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+      const outcome = labels[attempt.result?.toLowerCase()] || attempt.result || '未知';
+      const upstreamModel = attempt.upstream_model ? ` / ${attempt.upstream_model}` : '';
+      const statusCode = Number.isFinite(attempt.status_code) ? `，HTTP ${attempt.status_code}` : '';
+      return `第 ${attempt.attempt} 次：${attempt.model} → ${attempt.upstream}${upstreamModel}（${outcome}${statusCode}，${attempt.duration_ms} ms）`;
+    });
+    const snapshotLabel = message.route_attempts_at_start ? '（响应开始时记录）' : '';
+    details.push(`路由尝试${snapshotLabel}：${attempts.join('；')}`);
+  }
+  detailsNode.textContent = details.join('\n');
+  detailsNode.hidden = details.length === 0;
+}
+
 async function streamConversationResponse(result, assistant, responseNode) {
   if (!result.body) throw new Error('上游未返回响应数据流。');
   const reader = result.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
-    let boundary;
-    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-      const rawEvent = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const delta = conversationStreamDelta(parseSSEEvent(rawEvent));
-      if (typeof delta === 'string') {
-        assistant.content += delta;
-        responseNode.append(document.createTextNode(delta));
-        conversationMessages.scrollTop = conversationMessages.scrollHeight;
-      }
+  let complete = false;
+  const consume = (rawEvent) => {
+    const event = parseSSEEvent(rawEvent);
+    if (!event) return;
+    if (event.done) {
+      complete = true;
+      return;
     }
-    if (done) break;
-  }
-  if (buffer.trim()) {
-    const delta = conversationStreamDelta(parseSSEEvent(buffer));
-    if (typeof delta === 'string') {
+    const chunk = event.chunk;
+    const delta = conversationStreamDelta(chunk);
+    if (typeof delta === 'string' && delta) {
       assistant.content += delta;
       responseNode.append(document.createTextNode(delta));
+      conversationMessages.scrollTop = conversationMessages.scrollHeight;
     }
+    if (chunk?.usage) assistant.usage = chunk.usage;
+    if (chunk?.model) assistant.response_model = chunk.model;
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const rawEvent = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        consume(rawEvent);
+        if (complete) break;
+      }
+      if (done || complete) break;
+    }
+    if (!complete && buffer.trim()) consume(buffer);
+  } catch (error) {
+    error.partialStream = { content: assistant.content, complete: false };
+    throw error;
+  } finally {
+    if (complete) await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
+  return { complete };
+}
+
+function renderConversationMessageStatus(message, statusNode) {
+  if (!statusNode) return;
+  const labels = { streaming: '正在生成…', incomplete: '回答未完成', complete: '已完成' };
+  statusNode.textContent = labels[message.completion_status] || '已完成';
+  statusNode.classList.toggle('pending', message.completion_status === 'streaming');
+  statusNode.classList.toggle('incomplete', message.completion_status === 'incomplete');
+}
+
+function applyConversationRouteMetadata(result, assistant) {
+  assistant.route_model = result.headers.get('X-LLM-Router-Model') || '';
+  assistant.provider = result.headers.get('X-LLM-Router-Provider') || '';
+  assistant.upstream_model = result.headers.get('X-LLM-Router-Upstream-Model') || '';
+  assistant.route_attempts = readTrialRouteDetails(result) || [];
+  assistant.route_attempts_at_start = true;
+}
+
+function updateConversationMessagePresentation(assistant, detailsNode, statusNode) {
+  renderConversationMessageDetails(assistant, detailsNode);
+  renderConversationMessageStatus(assistant, statusNode);
 }
 
 async function sendConversationMessage(event) {
@@ -6209,6 +6356,11 @@ async function sendConversationMessage(event) {
   const model = conversationModel.value;
   if (!content.trim() || !model || conversationBusy) return;
 
+  let assistant = null;
+  let responseNode = null;
+  let detailsNode = null;
+  let statusNode = null;
+  let startedAt = null;
   try {
     if (!activeConversation?.id) await createConversation();
     activeConversation.title = conversationTitle.value.trim() || '新对话';
@@ -6223,10 +6375,16 @@ async function sendConversationMessage(event) {
     preserveConversationPrompt = false;
     await saveCurrentConversation();
 
-    const assistant = { role: 'assistant', content: '', model, created_at: new Date().toISOString() };
+    assistant = {
+      role: 'assistant', content: '', model, completion_status: 'streaming',
+      created_at: new Date().toISOString(),
+    };
     activeConversation.messages.push(assistant);
     renderConversationMessages();
-    const responseNode = conversationMessages.lastElementChild.querySelector('.conversation-message-text');
+    const messageNode = conversationMessages.lastElementChild;
+    responseNode = messageNode.querySelector('.conversation-message-text');
+    detailsNode = messageNode.querySelector('.conversation-message-details');
+    statusNode = messageNode.querySelector('.conversation-message-status');
     const messages = [];
     if (activeConversation.system_instruction.trim()) {
       messages.push({ role: 'system', content: activeConversation.system_instruction });
@@ -6238,19 +6396,41 @@ async function sendConversationMessage(event) {
     setConversationBusy(true);
     setConversationStatus('正在等待模型响应…');
     generationController = new AbortController();
+    startedAt = performance.now();
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'X-Gateway-Trial-Diagnostics': '1',
+      },
       body: JSON.stringify({ model, messages, stream: true }),
       signal: generationController.signal,
     });
+    applyConversationRouteMetadata(result, assistant);
+    updateConversationMessagePresentation(assistant, detailsNode, statusNode);
     if (!result.ok) throw new Error(await responseError(result, `请求失败（${result.status}）`));
-    await streamConversationResponse(result, assistant, responseNode);
-    setConversationStatus(assistant.content ? '响应完成' : '模型未返回文本内容。');
+    const streamed = await streamConversationResponse(result, assistant, responseNode);
+    assistant.latency_ms = performance.now() - startedAt;
+    assistant.completion_status = streamed.complete ? 'complete' : 'incomplete';
+    updateConversationMessagePresentation(assistant, detailsNode, statusNode);
+    if (streamed.complete) setConversationStatus(assistant.content ? '响应完成' : '模型未返回文本内容。');
+    else setConversationStatus('流式响应结束但未收到 [DONE]，回答未完成。', true);
     await loadRequests();
   } catch (error) {
-    if (error.name === 'AbortError') setConversationStatus('已停止生成');
-    else setConversationStatus(error.message || '无法完成此请求。', true);
+    const hasPartialContent = Boolean(assistant?.content);
+    if (assistant && startedAt !== null && hasPartialContent) {
+      assistant.latency_ms = performance.now() - startedAt;
+      assistant.completion_status = 'incomplete';
+      updateConversationMessagePresentation(assistant, detailsNode, statusNode);
+    }
+    if (error.name === 'AbortError') {
+      setConversationStatus(hasPartialContent ? '已停止生成，部分回答已保留（未完成）。' : '已停止生成');
+    } else {
+      setConversationStatus(hasPartialContent
+        ? '流式响应中断，部分回答已保留（未完成）。'
+        : error.message || '无法完成此请求。', true);
+    }
   } finally {
     generationController = null;
     if (activeConversation?.messages?.at(-1)?.role === 'assistant' && !activeConversation.messages.at(-1).content) {
