@@ -21,8 +21,8 @@ type routePreviewConfig struct {
 	Providers       []struct {
 		Name   string `yaml:"name"`
 		Models []struct {
-			Alias         string   `yaml:"alias"`
-			Model         string   `yaml:"model"`
+			Alias          string   `yaml:"alias"`
+			Model          string   `yaml:"model"`
 			FallbackModels []string `yaml:"fallback_models"`
 		} `yaml:"models"`
 	} `yaml:"providers"`
@@ -186,7 +186,7 @@ func pinnedRoutePreviewHop(providers []route_preview.Provider, providerName, mod
 			if model.Alias == modelAlias {
 				return route_preview.Hop{Provider: provider.Name, Model: model.Alias, UpstreamModel: model.UpstreamModel}, nil
 			}
-			}
+		}
 		return route_preview.Hop{}, fmt.Errorf("服务商 %q 未配置模型别名 %q", providerName, modelAlias)
 	}
 	return route_preview.Hop{}, fmt.Errorf("配置中不存在服务商 %q", providerName)
