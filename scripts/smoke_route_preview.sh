@@ -161,6 +161,7 @@ assert result["fallback"] == [{
     "model": "budget",
     "upstream_model": "demo-budget-model",
 }], result
+print("profile_api_preview=" + json.dumps(result, ensure_ascii=False, sort_keys=True))
 PY
 
 curl --silent --show-error --fail \
@@ -182,6 +183,7 @@ assert result["selected"] == {
     "upstream_model": "demo-budget-model",
 }, result
 assert result["fallback"] == [], result
+print("provider_api_preview=" + json.dumps(result, ensure_ascii=False, sort_keys=True))
 PY
 
 upstream_requests="$(curl --silent --show-error --fail "http://127.0.0.1:$upstream_port/count")"
@@ -190,4 +192,5 @@ if [[ "$upstream_requests" != "0" ]]; then
   exit 1
 fi
 
+printf 'upstream_requests=%s\n' "$upstream_requests"
 echo "route preview API confirmed profile routing, provider pinning, fallbacks, and zero upstream requests."
