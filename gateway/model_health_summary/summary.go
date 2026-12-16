@@ -61,12 +61,29 @@ type modelProvider struct {
 }
 
 type datedRecord struct {
-	record  usage_costs.Record
+	id      string
 	created time.Time
 }
 
+type datedAttempt struct {
+	id           string
+	created      time.Time
+	model        string
+	provider     string
+	outcome      string
+	statusCode   int
+	latencyMS    int64
+	latencyValid bool
+}
+
+type modelGroup struct {
+	metrics    accumulator
+	requestIDs map[string]time.Time
+}
+
 // Query derives summaries from persisted usage records. Request IDs are
-// ordered newest first, with ID as a stable tie-breaker.
+// ordered newest first, with ID as a stable tie-breaker. Attempts in records
+// are counted individually; records without attempts use legacy request data.
 func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, error) {
 	start, end, err := dateRange(filter.From, filter.To, now.UTC())
 	if err != nil {
@@ -74,8 +91,9 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 	}
 	model := strings.TrimSpace(filter.Model)
 	provider := strings.TrimSpace(filter.Provider)
-	groups := make(map[modelProvider][]datedRecord)
-	matched := make([]datedRecord, 0)
+	groups := make(map[modelProvider]*modelGroup)
+	requestIDs := make(map[string]time.Time)
+	var total accumulator
 	for _, record := range records {
 		created, parseErr := time.Parse(time.RFC3339Nano, record.CreatedAt)
 		if parseErr != nil {
@@ -85,31 +103,40 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 		if created.Before(start) || !created.Before(end.AddDate(0, 0, 1)) {
 			continue
 		}
-		if model != "" && record.Model != model {
+		attempts := record.Attempts
+		if len(attempts) == 0 {
+			if (model != "" && record.Model != model) || (provider != "" && record.Provider != provider) {
+				continue
+			}
+			item := datedAttempt{
+				id: record.ID, created: created, model: record.Model, provider: record.Provider,
+				outcome: record.Status, statusCode: record.StatusCode,
+			}
+			if record.LatencyMS != nil {
+				item.latencyMS = *record.LatencyMS
+				item.latencyValid = true
+			}
+			addAttempt(item, groups, requestIDs, &total)
 			continue
 		}
-		if provider != "" && record.Provider != provider {
-			continue
+		for _, attempt := range attempts {
+			upstreamModel := attempt.UpstreamModel
+			if upstreamModel == "" {
+				upstreamModel = attempt.Model
+			}
+			if (model != "" && upstreamModel != model) || (provider != "" && attempt.Provider != provider) {
+				continue
+			}
+			addAttempt(datedAttempt{
+				id: record.ID, created: created, model: upstreamModel, provider: attempt.Provider,
+				outcome: attempt.Outcome, statusCode: attempt.StatusCode,
+				latencyMS: attempt.LatencyMS, latencyValid: attempt.LatencyMS >= 0,
+			}, groups, requestIDs, &total)
 		}
-		item := datedRecord{record: record, created: created}
-		matched = append(matched, item)
-		key := modelProvider{model: record.Model, provider: record.Provider}
-		groups[key] = append(groups[key], item)
 	}
-	sort.SliceStable(matched, func(i, j int) bool {
-		if matched[i].created.Equal(matched[j].created) {
-			return matched[i].record.ID < matched[j].record.ID
-		}
-		return matched[i].created.After(matched[j].created)
-	})
 	result := Result{
 		Models:     make([]ModelSummary, 0, len(groups)),
-		RequestIDs: make([]string, 0, len(matched)),
-	}
-	var total accumulator
-	for _, item := range matched {
-		result.RequestIDs = append(result.RequestIDs, item.record.ID)
-		total.add(item.record)
+		RequestIDs: sortedRequestIDs(requestIDs),
 	}
 	result.Summary = total.summary()
 	keys := make([]modelProvider, 0, len(groups))
@@ -123,24 +150,50 @@ func Query(records []usage_costs.Record, filter Filter, now time.Time) (Result, 
 		return keys[i].model < keys[j].model
 	})
 	for _, key := range keys {
-		items := groups[key]
-		sort.SliceStable(items, func(i, j int) bool {
-			if items[i].created.Equal(items[j].created) {
-				return items[i].record.ID < items[j].record.ID
-			}
-			return items[i].created.After(items[j].created)
-		})
-		ids := make([]string, 0, len(items))
-		var metrics accumulator
-		for _, item := range items {
-			ids = append(ids, item.record.ID)
-			metrics.add(item.record)
-		}
+		group := groups[key]
 		result.Models = append(result.Models, ModelSummary{
-			Model: key.model, Provider: key.provider, Summary: metrics.summary(), RequestIDs: ids,
+			Model: key.model, Provider: key.provider, Summary: group.metrics.summary(),
+			RequestIDs: sortedRequestIDs(group.requestIDs),
 		})
 	}
 	return result, nil
+}
+
+func addAttempt(item datedAttempt, groups map[modelProvider]*modelGroup, requestIDs map[string]time.Time, total *accumulator) {
+	key := modelProvider{model: item.model, provider: item.provider}
+	group := groups[key]
+	if group == nil {
+		group = &modelGroup{requestIDs: make(map[string]time.Time)}
+		groups[key] = group
+	}
+	group.metrics.add(item.outcome, item.statusCode, item.latencyMS, item.latencyValid)
+	setRequestDate(group.requestIDs, item.id, item.created)
+	setRequestDate(requestIDs, item.id, item.created)
+	total.add(item.outcome, item.statusCode, item.latencyMS, item.latencyValid)
+}
+
+func setRequestDate(requestIDs map[string]time.Time, id string, created time.Time) {
+	if previous, exists := requestIDs[id]; !exists || created.After(previous) {
+		requestIDs[id] = created
+	}
+}
+
+func sortedRequestIDs(requestIDs map[string]time.Time) []string {
+	items := make([]datedRecord, 0, len(requestIDs))
+	for id, created := range requestIDs {
+		items = append(items, datedRecord{id: id, created: created})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].created.Equal(items[j].created) {
+			return items[i].id < items[j].id
+		}
+		return items[i].created.After(items[j].created)
+	})
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.id)
+	}
+	return ids
 }
 
 // NewHandler serves JSON summaries from the usage log.
@@ -232,17 +285,17 @@ type accumulator struct {
 	maxLatency *int64
 }
 
-func (a *accumulator) add(record usage_costs.Record) {
+func (a *accumulator) add(outcome string, statusCode int, latencyMS int64, latencyValid bool) {
 	a.requests++
-	if strings.EqualFold(strings.TrimSpace(record.Status), "failed") || record.StatusCode >= http.StatusBadRequest {
+	if strings.EqualFold(strings.TrimSpace(outcome), "failed") || statusCode >= http.StatusBadRequest {
 		a.failures++
 	} else {
 		a.successes++
 	}
-	if record.LatencyMS == nil || *record.LatencyMS < 0 {
+	if !latencyValid || latencyMS < 0 {
 		return
 	}
-	latency := *record.LatencyMS
+	latency := latencyMS
 	a.latencies = append(a.latencies, latency)
 	a.latencySum += float64(latency)
 	if a.minLatency == nil || latency < *a.minLatency {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_journey"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
 
@@ -65,6 +66,84 @@ func TestQueryFiltersByExactModelAndProvider(t *testing.T) {
 	}
 	if len(result.RequestIDs) != 1 || result.RequestIDs[0] != "match" || result.Summary.SuccessRate != 1 {
 		t.Fatalf("filtered result = %+v", result)
+	}
+}
+
+func TestQuerySummarizesFallbackAttemptsAndDeduplicatesRequestIDs(t *testing.T) {
+	records := []usage_costs.Record{{
+		ID: "fallback-request", CreatedAt: "2026-12-15T10:00:00Z",
+		Model: "requested", Provider: "primary", Status: "completed", LatencyMS: int64Pointer(75),
+		Attempts: []route_journey.Attempt{
+			{Model: "route-alias", UpstreamModel: "actual-primary", Provider: "primary", Outcome: "failed", StatusCode: http.StatusBadGateway, LatencyMS: 25},
+			{Model: "fallback-alias", UpstreamModel: "actual-backup", Provider: "backup", Outcome: "completed", StatusCode: http.StatusOK, LatencyMS: 50},
+		},
+	}}
+	filter := Filter{From: "2026-12-15", To: "2026-12-15"}
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+	result, err := Query(records, filter, now)
+	if err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	if result.Summary.Requests != 2 || result.Summary.Successes != 1 || result.Summary.Failures != 1 || result.Summary.SuccessRate != 0.5 {
+		t.Fatalf("attempt summary = %+v", result.Summary)
+	}
+	if result.Summary.LatencySamples != 2 || floatValue(result.Summary.AverageLatencyMS) != 37.5 || floatValue(result.Summary.MedianLatencyMS) != 37.5 || intValue(result.Summary.MinLatencyMS) != 25 || intValue(result.Summary.MaxLatencyMS) != 50 {
+		t.Fatalf("attempt latency = %+v", result.Summary)
+	}
+	if got, want := strings.Join(result.RequestIDs, ","), "fallback-request"; got != want {
+		t.Fatalf("request IDs = %q, want %q", got, want)
+	}
+	if len(result.Models) != 2 || result.Models[0].Model != "actual-backup" || result.Models[0].Provider != "backup" || result.Models[0].Requests != 1 || result.Models[0].Successes != 1 || intValue(result.Models[0].MinLatencyMS) != 50 || result.Models[1].Model != "actual-primary" || result.Models[1].Provider != "primary" || result.Models[1].Requests != 1 || result.Models[1].Failures != 1 || intValue(result.Models[1].MinLatencyMS) != 25 {
+		t.Fatalf("attempt model summaries = %+v", result.Models)
+	}
+	for _, model := range result.Models {
+		if len(model.RequestIDs) != 1 || model.RequestIDs[0] != "fallback-request" {
+			t.Fatalf("model request IDs = %+v", model)
+		}
+	}
+
+	filtered, err := Query(records, Filter{From: filter.From, To: filter.To, Provider: " backup "}, now)
+	if err != nil {
+		t.Fatalf("Query() with provider filter error = %v", err)
+	}
+	if filtered.Summary.Requests != 1 || filtered.Summary.Successes != 1 || filtered.Summary.Failures != 0 || floatValue(filtered.Summary.AverageLatencyMS) != 50 || len(filtered.Models) != 1 || filtered.Models[0].Provider != "backup" || len(filtered.RequestIDs) != 1 || filtered.RequestIDs[0] != "fallback-request" {
+		t.Fatalf("provider-filtered fallback result = %+v", filtered)
+	}
+
+	filtered, err = Query(records, Filter{From: filter.From, To: filter.To, Model: "actual-backup"}, now)
+	if err != nil {
+		t.Fatalf("Query() with upstream model filter error = %v", err)
+	}
+	if filtered.Summary.Requests != 1 || len(filtered.Models) != 1 || filtered.Models[0].Model != "actual-backup" {
+		t.Fatalf("upstream-model-filtered result = %+v", filtered)
+	}
+
+	filtered, err = Query(records, Filter{From: filter.From, To: filter.To, Model: "fallback-alias"}, now)
+	if err != nil {
+		t.Fatalf("Query() with route alias filter error = %v", err)
+	}
+	if filtered.Summary.Requests != 0 || len(filtered.Models) != 0 {
+		t.Fatalf("route alias should not match upstream model filter = %+v", filtered)
+	}
+}
+
+func TestQueryUsesLegacyRequestFieldsWhenAttemptsAreAbsent(t *testing.T) {
+	legacy := usage_costs.Record{
+		ID: "legacy-request", CreatedAt: "2026-12-15T10:00:00Z", Model: "legacy-model", Provider: "legacy-provider",
+		Status: "failed", StatusCode: http.StatusBadGateway, LatencyMS: int64Pointer(80),
+	}
+	result, err := Query([]usage_costs.Record{legacy}, Filter{
+		From: "2026-12-15", To: "2026-12-15", Model: "legacy-model", Provider: "legacy-provider",
+	}, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	if result.Summary.Requests != 1 || result.Summary.Successes != 0 || result.Summary.Failures != 1 || floatValue(result.Summary.AverageLatencyMS) != 80 || len(result.Models) != 1 || result.Models[0].Model != "legacy-model" || result.Models[0].Provider != "legacy-provider" {
+		t.Fatalf("legacy summary = %+v", result)
+	}
+	if len(result.RequestIDs) != 1 || result.RequestIDs[0] != "legacy-request" || len(result.Models[0].RequestIDs) != 1 || result.Models[0].RequestIDs[0] != "legacy-request" {
+		t.Fatalf("legacy request IDs = %+v", result)
 	}
 }
 
