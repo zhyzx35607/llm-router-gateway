@@ -139,6 +139,10 @@ const presetImportButton = document.querySelector('#preset-import');
 const presetExportButton = document.querySelector('#preset-export');
 const routePreviewForm = document.querySelector('#route-preview-form');
 const routePreviewModel = document.querySelector('#route-preview-model');
+const routePreviewModelField = document.querySelector('#route-preview-single-model-field');
+const routePreviewModelsField = document.querySelector('#route-preview-model-set-field');
+const routePreviewModelsInput = document.querySelector('#route-preview-models-set');
+const routePreviewCompareProfiles = document.querySelector('#route-preview-compare-profiles');
 const routePreviewProfile = document.querySelector('#route-preview-profile');
 const routePreviewProvider = document.querySelector('#route-preview-provider');
 const routePreviewMessage = document.querySelector('#route-preview-message');
@@ -1214,6 +1218,14 @@ function exportCurrentRequest() {
 }
 
 function currentRoutePreviewRequest() {
+  if (routePreviewCompareProfiles.checked) {
+    const models = [...new Set(routePreviewModelsInput.value
+      .split(/[\n,]+/)
+      .map((model) => model.trim())
+      .filter(Boolean))];
+    return models.length ? { models, compare_profiles: true } : null;
+  }
+
   const model = routePreviewModel.value.trim();
   const message = routePreviewMessage.value.trim();
   if (!model || !message) return null;
@@ -1227,12 +1239,32 @@ function currentRoutePreviewRequest() {
 }
 
 function updateRoutePreviewRequest() {
+  const compareProfiles = routePreviewCompareProfiles.checked;
+  routePreviewModelField.hidden = compareProfiles;
+  routePreviewModel.disabled = compareProfiles;
+  routePreviewModel.required = !compareProfiles;
+  routePreviewModelsField.hidden = !compareProfiles;
+  routePreviewModelsInput.disabled = !compareProfiles;
+  routePreviewModelsInput.required = compareProfiles;
+  routePreviewProfile.disabled = compareProfiles;
+  routePreviewProviderHelp().hidden = !compareProfiles;
+  document.querySelector('#route-preview-profile-help').hidden = !compareProfiles;
+  routePreviewMessage.required = !compareProfiles;
+  document.querySelector('#route-preview-compare-help').hidden = !compareProfiles;
+
   const request = currentRoutePreviewRequest();
   updateRoutePreviewProviders();
-  copyRoutePreviewButton.disabled = request === null;
+  copyRoutePreviewButton.disabled = compareProfiles || request === null;
+  routePreviewButton.disabled = request === null;
   routePreviewCurl.textContent = request
-    ? curlCommand(request, '', routePreviewProvider.value)
-    : '请输入模型和示例消息以生成请求。';
+    ? compareProfiles ? '比较模式只检查路由策略，不会生成请求 curl。' : curlCommand(request, '', routePreviewProvider.value)
+    : compareProfiles ? '请输入至少一个请求模型以比较路由策略。' : '请输入模型和示例消息以生成请求。';
+  routePreviewResult.hidden = true;
+  document.querySelector('#route-preview-comparisons-result').hidden = true;
+}
+
+function routePreviewProviderHelp() {
+  return document.querySelector('#route-preview-provider-help');
 }
 
 function updateRoutePreviewProviders() {
@@ -1244,7 +1276,7 @@ function updateRoutePreviewProviders() {
     .filter((provider) => typeof provider === 'string' && provider))];
   routePreviewProvider.replaceChildren(new Option('按路由配置选择', ''));
   for (const provider of providers) routePreviewProvider.add(new Option(provider, provider));
-  routePreviewProvider.disabled = !model || providers.length === 0;
+  routePreviewProvider.disabled = routePreviewCompareProfiles.checked || !model || providers.length === 0;
   if (providers.includes(previousProvider)) routePreviewProvider.value = previousProvider;
 }
 
@@ -1294,33 +1326,126 @@ function renderRoutePreview(payload) {
   return matched;
 }
 
+function routePreviewComparisonReason(comparison) {
+  if (comparison.unmatched_reason && typeof comparison.unmatched_reason.message === 'string') {
+    return comparison.unmatched_reason.message.trim();
+  }
+  if (typeof comparison.reason === 'string') return comparison.reason.trim();
+  if (comparison.reason && typeof comparison.reason === 'object') return JSON.stringify(comparison.reason);
+  return '';
+}
+
+function renderRoutePreviewComparison(comparison) {
+  const matched = comparison.matched === true;
+  const card = element('article', `route-preview-comparison ${matched ? 'matched' : 'unmatched'}`);
+  const heading = element('h4', 'route-preview-comparison-profile', comparison.profile || '未命名策略');
+  const status = element('span', 'route-preview-comparison-status', matched ? '已匹配' : '未匹配');
+  card.append(heading, status);
+
+  if (matched) {
+    const selected = comparison.selected || {};
+    card.append(element('p', 'route-preview-comparison-route', `${selected.provider || '未知服务商'} / ${selected.model || '未知模型'}`));
+    if (selected.upstream_model) {
+      card.append(element('p', 'route-preview-comparison-upstream', `上游模型：${selected.upstream_model}`));
+    }
+    if (comparison.matched_rule) {
+      card.append(element('p', 'route-preview-comparison-detail', `匹配规则：${comparison.matched_rule}`));
+    }
+    if (Array.isArray(comparison.fallback) && comparison.fallback.length) {
+      const fallbackLabel = element('p', 'route-preview-comparison-detail', '备用路由');
+      const fallbackList = element('ol', 'route-preview-comparison-fallback');
+      for (const route of comparison.fallback) {
+        const item = element('li', '', `${route.provider || '未知服务商'} / ${route.model || '未知模型'}`);
+        if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `上游模型：${route.upstream_model}`));
+        fallbackList.append(item);
+      }
+      card.append(fallbackLabel, fallbackList);
+    }
+  }
+
+  const reason = routePreviewComparisonReason(comparison);
+  if (reason) card.append(element('p', 'route-preview-comparison-reason', reason));
+  return card;
+}
+
+function renderRoutePreviewComparisons(payload) {
+  const result = document.querySelector('#route-preview-comparisons-result');
+  const output = document.querySelector('#route-preview-comparisons');
+  const groups = Array.isArray(payload.model_comparisons)
+    ? payload.model_comparisons
+    : Array.isArray(payload.requests)
+      ? payload.requests
+      : payload.requested_model
+        ? [{ requested_model: payload.requested_model, comparisons: payload.comparisons }]
+        : [];
+  const comparisonCount = groups.reduce((count, group) => count + (Array.isArray(group.comparisons) ? group.comparisons.length : 0), 0);
+  const matchedCount = groups.reduce((count, group) => count + (Array.isArray(group.comparisons)
+    ? group.comparisons.filter((comparison) => comparison.matched === true).length
+    : 0), 0);
+  output.replaceChildren();
+
+  if (comparisonCount === 0) {
+    output.append(element('p', 'route-preview-comparison-empty', payload.message || '没有可显示的路由策略比较结果。'));
+    result.hidden = false;
+    return { comparisonCount, matchedCount };
+  }
+
+  for (const group of groups) {
+    const comparisons = Array.isArray(group.comparisons) ? group.comparisons : [];
+    if (!comparisons.length) continue;
+    const groupSection = element('section', 'route-preview-comparison-group');
+    groupSection.setAttribute('aria-label', `模型 ${group.requested_model || '未知'} 的路由策略比较`);
+    groupSection.append(element('h3', 'route-preview-comparison-model', group.requested_model || '未知请求模型'));
+    const policyResults = element('div', 'route-preview-comparison-policies');
+    for (const comparison of comparisons) policyResults.append(renderRoutePreviewComparison(comparison));
+    groupSection.append(policyResults);
+    output.append(groupSection);
+  }
+  result.hidden = false;
+  return { comparisonCount, matchedCount };
+}
+
 async function previewRoute(event) {
   event.preventDefault();
   const request = currentRoutePreviewRequest();
   if (!request) return;
 
+  const compareProfiles = routePreviewCompareProfiles.checked;
   routePreviewButton.disabled = true;
   routePreviewResult.hidden = true;
-  setRoutePreviewStatus('正在检查当前路由配置…');
+  document.querySelector('#route-preview-comparisons-result').hidden = true;
+  setRoutePreviewStatus(compareProfiles ? '正在比较路由策略…' : '正在检查当前路由配置…');
   try {
     const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
-    if (routePreviewProvider.value) headers['X-Router-Provider'] = routePreviewProvider.value;
+    if (!compareProfiles && routePreviewProvider.value) headers['X-Router-Provider'] = routePreviewProvider.value;
     const result = await fetch('/dashboard/api/route-preview', {
       method: 'POST',
       headers,
       body: JSON.stringify(request),
     });
     if (!result.ok) throw new Error(await responseError(result, '无法预览路由'));
-    const matched = renderRoutePreview(await result.json());
-    setRoutePreviewStatus(matched ? '路由预览已完成，未发送请求。' : '当前配置没有匹配的路由。');
+    const payload = await result.json();
+    if (compareProfiles) {
+      const { comparisonCount, matchedCount } = renderRoutePreviewComparisons(payload);
+      setRoutePreviewStatus(payload.message
+        || (comparisonCount === 0
+          ? '没有可显示的路由策略比较结果。'
+          : matchedCount === 0
+            ? `已比较 ${comparisonCount} 个路由策略结果，但没有匹配的策略。`
+            : `路由策略比较已完成：${matchedCount} 个匹配，${comparisonCount - matchedCount} 个未匹配；未联系服务商。`));
+    } else {
+      const matched = renderRoutePreview(payload);
+      setRoutePreviewStatus(matched ? '路由预览已完成，未发送请求。' : '当前配置没有匹配的路由。');
+    }
   } catch (error) {
     setRoutePreviewStatus(error.message || '无法预览路由。', true);
   } finally {
-    routePreviewButton.disabled = false;
+    routePreviewButton.disabled = currentRoutePreviewRequest() === null;
   }
 }
 
 async function copyRoutePreviewRequest() {
+  if (routePreviewCompareProfiles.checked) return;
   const request = currentRoutePreviewRequest();
   if (!request) return;
   const copied = await copyText(curlCommand(request, '', routePreviewProvider.value));
@@ -6622,6 +6747,8 @@ fallbackAddButton.addEventListener('click', () => {
 fallbackSaveButton.addEventListener('click', saveModelFallbacks);
 routePreviewForm.addEventListener('submit', previewRoute);
 routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
+routePreviewModelsInput.addEventListener('input', updateRoutePreviewRequest);
+routePreviewCompareProfiles.addEventListener('change', updateRoutePreviewRequest);
 routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
 routePreviewProvider.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);

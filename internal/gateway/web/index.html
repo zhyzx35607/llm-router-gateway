@@ -926,23 +926,35 @@
         </div>
         <form id="route-preview-form" class="route-preview-form">
           <div class="route-preview-fields">
-            <div>
+            <div id="route-preview-single-model-field">
               <label class="field-label" for="route-preview-model">请求的模型</label>
               <input id="route-preview-model" name="model" list="route-preview-models" placeholder="budget" autocomplete="off" required>
               <datalist id="route-preview-models"></datalist>
             </div>
             <div>
               <label class="field-label" for="route-preview-profile">路由配置</label>
-              <select id="route-preview-profile" name="router_profile">
+              <select id="route-preview-profile" name="router_profile" aria-describedby="route-preview-profile-help">
                 <option value="">直接选择模型</option>
               </select>
+              <span id="route-preview-profile-help" class="route-preview-field-help" hidden>比较模式会分别评估全部已配置策略，此选择会被忽略。</span>
             </div>
             <div>
               <label class="field-label" for="route-preview-provider">固定服务商（可选）</label>
-              <select id="route-preview-provider" name="provider" disabled>
+              <select id="route-preview-provider" name="provider" aria-describedby="route-preview-provider-help" disabled>
                 <option value="">按路由配置选择</option>
               </select>
+              <span id="route-preview-provider-help" class="route-preview-field-help" hidden>比较模式会使用各策略的正常路由，不固定服务商。</span>
             </div>
+          </div>
+          <label class="route-preview-mode-toggle" for="route-preview-compare-profiles">
+            <input id="route-preview-compare-profiles" type="checkbox">
+            <span>比较全部已配置的路由策略</span>
+          </label>
+          <p id="route-preview-compare-help" class="route-preview-field-help">比较模式仅检查路由配置，不会联系服务商；可输入多个模型别名（每行一个，也可用逗号分隔）。</p>
+          <div id="route-preview-model-set-field" hidden>
+            <label class="field-label route-preview-model-set-label" for="route-preview-models-set">请求模型（每行一个）</label>
+            <textarea id="route-preview-models-set" name="models" rows="4" aria-describedby="route-preview-model-set-help" placeholder="budget&#10;fast"></textarea>
+            <span id="route-preview-model-set-help" class="route-preview-field-help">启用比较后会针对每个模型分别比较所有策略。</span>
           </div>
           <label class="field-label route-preview-message-label" for="route-preview-message">示例消息（仅用于生成 curl）</label>
           <textarea id="route-preview-message" name="message" rows="3" required>你好！</textarea>
@@ -978,6 +990,9 @@
             <span class="route-preview-label">请求详情</span>
             <pre id="route-preview-curl" class="route-preview-curl"></pre>
           </div>
+        </section>
+        <section id="route-preview-comparisons-result" class="route-preview-comparisons-result" aria-label="路由策略比较结果" aria-live="polite" hidden>
+          <div id="route-preview-comparisons"></div>
         </section>
       </section>
 

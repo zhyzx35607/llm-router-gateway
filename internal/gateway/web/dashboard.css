@@ -868,6 +868,7 @@ textarea::placeholder { color: #66717c; }
 }
 
 .route-preview { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.route-preview [hidden] { display: none !important; }
 .route-preview-heading { align-items: center; }
 .route-preview-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
 .route-preview-form { margin-top: 19px; }
@@ -898,6 +899,21 @@ textarea::placeholder { color: #66717c; }
 .route-preview-request-wrap { margin-top: 15px; overflow: hidden; border: 1px solid #252b33; border-radius: 5px; background: #0a0e12; }
 .route-preview-request-wrap > .route-preview-label { padding: 8px 10px; border-bottom: 1px solid #252b33; }
 .route-preview-curl { max-height: 180px; overflow: auto; margin: 0; padding: 10px; color: #c4d0c1; font: 9px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.route-preview-comparisons-result { margin-top: 20px; padding-top: 17px; border-top: 1px solid #252b33; }
+.route-preview-comparison-empty { margin: 0; padding: 13px; color: #aeb8c1; border: 1px dashed #343d46; border-radius: 6px; background: #0c1014; font-size: 11px; line-height: 1.55; }
+.route-preview-comparison-group + .route-preview-comparison-group { margin-top: 20px; }
+.route-preview-comparison-model { margin: 0 0 9px; color: #dce4e9; font: 11px var(--mono); overflow-wrap: anywhere; }
+.route-preview-comparison-policies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 9px; }
+.route-preview-comparison { min-width: 0; padding: 12px; border: 1px solid #303740; border-radius: 6px; background: #0c1014; }
+.route-preview-comparison.matched { border-color: #315246; }
+.route-preview-comparison.unmatched { border-color: #51433a; }
+.route-preview-comparison-profile { min-width: 0; margin: 0; color: #dce4e9; font: 11px var(--mono); overflow-wrap: anywhere; }
+.route-preview-comparison-status { display: inline-block; margin-top: 8px; padding: 3px 6px; color: #8cd0ae; border: 1px solid #315246; border-radius: 4px; font: 9px var(--mono); }
+.route-preview-comparison.unmatched .route-preview-comparison-status { color: #e5ac8e; border-color: #51433a; }
+.route-preview-comparison-route { margin: 9px 0 0; color: var(--accent); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.route-preview-comparison-detail, .route-preview-comparison-reason { margin: 8px 0 0; color: #aeb8c1; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.route-preview-comparison-reason { color: #c5a58f; }
+.route-preview-comparison-fallback { display: grid; gap: 5px; margin: 6px 0 0; padding-left: 20px; color: #aeb8c1; font: 9px/1.5 var(--mono); overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .topbar-tools { flex-wrap: wrap; justify-content: flex-end; }
   .route-preview { padding: 18px 15px; }

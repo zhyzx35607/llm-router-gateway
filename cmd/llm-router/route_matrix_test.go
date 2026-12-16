@@ -190,6 +190,136 @@ func TestRunRoutePreviewSingleReportsStructuredUnmatchedReason(t *testing.T) {
 	}
 }
 
+func TestRunRoutePreviewComparesAllProfilesAndOrderedFallbacksWithoutNetwork(t *testing.T) {
+	tempDir := t.TempDir()
+	var upstreamRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		upstreamRequests.Add(1)
+	}))
+	defer server.Close()
+
+	configPath := filepath.Join(tempDir, "config.yaml")
+	config := fmt.Sprintf(`routing_profiles: profiles.json
+providers:
+  - name: alpha
+    base_url: %q
+    api_key: test-key
+    models:
+      - alias: shared-model
+        model: upstream-shared
+        fallback_models:
+          - delta-model
+          - beta-model
+  - name: beta
+    base_url: %q
+    api_key: test-key
+    models:
+      - alias: beta-model
+        model: upstream-beta
+  - name: gamma
+    base_url: %q
+    api_key: test-key
+    models:
+      - alias: gamma-model
+        model: upstream-gamma
+  - name: delta
+    base_url: %q
+    api_key: test-key
+    models:
+      - alias: delta-model
+        model: upstream-delta
+`, server.URL, server.URL, server.URL, server.URL)
+	writeRouteMatrixTestFile(t, configPath, []byte(config))
+	writeRouteMatrixTestFile(t, filepath.Join(tempDir, "profiles.json"), []byte(`{"profiles":[
+		{"name":"alpha-first","model_priorities":["shared-model","beta-model","gamma-model"]},
+		{"name":"beta-first","model_priorities":["beta-model","gamma-model"]},
+		{"name":"blocked","model_priorities":["shared-model","beta-model"],"excluded_providers":["alpha","beta","gamma","delta"]}
+	]}`))
+
+	var output bytes.Buffer
+	err := runRoutePreview([]string{"--config", configPath, "--model", "shared-model", "--compare-profiles", "--provider", "alpha", "--profile", "blocked"}, &output)
+	if err != nil {
+		t.Fatalf("runRoutePreview() error = %v; output: %s", err, output.String())
+	}
+	text := output.String()
+	for _, expected := range []string{
+		"对比 3 个路由策略",
+		`策略 "alpha-first"：选中 alpha/shared-model（上游模型 upstream-shared）；备用顺序：delta/delta-model（上游模型 upstream-delta） -> beta/beta-model（上游模型 upstream-beta） -> gamma/gamma-model（上游模型 upstream-gamma）`,
+		`策略 "beta-first"：选中 beta/beta-model（上游模型 upstream-beta）；备用顺序：gamma/gamma-model（上游模型 upstream-gamma）`,
+		`策略 "blocked"：未匹配（[no_available_route]`,
+	} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("comparison output does not contain %q:\n%s", expected, text)
+		}
+	}
+	if got := upstreamRequests.Load(); got != 0 {
+		t.Errorf("route comparison sent %d upstream requests; want none", got)
+	}
+}
+
+func TestRunRoutePreviewComparesEveryProfileForBatchRequest(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "config.yaml")
+	writeRouteMatrixTestFile(t, configPath, []byte(`routing_profiles: profiles.json
+providers:
+  - name: alpha
+    models:
+      - alias: alpha-model
+        model: upstream-alpha
+  - name: beta
+    models:
+      - alias: beta-model
+        model: upstream-beta
+`))
+	writeRouteMatrixTestFile(t, filepath.Join(tempDir, "profiles.json"), []byte(`{"profiles":[
+		{"name":"prefer-beta","model_priorities":["beta-model"]},
+		{"name":"prefer-alpha","model_priorities":["alpha-model"]}
+	]}`))
+	inputPath := filepath.Join(tempDir, "requests.json")
+	writeRouteMatrixTestFile(t, inputPath, []byte(`[
+		{"model":"alpha-model","profile":"prefer-alpha","provider":"alpha"},
+		{"model":"beta-model","provider":"alpha"}
+	]`))
+
+	var output bytes.Buffer
+	if err := runRoutePreview([]string{"--config", configPath, "--input-file", inputPath, "--compare-profiles"}, &output); err != nil {
+		t.Fatalf("runRoutePreview() error = %v; output: %s", err, output.String())
+	}
+	text := output.String()
+	for _, expected := range []string{
+		"策略对比：共 2 条请求，对比 2 个路由策略",
+		`[1] 模型 "alpha-model"：`,
+		`策略 "prefer-beta"：选中 beta/beta-model`,
+		`策略 "prefer-alpha"：选中 alpha/alpha-model`,
+		`[2] 模型 "beta-model"：`,
+	} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("batch comparison output does not contain %q:\n%s", expected, text)
+		}
+	}
+}
+
+func TestRunRoutePreviewComparisonReportsNoConfiguredProfiles(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "config.yaml")
+	writeRouteMatrixTestFile(t, configPath, []byte(`providers:
+  - name: alpha
+    models:
+      - alias: alpha-model
+        model: upstream-alpha
+`))
+	inputPath := filepath.Join(tempDir, "requests.json")
+	writeRouteMatrixTestFile(t, inputPath, []byte(`[{"model":"alpha-model"}]`))
+
+	var output bytes.Buffer
+	if err := runRoutePreview([]string{"--config", configPath, "--input-file", inputPath, "--compare-profiles"}, &output); err != nil {
+		t.Fatalf("runRoutePreview() error = %v; output: %s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "未配置路由策略，无法进行策略对比") {
+		t.Errorf("comparison output does not clearly report missing profiles: %s", output.String())
+	}
+}
+
 func writeRouteMatrixTestFile(t *testing.T, path string, contents []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, contents, 0o600); err != nil {
