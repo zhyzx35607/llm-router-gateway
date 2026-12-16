@@ -4376,17 +4376,18 @@ function setRequestHealthEmpty(message) {
 }
 
 function requestHealthLinks(ids) {
-  const requestIDs = Array.isArray(ids) ? ids.filter((id) => id !== null && id !== undefined && String(id) !== '') : [];
-  if (!requestIDs.length) return element('span', 'request-health-no-links', '暂无请求编号');
+  const requestIDs = Array.isArray(ids)
+    ? [...new Set(ids.filter((id) => id !== null && id !== undefined && String(id) !== '').map(String))]
+    : [];
+  if (!requestIDs.length) return element('span', 'request-health-no-links', '暂无关联请求');
 
   const details = element('details', 'request-health-request-links');
-  details.append(element('summary', '', `查看请求（${requestIDs.length}）`));
+  details.append(element('summary', '', `查看关联请求（${requestIDs.length}）`));
   const linkList = element('div', 'request-health-id-list');
   for (const requestID of requestIDs) {
-    const id = String(requestID);
-    const link = element('a', '', id);
-    link.href = `/?request_id=${encodeURIComponent(id)}#requests`;
-    link.setAttribute('aria-label', `查看请求 ${id}`);
+    const link = element('a', '', requestID);
+    link.href = `/?request_id=${encodeURIComponent(requestID)}#requests`;
+    link.setAttribute('aria-label', `查看关联请求 ${requestID}`);
     linkList.append(link);
   }
   details.append(linkList);
@@ -4407,15 +4408,15 @@ function renderRequestHealth(data) {
   requestHealthLatencySamples.textContent = requestInsightsInteger(summary.latency_samples);
   requestHealthModels.replaceChildren();
   if (!models.length) {
-    setRequestHealthEmpty('所选日期和筛选范围内暂无模型健康数据。');
+    setRequestHealthEmpty('所选日期和上游模型/服务商筛选范围内暂无上游尝试记录。');
     return;
   }
 
   for (const model of models) {
     const row = element('tr');
     row.append(
-      element('td', 'request-health-model', model.model || '—'),
       element('td', 'request-health-provider', model.provider || '—'),
+      element('td', 'request-health-model', model.model || '—'),
       element('td', 'usage-token-count', requestInsightsInteger(model.requests)),
       element('td', 'usage-token-count', requestInsightsInteger(model.successes)),
       element('td', 'usage-token-count', requestInsightsInteger(model.failures)),
@@ -4445,23 +4446,23 @@ async function loadRequestHealth() {
   const sequence = ++requestHealthLoadSequence;
   const query = requestHealthQuery();
   requestHealthMessage.classList.remove('error');
-  requestHealthMessage.textContent = '正在读取模型健康数据…';
-  setRequestHealthEmpty('正在加载…');
+  requestHealthMessage.textContent = '正在读取上游尝试数据…';
+  setRequestHealthEmpty('正在加载上游尝试数据…');
   try {
     const response = await fetch(`/dashboard/api/model-health-summary?${query}`, {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `模型健康数据读取失败（${response.status}）`);
+    if (!response.ok) throw new Error(data.error || `上游尝试数据读取失败（${response.status}）`);
     if (sequence !== requestHealthLoadSequence) return;
     renderRequestHealth(data);
-    requestHealthMessage.textContent = `查询完成 · ${requestInsightsInteger(data.summary?.requests)} 条请求`;
+    requestHealthMessage.textContent = `查询完成 · ${requestInsightsInteger(data.summary?.requests)} 次上游尝试`;
   } catch (error) {
     if (sequence !== requestHealthLoadSequence) return;
     requestHealthMessage.classList.add('error');
-    requestHealthMessage.textContent = error.message || '读取模型健康数据失败，请稍后重试。';
-    setRequestHealthEmpty('模型健康数据暂不可用。');
+    requestHealthMessage.textContent = error.message || '读取上游尝试数据失败，请稍后重试。';
+    setRequestHealthEmpty('上游尝试数据暂不可用。');
   }
 }
 

@@ -1229,22 +1229,22 @@
         </div>
         <section class="request-health" aria-labelledby="request-health-title">
           <div class="usage-requests-heading request-health-heading">
-            <div><h3 id="request-health-title">近期模型健康</h3><p class="usage-request-count">按 UTC 日期统计请求结果和有效总延迟</p></div>
+            <div><h3 id="request-health-title">近期上游调用表现</h3><p class="usage-request-count">按 UTC 日期汇总实际上游尝试（非最终请求结果），并按上游服务商和模型统计；模型与服务商筛选作用于单次上游尝试。</p></div>
           </div>
-          <form id="request-health-filters" class="request-health-filters" aria-label="模型健康筛选">
+          <form id="request-health-filters" class="request-health-filters" aria-label="上游尝试筛选">
             <label for="request-health-from">开始日期</label>
             <input id="request-health-from" type="date" required>
             <label for="request-health-to">结束日期</label>
             <input id="request-health-to" type="date" required>
-            <label for="request-health-model">模型</label>
-            <input id="request-health-model" type="search" placeholder="全部模型">
-            <label for="request-health-provider">服务商</label>
-            <input id="request-health-provider" type="search" placeholder="全部服务商">
+            <label for="request-health-model">上游模型</label>
+            <input id="request-health-model" type="search" placeholder="全部上游模型">
+            <label for="request-health-provider">上游服务商</label>
+            <input id="request-health-provider" type="search" placeholder="全部上游服务商">
             <button class="text-button" type="submit">应用筛选</button>
           </form>
           <p id="request-health-message" class="usage-message" role="status" aria-live="polite"></p>
-          <div class="request-health-summary" aria-label="模型健康摘要">
-            <div><span>请求次数</span><strong id="request-health-requests">—</strong></div>
+          <div class="request-health-summary" aria-label="所选范围内的上游尝试汇总">
+            <div><span>上游尝试次数</span><strong id="request-health-requests">—</strong></div>
             <div><span>成功</span><strong id="request-health-successes">—</strong></div>
             <div><span>失败</span><strong id="request-health-failures">—</strong></div>
             <div><span>成功率</span><strong id="request-health-success-rate">—</strong></div>
@@ -1256,8 +1256,8 @@
           </div>
           <div class="usage-table-wrap request-health-table-wrap">
             <table class="usage-table request-health-table">
-              <thead><tr><th>模型</th><th>服务商</th><th>请求数</th><th>成功</th><th>失败</th><th>成功率</th><th>平均延迟</th><th>中位延迟</th><th>最小延迟</th><th>最大延迟</th><th>有效样本</th><th>请求明细</th></tr></thead>
-              <tbody id="request-health-models"><tr><td colspan="12" class="table-empty">正在加载…</td></tr></tbody>
+              <thead><tr><th>上游服务商</th><th>上游模型</th><th>尝试次数</th><th>成功</th><th>失败</th><th>成功率</th><th>平均延迟</th><th>中位延迟</th><th>最小延迟</th><th>最大延迟</th><th>有效延迟样本</th><th>关联请求</th></tr></thead>
+              <tbody id="request-health-models"><tr><td colspan="12" class="table-empty">正在加载上游尝试数据…</td></tr></tbody>
             </table>
           </div>
         </section>
