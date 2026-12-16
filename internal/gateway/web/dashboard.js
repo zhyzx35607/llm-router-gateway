@@ -82,6 +82,7 @@ const providerComparisonConfirmationModels = document.querySelector('#provider-c
 const providerComparisonConfirmationCancel = document.querySelector('#provider-comparison-confirmation-cancel');
 const providerComparisonConfirmationSubmit = document.querySelector('#provider-comparison-confirmation-submit');
 const providerComparisonRequestTimeoutMS = 65000;
+const connectionCheckRequestTimeoutMS = 65000;
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -163,6 +164,12 @@ const requestCurlResponseCode = document.querySelector('#request-curl-response-c
 const requestCurlResponseMeta = document.querySelector('#request-curl-response-meta');
 const requestCurlCopy = document.querySelector('#request-curl-copy');
 const requestCurlTabs = [...document.querySelectorAll('[data-request-curl-language]')];
+const connectionCheckModel = document.querySelector('#connection-check-model');
+const connectionCheckLoadButton = document.querySelector('#connection-check-load');
+const connectionCheckSendButton = document.querySelector('#connection-check-send');
+const connectionCheckStatus = document.querySelector('#connection-check-status');
+const connectionCheckResult = document.querySelector('#connection-check-result');
+const connectionCheckResponse = document.querySelector('#connection-check-response');
 const requestTemplateJSON = document.querySelector('#request-template-json');
 const requestTemplateViewCurl = document.querySelector('#request-template-view-curl');
 const requestTemplateCurl = document.querySelector('#request-template-curl');
@@ -337,6 +344,9 @@ let requestTemplateCurlVersion = 0;
 let requestCurlLanguage = 'curl';
 let requestCurlRequest = null;
 let requestCurlController = null;
+let connectionCheckModels = [];
+let connectionCheckModelsLoading = false;
+let connectionCheckBusy = false;
 let renderedTemplatePrompt = null;
 let promptTemplateRunVersion = 0;
 let preserveConversationPrompt = false;
@@ -1734,6 +1744,161 @@ function setRequestCurlStatus(message, isError = false) {
 function setRequestCurlResponseStatus(message, isError = false) {
   requestCurlResponseStatus.textContent = message;
   requestCurlResponseStatus.classList.toggle('error', isError);
+}
+
+function updateConnectionCheckControls() {
+  connectionCheckModel.disabled = connectionCheckModelsLoading || connectionCheckBusy || connectionCheckModels.length === 0;
+  connectionCheckLoadButton.disabled = connectionCheckModelsLoading || connectionCheckBusy;
+  connectionCheckSendButton.disabled = connectionCheckModelsLoading || connectionCheckBusy
+    || !connectionCheckModels.includes(connectionCheckModel.value);
+}
+
+function setConnectionCheckStatus(message, isError = false) {
+  connectionCheckStatus.textContent = message;
+  connectionCheckStatus.classList.toggle('error', isError);
+}
+
+function connectionCheckModelsFailure(status) {
+  if (status === 401 || status === 403) {
+    return `读取模型列表被拒绝（HTTP ${status}）。请检查网关访问权限，并确认当前页面连接到正确的网关。`;
+  }
+  if (status === 404) return '找不到模型列表接口（HTTP 404）。请确认当前服务地址和网关版本。';
+  if (status === 429) return '读取模型列表受到限流（HTTP 429）。请稍后重试，避免连续刷新。';
+  if (status === 408 || status === 504) return `读取模型列表超时（HTTP ${status}）。请检查网关状态后重试。`;
+  if (status >= 500) return `网关读取模型列表时发生错误（HTTP ${status}）。请检查网关状态后重试。`;
+  return `读取模型列表失败（HTTP ${status}）。请检查网关状态后重试。`;
+}
+
+function connectionCheckChatFailure(status) {
+  if (status === 400) return '网关或上游拒绝了测试请求（HTTP 400）。请确认所选模型支持聊天补全。';
+  if (status === 401 || status === 403) {
+    return `测试请求被拒绝（HTTP ${status}）。请检查网关访问权限和服务商配置，不要在页面中填写服务商密钥。`;
+  }
+  if (status === 404) return '找不到聊天接口或所选模型（HTTP 404）。请检查模型是否已启用，或改选其他模型。';
+  if (status === 408 || status === 504) return `测试请求超时（HTTP ${status}）。请检查服务商状态后重试。`;
+  if (status === 429) return '测试请求受到限流或额度限制（HTTP 429）。请检查网关或服务商额度后再试。';
+  if (status >= 500) return `网关或上游服务发生错误（HTTP ${status}）。请检查服务商状态及网关日志后重试。`;
+  return `测试请求失败（HTTP ${status}）。请检查网关状态和模型配置后重试。`;
+}
+
+async function loadConnectionCheckModels() {
+  if (connectionCheckModelsLoading || connectionCheckBusy) return;
+  connectionCheckModelsLoading = true;
+  updateConnectionCheckControls();
+  setConnectionCheckStatus('正在读取网关模型列表…');
+  connectionCheckResult.hidden = true;
+  connectionCheckResponse.textContent = '';
+  const controller = new AbortController();
+  const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
+  try {
+    const result = await fetch('/v1/models', {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!result.ok) {
+      connectionCheckModels = [];
+      connectionCheckModel.replaceChildren(new Option('无法读取模型列表', ''));
+      setConnectionCheckStatus(connectionCheckModelsFailure(result.status), true);
+      return;
+    }
+    let payload;
+    try {
+      payload = await result.json();
+    } catch {
+      connectionCheckModels = [];
+      connectionCheckModel.replaceChildren(new Option('模型列表格式异常', ''));
+      setConnectionCheckStatus('网关返回的模型列表不是有效 JSON。请检查网关版本后重试。', true);
+      return;
+    }
+    if (!payload || !Array.isArray(payload.data)) {
+      connectionCheckModels = [];
+      connectionCheckModel.replaceChildren(new Option('模型列表格式异常', ''));
+      setConnectionCheckStatus('网关返回的模型列表格式异常。请检查网关版本后重试。', true);
+      return;
+    }
+    const previousModel = connectionCheckModel.value;
+    connectionCheckModels = [...new Set(payload.data.flatMap((model) => {
+      const id = typeof model?.id === 'string' ? model.id.trim() : '';
+      return id ? [id] : [];
+    }))];
+    connectionCheckModel.replaceChildren();
+    if (!connectionCheckModels.length) {
+      connectionCheckModel.add(new Option('暂无可用模型', ''));
+      setConnectionCheckStatus('模型列表接口可访问，但没有可用模型别名。请先在网关配置中添加并启用服务商模型。', true);
+      return;
+    }
+    for (const model of connectionCheckModels) connectionCheckModel.add(new Option(model, model));
+    if (connectionCheckModels.includes(previousModel)) connectionCheckModel.value = previousModel;
+    setConnectionCheckStatus(`已读取 ${connectionCheckModels.length} 个模型别名；选择模型后可发送一次真实测试请求。`);
+  } catch {
+    connectionCheckModels = [];
+    connectionCheckModel.replaceChildren(new Option('无法读取模型列表', ''));
+    const message = controller.signal.aborted
+      ? '读取模型列表超时（65 秒）。请检查网关状态后重试。'
+      : '无法连接到网关模型列表接口。请确认网关正在运行，并检查当前页面的网络连接后重试。';
+    setConnectionCheckStatus(message, true);
+  } finally {
+    window.clearTimeout(timeoutID);
+    connectionCheckModelsLoading = false;
+    updateConnectionCheckControls();
+  }
+}
+
+async function runConnectionCheck() {
+  if (connectionCheckBusy || connectionCheckModelsLoading) return;
+  const model = connectionCheckModel.value;
+  if (!connectionCheckModels.includes(model)) {
+    setConnectionCheckStatus('请先读取模型列表并选择一个可用模型。', true);
+    return;
+  }
+  connectionCheckBusy = true;
+  updateConnectionCheckControls();
+  connectionCheckResult.hidden = true;
+  connectionCheckResponse.textContent = '';
+  setConnectionCheckStatus('正在通过网关发送一次非流式测试请求…');
+  const controller = new AbortController();
+  const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
+  try {
+    const result = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: '请用简体中文简短确认你已收到这条连通性测试消息。' }],
+        max_tokens: 48,
+        stream: false,
+      }),
+    });
+    if (!result.ok) {
+      setConnectionCheckStatus(connectionCheckChatFailure(result.status), true);
+      return;
+    }
+    let payload;
+    try {
+      payload = await result.json();
+    } catch {
+      setConnectionCheckStatus('网关返回的测试响应不是有效 JSON。请检查网关或上游服务后重试。', true);
+      return;
+    }
+    if (!payload || typeof payload !== 'object' || payload.error) {
+      setConnectionCheckStatus('网关未能完成模型测试。请检查服务商状态和模型配置后重试。', true);
+      return;
+    }
+    const content = responseContent(payload.choices?.[0]?.message?.content);
+    connectionCheckResponse.textContent = content || '（请求已成功，但模型未返回文本内容。）';
+    connectionCheckResult.hidden = false;
+    setConnectionCheckStatus('模型请求成功，已收到响应。');
+  } catch {
+    const message = controller.signal.aborted
+      ? '测试请求超时（65 秒）。请检查服务商状态后重试。'
+      : '无法连接到网关聊天接口。请确认网关正在运行，并检查当前页面的网络连接后重试。';
+    setConnectionCheckStatus(message, true);
+  } finally {
+    window.clearTimeout(timeoutID);
+    connectionCheckBusy = false;
+    updateConnectionCheckControls();
+  }
 }
 
 function invalidateRequestCurlExample() {
@@ -6158,6 +6323,8 @@ routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 requestCurlForm.addEventListener('submit', generateRequestCurlExamples);
 requestCurlForm.addEventListener('input', invalidateRequestCurlExample);
+connectionCheckLoadButton.addEventListener('click', loadConnectionCheckModels);
+connectionCheckSendButton.addEventListener('click', runConnectionCheck);
 requestCurlTabs.forEach((tab) => {
   tab.addEventListener('click', () => selectRequestCurlLanguage(tab.dataset.requestCurlLanguage));
   tab.addEventListener('keydown', (event) => {

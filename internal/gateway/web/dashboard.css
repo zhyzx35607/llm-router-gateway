@@ -936,10 +936,26 @@ textarea::placeholder { color: #66717c; }
 .request-curl-response-heading h3 { margin: 0; color: #dce3e8; font-size: 11px; font-weight: 600; }
 .request-curl-response-code { max-height: 240px; overflow: auto; margin: 9px 0 0; color: #d1d8ce; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .request-curl-response-meta { margin: 8px 0 0; color: #78838e; font-size: 9px; }
+.connection-check { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.connection-check-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
+.connection-check-notice { margin: 14px 0 0; padding: 9px 11px; color: #d2b77e; border: 1px solid #403923; border-radius: 5px; background: #19170f; font-size: 10px; line-height: 1.6; }
+.connection-check-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.connection-check-model { display: block; flex: 1 1 260px; min-width: 0; }
+.connection-check-model select { width: 100%; }
+.connection-check-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.connection-check-buttons button:disabled { opacity: .55; cursor: not-allowed; }
+.connection-check-buttons .send-button { height: 39px; }
+.connection-check-status { min-height: 15px; margin: 10px 0 0; color: #808b96; font-size: 10px; line-height: 1.5; }
+.connection-check-status.error { color: #ef9785; }
+.connection-check-result { margin-top: 15px; padding: 12px 14px; border: 1px solid #252b33; border-radius: 6px; background: #0a0e12; }
+.connection-check-result[hidden] { display: none; }
+.connection-check-result h3 { margin: 0; color: #dce3e8; font-size: 11px; font-weight: 600; }
+.connection-check-result pre { max-height: 180px; overflow: auto; margin: 8px 0 0; color: #d1d8ce; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .request-curl { padding: 18px 15px; }
   .request-curl-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .request-curl-stream { padding-top: 27px; }
+  .connection-check { padding: 18px 15px; }
 }
 @media (max-width: 480px) {
   .request-curl-fields { grid-template-columns: 1fr; gap: 12px; }

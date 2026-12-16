@@ -1,0 +1,115 @@
+{
+  "status": "passed",
+  "check_count": 21,
+  "passed_count": 21,
+  "failed_checks": [],
+  "checks": [
+    {
+      "name": "gateway build",
+      "passed": true
+    },
+    {
+      "name": "GET /v1/models returns HTTP 200",
+      "passed": true
+    },
+    {
+      "name": "GET /v1/models lists configured aliases",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-unauthorized returns HTTP 401",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-unauthorized includes fixture error",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-rate-limited returns HTTP 429",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-rate-limited includes fixture error",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-healthy returns HTTP 200",
+      "passed": true
+    },
+    {
+      "name": "direct chat connection-check-healthy returns fixture content",
+      "passed": true
+    },
+    {
+      "name": "dashboard model load returns HTTP 200",
+      "passed": true
+    },
+    {
+      "name": "dashboard chat connection-check-unauthorized returns HTTP 401",
+      "passed": true
+    },
+    {
+      "name": "dashboard chat connection-check-rate-limited returns HTTP 429",
+      "passed": true
+    },
+    {
+      "name": "dashboard chat connection-check-healthy returns HTTP 200",
+      "passed": true
+    },
+    {
+      "name": "dashboard final success response",
+      "passed": true
+    },
+    {
+      "name": "browser does not call provider-health check",
+      "passed": true
+    },
+    {
+      "name": "browser has no uncaught page errors",
+      "passed": true
+    },
+    {
+      "name": "browser has no application console errors",
+      "passed": true
+    },
+    {
+      "name": "browser has no unexpected HTTP 5xx responses",
+      "passed": true
+    },
+    {
+      "name": "fixture receives only chat completion requests",
+      "passed": true
+    },
+    {
+      "name": "fixture receives no model-directory probes",
+      "passed": true
+    },
+    {
+      "name": "fixture receives valid auth except for the synthetic unauthorized model",
+      "passed": true
+    }
+  ],
+  "browser": {
+    "status": "passed",
+    "uncaught_page_errors": true,
+    "application_console_errors": true,
+    "unexpected_http_5xx": true
+  },
+  "fixture": {
+    "request_count": 8,
+    "endpoint": "/v1/chat/completions",
+    "status_counts": {
+      "200": 4,
+      "401": 2,
+      "429": 2
+    },
+    "models": [
+      "fixture-healthy",
+      "fixture-rate-limited",
+      "fixture-timeout",
+      "fixture-unauthorized"
+    ],
+    "model_directory_probes": 0,
+    "authorization_values_recorded": false
+  }
+}

@@ -150,6 +150,60 @@ func TestDashboardKeyUsageFiltersRealRequestsAndExportsRedactedCSV(t *testing.T)
 	}
 }
 
+func TestDashboardProviderHealthOnlyProbesOnExplicitCheck(t *testing.T) {
+	var upstreamChecks atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		upstreamChecks.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"upstream-model"}]}`)
+	}))
+	defer upstream.Close()
+
+	server := httptest.NewServer(New(testConfig(upstream.URL, "upstream-secret")))
+	defer server.Close()
+
+	getReport := func(method, path string) provider_health.Report {
+		t.Helper()
+		request, err := http.NewRequest(method, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(response.Body)
+			t.Fatalf("%s %s returned %d: %s", method, path, response.StatusCode, body)
+		}
+		var report provider_health.Report
+		if err := json.NewDecoder(response.Body).Decode(&report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+
+	initial := getReport(http.MethodGet, "/dashboard/api/provider-health")
+	if upstreamChecks.Load() != 0 || len(initial.Providers) != 0 {
+		t.Fatalf("initial status read must not probe upstream: checks=%d report=%+v", upstreamChecks.Load(), initial)
+	}
+
+	checked := getReport(http.MethodPost, "/dashboard/api/provider-health/check")
+	if upstreamChecks.Load() != 1 || len(checked.Providers) != 1 || checked.Providers[0].Status != "healthy" {
+		t.Fatalf("explicit check should probe and report the provider: checks=%d report=%+v", upstreamChecks.Load(), checked)
+	}
+
+	cached := getReport(http.MethodGet, "/dashboard/api/provider-health")
+	if upstreamChecks.Load() != 1 || len(cached.Providers) != 1 || cached.Providers[0].Status != "healthy" {
+		t.Fatalf("status read should return cached result without probing again: checks=%d report=%+v", upstreamChecks.Load(), cached)
+	}
+}
+
 func TestDashboardProjectUsageMatchesTokensFromChatResponses(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {

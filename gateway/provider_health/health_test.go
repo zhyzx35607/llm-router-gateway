@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,6 +56,26 @@ func TestCheckReportsProviderFailure(t *testing.T) {
 	}})
 	if report.Providers[0].Status != "unavailable" || report.Providers[0].Error == "" || report.Providers[0].Models[0].Status != "unavailable" {
 		t.Fatalf("report = %#v", report)
+	}
+}
+
+func TestCheckDoesNotExposeCredentialsInProviderError(t *testing.T) {
+	const apiKey = "fixture-secret-key"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("upstream rejected Authorization: Bearer " + apiKey))
+	}))
+	defer server.Close()
+
+	report := Check(context.Background(), []Provider{{
+		Name: "unauthorized", BaseURL: server.URL, APIKey: apiKey,
+		Models: []Model{{Alias: "m", ID: "model"}},
+	}})
+	provider := report.Providers[0]
+	for _, message := range []string{provider.Error, provider.Models[0].Error} {
+		if strings.Contains(message, apiKey) || strings.Contains(message, "Bearer") {
+			t.Fatalf("provider health error exposed credentials: %q", message)
+		}
 	}
 }
 
