@@ -1271,6 +1271,7 @@ bash scripts/smoke_model_comparison.sh
 bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
 bash scripts/smoke-request-preview.sh
+bash scripts/smoke_ci_route_recovery.sh
 bash scripts/smoke-request-templates.sh
 (
   set -e
@@ -1313,11 +1314,13 @@ bash scripts/smoke-routing-playground.sh
 
 ### 本轮 CI 与 Go 格式修复记录
 
-此前 Go 格式检查发现 `cmd/llm-router/route_preview.go` 的嵌套结构体字段标签缩进不一致，且 `pinnedRoutePreviewHop` 的闭合花括号缩进错误。提交 `029e98588b40b598278484cb772877875e91f495` 在 PR #63 分支修正了这三处纯格式问题；该提交只改此 Go 文件，没有删除或修改任何断言。`029e985` 并非 `d061c71` 的祖先，但当前主线快照 `d061c71e97298753cb951e0ff2f99b61fc0c2e8d` 中该文件已包含相同的格式化内容，因此本轮没有重复改动 Go 源码。
+此前 Go 格式检查失败日志定位到 `cmd/llm-router/route_preview.go` 的三处缩进错误：嵌套结构体字段标签及 `pinnedRoutePreviewHop` 的闭合花括号。提交 `029e98588b40b598278484cb772877875e91f495` 对该 Go 文件实施了实际 `gofmt` 修复，并已合入本分支历史；格式门禁和原有测试断言均保留，修复提交没有删除或修改断言。
 
 复核依据：将 `029e985` 父提交中的该文件交给 `gofmt`，输出的 Git blob 为 `61d037e131d819b0dce8412767e93e5a1e8fd7e6`，与 `029e985`、`d061c71` 和本分支中的文件完全一致；`git diff --exit-code -w 029e985^ 029e985 -- cmd/llm-router/route_preview.go` 也通过，确认没有非空白变更。当前格式门禁沿用上方工作流命令：`git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l`，本地输出为空，门禁通过；全部测试和断言保持不变。
 
-完整 CI 运行记录：`head_sha=7e7022a309c3c5598ea08e9bed43d283798f4cf0`，结论 `success`，运行地址：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49858184395>。该提交对应的 `.github/workflows/ci.yml` 全部命令已在本地逐项执行并通过，路由恢复专项冒烟和脱敏密钥扫描也通过。
+本轮本地复跑 `.github/workflows/ci.yml` 中全部 36 条 `run` 命令，36/36 退出码为 0；`gofmt -l` 输出为空，`go vet ./...`、`go test ./...`、`go build ./...`、JavaScript 检查和所有功能冒烟均通过。另以 `gitleaks detect --no-git --redact --no-banner` 扫描，结果为 `no leaks found`。本地顺序执行记录及逐条日志保存在临时证据目录，不写入仓库。
+
+对应 GitHub Actions 完整结果：CI run `49882918899` 的 `head_sha=c23c6d179b3e10670981fb79dd832258c953c89f`，事件为 `pull_request`，分支为 `ai/auto-20280131-router-ci-format-recovery`，运行结论 `success`。唯一的 `go` job 已完成，51/51 步骤成功，失败 0、跳过 0；其中格式检查、`go vet ./...`、`go test ./...`、JavaScript 与 Node 检查、`go build ./...`，以及全部请求、路由、浏览器和用量冒烟及产物上传步骤均成功。运行时间为 2026-12-16 19:19:33–19:22:59 UTC，完整记录：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49882918899>。
 
 复审提交的完整 CI 记录：`head_sha=2825a4b5081f093ed8bdb35d349b1441ed6889b1`，结论 `success`，运行地址：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49863257026>。CI 格式门禁执行后 `gofmt -l` 输出为空；本地以同一工作流命令复核亦无未格式化文件。
 
@@ -1329,7 +1332,14 @@ bash scripts/smoke-routing-playground.sh
 bash scripts/smoke_ci_route_recovery.sh
 ```
 
-该脚本在 `TMPDIR` 下创建隔离配置，启动真实网关和本地计数上游，通过 HTTP 请求检查路由策略、指定服务商和备用路由，并确认预览没有向上游发送请求；成功时输出路由预览 API 验收通过信息。它复用 `smoke_route_preview.sh`，无需外部模型服务或凭据。
+该脚本在 `TMPDIR` 下创建隔离配置，启动真实网关和本地计数上游，通过 HTTP 请求检查路由策略、指定服务商和备用路由，并确认预览没有向上游发送请求；成功时无需外部模型服务或凭据。最近一次成功结果如下：
+
+```text
+profile_api_preview={"fallback": [{"model": "budget", "provider": "public", "upstream_model": "demo-budget-model"}], "matched_rule": "fast", "profile": "fast", "requested_model": "budget", "selected": {"model": "rapid", "provider": "private", "upstream_model": "demo-fast-model"}}
+provider_api_preview={"fallback": [], "matched_rule": "direct model alias", "requested_model": "budget", "selected": {"model": "budget", "provider": "public", "upstream_model": "demo-budget-model"}}
+upstream_requests=0
+route preview API confirmed profile routing, provider pinning, fallbacks, and zero upstream requests.
+```
 
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 
