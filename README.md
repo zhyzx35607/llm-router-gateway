@@ -213,7 +213,18 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
 
 ### 路由顺序预览
 
-仪表盘首页的“路由预览”面板用于在发送请求前查看实际顺序。输入请求模型后，可选择路由配置并点击“预览路由”；结果会列出选中的服务商、上游模型，以及按实际尝试顺序排列的备用路由。预览只读取当前 YAML/JSON 配置，不会联系任何上游服务商。
+仪表盘首页的“路由预览”面板用于在发送请求前检查路由决策。输入请求模型后，可选择路由配置并点击“预览路由”；结果会显示匹配规则（选择依据）、选中的服务商、模型和上游模型，以及按尝试顺序排列的备用路由。预览只根据当前配置计算路由，不探测上游服务商状态、不联系上游，也不会发送聊天请求。面板中的示例消息仅用于生成 curl；运行复制出的 curl 命令会向聊天接口发送真实请求并联系服务商。
+
+也可以在命令行中预览同一配置：
+
+```sh
+go run ./cmd/llm-router route-preview \
+  --config examples/demo.yaml \
+  --model budget \
+  --profile fast
+```
+
+`--profile` 用于指定已配置的路由策略，`--provider` 可用于固定服务商；省略时按配置和请求模型计算路由。命令只输出路由选择结果，不检查服务商是否在线，也不发起模型请求。
 
 也可以直接调用管理接口（网关默认地址为 `http://127.0.0.1:8080`）：
 
@@ -223,7 +234,7 @@ curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
   -d '{"model":"preferred"}'
 ```
 
-响应中的 `selected` 是首选路由，`fallback` 数组按网关实际尝试顺序返回；每项包含服务商 `provider`、网关别名 `model` 和上游模型 `upstream_model`。需要指定路由策略时，在请求体中加入已配置的 `router_profile` 名称，例如：
+响应中的 `matched_rule` 表示匹配到的规则，`selected` 是首选路由，`fallback` 数组按网关实际尝试顺序返回；每项包含服务商 `provider`、网关别名 `model` 和上游模型 `upstream_model`。需要指定路由策略时，在请求体中加入已配置的 `router_profile` 名称，例如：
 
 ```sh
 curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \

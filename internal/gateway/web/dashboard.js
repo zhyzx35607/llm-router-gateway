@@ -140,12 +140,14 @@ const presetExportButton = document.querySelector('#preset-export');
 const routePreviewForm = document.querySelector('#route-preview-form');
 const routePreviewModel = document.querySelector('#route-preview-model');
 const routePreviewProfile = document.querySelector('#route-preview-profile');
+const routePreviewProvider = document.querySelector('#route-preview-provider');
 const routePreviewMessage = document.querySelector('#route-preview-message');
 const routePreviewStatus = document.querySelector('#route-preview-status');
 const routePreviewResult = document.querySelector('#route-preview-result');
 const routePreviewButton = document.querySelector('#preview-route-button');
 const copyRoutePreviewButton = document.querySelector('#copy-route-preview-request');
 const routePreviewCurl = document.querySelector('#route-preview-curl');
+let routePreviewModels = [];
 const requestCurlForm = document.querySelector('#request-curl-form');
 const requestCurlModel = document.querySelector('#request-curl-model');
 const requestCurlTemperature = document.querySelector('#request-curl-temperature');
@@ -1057,7 +1059,7 @@ function formatElapsed(milliseconds) {
   return elapsed < 1000 ? `${Math.round(elapsed).toLocaleString()} ms` : `${(elapsed / 1000).toFixed(2)} s`;
 }
 
-function curlCommand(request, payloadFile = '') {
+function curlCommand(request, payloadFile = '', provider = '') {
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
   const accept = request.stream ? 'text/event-stream' : 'application/json';
@@ -1069,6 +1071,7 @@ function curlCommand(request, payloadFile = '') {
     `curl ${request.stream ? '-N ' : ''}${quote(endpoint)}`,
     `-H 'Content-Type: application/json'`,
     `-H ${quote(`Accept: ${accept}`)}`,
+    ...(provider ? [`-H ${quote(`X-Router-Provider: ${provider}`)}`] : []),
     bodyArgument,
   ].join(` ${continuation}\n  `);
 }
@@ -1225,10 +1228,24 @@ function currentRoutePreviewRequest() {
 
 function updateRoutePreviewRequest() {
   const request = currentRoutePreviewRequest();
+  updateRoutePreviewProviders();
   copyRoutePreviewButton.disabled = request === null;
   routePreviewCurl.textContent = request
-    ? curlCommand(request)
+    ? curlCommand(request, '', routePreviewProvider.value)
     : '请输入模型和示例消息以生成请求。';
+}
+
+function updateRoutePreviewProviders() {
+  const model = routePreviewModel.value.trim();
+  const previousProvider = routePreviewProvider.value;
+  const providers = [...new Set(routePreviewModels
+    .filter((option) => !model || option.alias === model)
+    .map((option) => option.provider)
+    .filter((provider) => typeof provider === 'string' && provider))];
+  routePreviewProvider.replaceChildren(new Option('按路由配置选择', ''));
+  for (const provider of providers) routePreviewProvider.add(new Option(provider, provider));
+  routePreviewProvider.disabled = !model || providers.length === 0;
+  if (providers.includes(previousProvider)) routePreviewProvider.value = previousProvider;
 }
 
 function setRoutePreviewStatus(message, isError = false) {
@@ -1243,6 +1260,13 @@ function renderRoutePreview(payload) {
   document.querySelector('#route-preview-upstream').textContent = selected.upstream_model
     ? `上游模型：${selected.upstream_model}`
     : '';
+  const reason = typeof payload.reason === 'string'
+    ? payload.reason.trim()
+    : payload.reason && typeof payload.reason === 'object'
+      ? JSON.stringify(payload.reason)
+      : '';
+  document.querySelector('#route-preview-reason').textContent = reason;
+  document.querySelector('#route-preview-reason-wrap').hidden = !reason;
 
   const fallbackList = document.querySelector('#route-preview-fallback');
   fallbackList.replaceChildren();
@@ -1266,9 +1290,11 @@ async function previewRoute(event) {
   routePreviewResult.hidden = true;
   setRoutePreviewStatus('正在检查当前路由配置…');
   try {
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    if (routePreviewProvider.value) headers['X-Router-Provider'] = routePreviewProvider.value;
     const result = await fetch('/dashboard/api/route-preview', {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(request),
     });
     if (!result.ok) throw new Error(await responseError(result, '无法预览路由'));
@@ -1284,7 +1310,7 @@ async function previewRoute(event) {
 async function copyRoutePreviewRequest() {
   const request = currentRoutePreviewRequest();
   if (!request) return;
-  const copied = await copyText(curlCommand(request));
+  const copied = await copyText(curlCommand(request, '', routePreviewProvider.value));
   if (copied) {
     copyRoutePreviewButton.textContent = '已复制';
     window.setTimeout(() => { copyRoutePreviewButton.textContent = '复制 curl 命令'; }, 1400);
@@ -1299,6 +1325,7 @@ async function loadRoutePreviewOptions() {
     if (!result.ok) throw new Error(`Route preview options returned ${result.status}`);
     const payload = await result.json();
     const models = Array.isArray(payload.models) ? payload.models : [];
+    routePreviewModels = models;
     const modelOptions = document.querySelector('#route-preview-models');
     modelOptions.replaceChildren();
     for (const model of models) {
@@ -6583,6 +6610,7 @@ fallbackSaveButton.addEventListener('click', saveModelFallbacks);
 routePreviewForm.addEventListener('submit', previewRoute);
 routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
 routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
+routePreviewProvider.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 requestCurlForm.addEventListener('submit', generateRequestCurlExamples);

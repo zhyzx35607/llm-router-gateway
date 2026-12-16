@@ -1334,6 +1334,26 @@ func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
+	providerName := strings.TrimSpace(r.Header.Get("X-Router-Provider"))
+	if providerName != "" {
+		requestedModel := strings.TrimSpace(input.Model)
+		model, configured := g.modelByProvider[providerName][requestedModel]
+		if !configured {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "所选服务商未配置该模型"})
+			return
+		}
+		writeJSON(w, http.StatusOK, route_preview.Result{
+			RequestedModel: requestedModel,
+			MatchedRule:    "direct model alias",
+			Selected: route_preview.Hop{
+				Provider:      model.Provider.Name,
+				Model:         model.Alias,
+				UpstreamModel: model.Model,
+			},
+			Fallback: []route_preview.Hop{},
+		})
+		return
+	}
 	profileName := strings.TrimSpace(r.Header.Get("X-Router-Profile"))
 	if profileName == "" {
 		profileName = strings.TrimSpace(input.RouterProfile)

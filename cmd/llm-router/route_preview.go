@@ -1,0 +1,335 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/route_preview"
+	routingpolicies "github.com/zhyzx35607/llm-router-gateway/gateway/routing_policies"
+	"gopkg.in/yaml.v3"
+)
+
+type routePreviewConfig struct {
+	RoutingProfiles string `yaml:"routing_profiles"`
+	ModelFallbacks  string `yaml:"model_fallbacks"`
+	Providers       []struct {
+		Name   string `yaml:"name"`
+		Models []struct {
+			Alias          string   `yaml:"alias"`
+			Model          string   `yaml:"model"`
+			FallbackModels []string `yaml:"fallback_models"`
+		} `yaml:"models"`
+	} `yaml:"providers"`
+}
+
+type routePreviewFallbackFile struct {
+	Models []routePreviewFallback `json:"models"`
+}
+
+type routePreviewFallback struct {
+	Alias          string   `json:"alias"`
+	Provider       string   `json:"provider"`
+	FallbackModels []string `json:"fallback_models"`
+}
+
+func runRoutePreview(args []string, output io.Writer) error {
+	flags := flag.NewFlagSet("route-preview", flag.ContinueOnError)
+	flags.SetOutput(output)
+	configPath := flags.String("config", "", "网关 YAML 配置文件")
+	modelAlias := flags.String("model", "", "请求中的模型别名")
+	profileName := flags.String("profile", "", "可选的路由策略名称")
+	providerName := flags.String("provider", "", "可选的固定服务商名称")
+	flags.Usage = func() {
+		fmt.Fprintln(output, "用法：llm-router route-preview --config 配置文件 --model 模型别名 [--profile 名称] [--provider 名称]")
+		fmt.Fprintln(output, "只读计算配置中的选中路由与备用顺序，不联系服务商。")
+		printFlagDefaults(flags)
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("route-preview 命令不接受位置参数")
+	}
+	if strings.TrimSpace(*configPath) == "" || strings.TrimSpace(*modelAlias) == "" {
+		return errors.New("route-preview 命令需要 --config 和 --model 参数")
+	}
+
+	config, err := readRoutePreviewConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	profiles, err := readRoutePreviewProfiles(*configPath, config.RoutingProfiles)
+	if err != nil {
+		return err
+	}
+	providers, err := buildRoutePreviewProviders(config)
+	if err != nil {
+		return err
+	}
+
+	var result route_preview.Result
+	if strings.TrimSpace(*providerName) != "" {
+		selected, err := pinnedRoutePreviewHop(providers, *providerName, *modelAlias)
+		if err != nil {
+			return err
+		}
+		result = route_preview.Result{
+			RequestedModel: strings.TrimSpace(*modelAlias),
+			MatchedRule:    "direct model alias",
+			Selected:       selected,
+			Fallback:       []route_preview.Hop{},
+		}
+	} else {
+		result, err = route_preview.Evaluate(*profileName, *modelAlias, profiles, providers)
+		if err != nil {
+			return err
+		}
+		fallbacks, err := readRoutePreviewFallbacks(*configPath, config.ModelFallbacks, config)
+		if err != nil {
+			return err
+		}
+		configured := fallbacks[routePreviewKey(result.Selected.Provider, result.Selected.Model)]
+		result.Fallback = mergeRoutePreviewFallbacks(result.Selected, configured, result.Fallback, providers)
+	}
+
+	return writeRoutePreview(output, result, profiles, *providerName)
+}
+
+func readRoutePreviewConfig(path string) (routePreviewConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return routePreviewConfig{}, fmt.Errorf("读取配置文件：%w", err)
+	}
+	var config routePreviewConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return routePreviewConfig{}, fmt.Errorf("解析配置文件：%w", err)
+	}
+	if len(config.Providers) == 0 {
+		return routePreviewConfig{}, errors.New("配置文件未定义服务商")
+	}
+	return config, nil
+}
+
+func readRoutePreviewProfiles(configPath, profilesPath string) ([]routingpolicies.Profile, error) {
+	if strings.TrimSpace(profilesPath) == "" {
+		return nil, nil
+	}
+	resolved := resolveRoutePreviewPath(configPath, profilesPath)
+	file, err := os.Open(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("读取路由策略：%w", err)
+	}
+	profiles, readErr := routingpolicies.Load(file)
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("关闭路由策略文件：%w", closeErr)
+	}
+	return profiles, nil
+}
+
+func buildRoutePreviewProviders(config routePreviewConfig) ([]route_preview.Provider, error) {
+	providers := make([]route_preview.Provider, 0, len(config.Providers))
+	seenProviders := make(map[string]bool, len(config.Providers))
+	for providerIndex, configured := range config.Providers {
+		name := strings.TrimSpace(configured.Name)
+		if name == "" || name != configured.Name {
+			return nil, fmt.Errorf("第 %d 个服务商必须配置无首尾空格的名称", providerIndex+1)
+		}
+		providerKey := strings.ToLower(name)
+		if seenProviders[providerKey] {
+			return nil, fmt.Errorf("服务商 %q 重复配置", name)
+		}
+		seenProviders[providerKey] = true
+		if len(configured.Models) == 0 {
+			return nil, fmt.Errorf("服务商 %q 未配置模型", name)
+		}
+		provider := route_preview.Provider{Name: name, Models: make([]route_preview.Model, 0, len(configured.Models))}
+		seenAliases := make(map[string]bool, len(configured.Models))
+		for _, model := range configured.Models {
+			alias := strings.TrimSpace(model.Alias)
+			upstream := strings.TrimSpace(model.Model)
+			if alias == "" || alias != model.Alias || upstream == "" {
+				return nil, fmt.Errorf("服务商 %q 的模型必须配置无首尾空格的 alias 和 model", name)
+			}
+			aliasKey := strings.ToLower(alias)
+			if seenAliases[aliasKey] {
+				return nil, fmt.Errorf("服务商 %q 重复配置模型别名 %q", name, alias)
+			}
+			seenAliases[aliasKey] = true
+			provider.Models = append(provider.Models, route_preview.Model{Alias: alias, UpstreamModel: model.Model})
+		}
+		providers = append(providers, provider)
+	}
+	return providers, nil
+}
+
+func pinnedRoutePreviewHop(providers []route_preview.Provider, providerName, modelAlias string) (route_preview.Hop, error) {
+	providerName = strings.TrimSpace(providerName)
+	modelAlias = strings.TrimSpace(modelAlias)
+	for _, provider := range providers {
+		if provider.Name != providerName {
+			continue
+		}
+		for _, model := range provider.Models {
+			if model.Alias == modelAlias {
+				return route_preview.Hop{Provider: provider.Name, Model: model.Alias, UpstreamModel: model.UpstreamModel}, nil
+			}
+		}
+		return route_preview.Hop{}, fmt.Errorf("服务商 %q 未配置模型别名 %q", providerName, modelAlias)
+	}
+	return route_preview.Hop{}, fmt.Errorf("配置中不存在服务商 %q", providerName)
+}
+
+func readRoutePreviewFallbacks(configPath, configuredPath string, config routePreviewConfig) (map[string][]string, error) {
+	fallbacks := make(map[string][]string)
+	aliasProviders := make(map[string][]string)
+	for _, provider := range config.Providers {
+		for _, model := range provider.Models {
+			key := routePreviewKey(provider.Name, model.Alias)
+			fallbacks[key] = append([]string(nil), model.FallbackModels...)
+			aliasKey := strings.ToLower(strings.TrimSpace(model.Alias))
+			aliasProviders[aliasKey] = append(aliasProviders[aliasKey], provider.Name)
+		}
+	}
+
+	fallbackPath := configuredPath
+	if strings.TrimSpace(fallbackPath) == "" {
+		fallbackPath = "model-fallbacks.json"
+	}
+	data, err := os.ReadFile(resolveRoutePreviewPath(configPath, fallbackPath))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("读取模型备用配置：%w", err)
+	}
+	if err == nil {
+		var file routePreviewFallbackFile
+		if err := json.Unmarshal(data, &file); err != nil {
+			return nil, fmt.Errorf("解析模型备用配置：%w", err)
+		}
+		for _, override := range file.Models {
+			key := routePreviewKey(override.Provider, override.Alias)
+			if _, exists := fallbacks[key]; !exists {
+				return nil, fmt.Errorf("备用配置引用了未配置的模型 %q/%q", override.Provider, override.Alias)
+			}
+			fallbacks[key] = append([]string(nil), override.FallbackModels...)
+		}
+	}
+
+	for key, aliases := range fallbacks {
+		seen := make(map[string]bool, len(aliases))
+		for _, alias := range aliases {
+			trimmed := strings.TrimSpace(alias)
+			aliasKey := strings.ToLower(trimmed)
+			if trimmed == "" || seen[aliasKey] {
+				return nil, fmt.Errorf("模型 %q 配置了空或重复的备用别名 %q", key, alias)
+			}
+			seen[aliasKey] = true
+			providers := aliasProviders[aliasKey]
+			if len(providers) == 0 {
+				return nil, fmt.Errorf("备用模型别名 %q 未配置", alias)
+			}
+			if len(providers) > 1 {
+				return nil, fmt.Errorf("备用模型别名 %q 在多个服务商中重复，无法确定路由", alias)
+			}
+			parts := strings.SplitN(key, "\x00", 2)
+			if len(parts) == 2 && providers[0] == parts[0] && aliasKey == parts[1] {
+				return nil, fmt.Errorf("模型 %q 不能备用到自身", alias)
+			}
+		}
+	}
+	return fallbacks, nil
+}
+
+func mergeRoutePreviewFallbacks(selected route_preview.Hop, configuredAliases []string, policyFallbacks []route_preview.Hop, providers []route_preview.Provider) []route_preview.Hop {
+	fallbacks := make([]route_preview.Hop, 0, len(configuredAliases)+len(policyFallbacks))
+	seen := map[string]bool{routePreviewKey(selected.Provider, selected.Model): true}
+	for _, alias := range configuredAliases {
+		for _, provider := range providers {
+			for _, model := range provider.Models {
+				if strings.EqualFold(model.Alias, alias) {
+					key := routePreviewKey(provider.Name, model.Alias)
+					if !seen[key] {
+						seen[key] = true
+						fallbacks = append(fallbacks, route_preview.Hop{Provider: provider.Name, Model: model.Alias, UpstreamModel: model.UpstreamModel})
+					}
+				}
+			}
+		}
+	}
+	for _, hop := range policyFallbacks {
+		key := routePreviewKey(hop.Provider, hop.Model)
+		if !seen[key] {
+			seen[key] = true
+			fallbacks = append(fallbacks, hop)
+		}
+	}
+	return fallbacks
+}
+
+func writeRoutePreview(output io.Writer, result route_preview.Result, profiles []routingpolicies.Profile, providerPin string) error {
+	fmt.Fprintf(output, "请求模型：%s\n", result.RequestedModel)
+	if result.Profile != "" {
+		fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
+	}
+	fmt.Fprintf(output, "匹配规则：%s\n", routePreviewMatchedRule(result.MatchedRule))
+	fmt.Fprintf(output, "选中路由：服务商 %s，模型 %s（上游模型 %s）\n", result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
+	fmt.Fprintln(output, "候选路由（按尝试顺序）：")
+	fmt.Fprintf(output, "  1. 【选中】服务商 %s，模型 %s（上游模型 %s）\n", result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
+	for index, hop := range result.Fallback {
+		fmt.Fprintf(output, "  %d. 备用：服务商 %s，模型 %s（上游模型 %s）\n", index+2, hop.Provider, hop.Model, hop.UpstreamModel)
+	}
+	fmt.Fprintf(output, "选择原因：%s\n", routePreviewReason(result, profiles, providerPin))
+	return nil
+}
+
+func routePreviewMatchedRule(rule string) string {
+	if rule == "direct model alias" {
+		return "直接匹配模型别名"
+	}
+	return fmt.Sprintf("路由策略 %q", rule)
+}
+
+func routePreviewReason(result route_preview.Result, profiles []routingpolicies.Profile, providerPin string) string {
+	if strings.TrimSpace(providerPin) != "" {
+		return fmt.Sprintf("按 --provider 固定到服务商 %q，并验证该服务商配置了请求模型别名。", result.Selected.Provider)
+	}
+	if result.Profile == "" {
+		return fmt.Sprintf("未指定路由策略；请求模型别名由配置中的服务商 %q 直接匹配。", result.Selected.Provider)
+	}
+	for _, profile := range profiles {
+		if !strings.EqualFold(profile.Name, result.Profile) {
+			continue
+		}
+		for index, alias := range profile.ModelPriorities {
+			if alias == result.Selected.Model {
+				return fmt.Sprintf("命中路由策略 %q；选中模型 %q 位于优先级第 %d 位。", profile.Name, result.Selected.Model, index+1)
+			}
+		}
+		if len(profile.ModelPriorities) == 0 {
+			return fmt.Sprintf("命中路由策略 %q；策略未设置模型优先级，因此使用请求别名匹配可用服务商。", profile.Name)
+		}
+	}
+	return fmt.Sprintf("命中路由策略 %q，并选择了首个可用路由。", result.Profile)
+}
+
+func resolveRoutePreviewPath(configPath, configuredPath string) string {
+	if filepath.IsAbs(configuredPath) {
+		return configuredPath
+	}
+	return filepath.Join(filepath.Dir(configPath), configuredPath)
+}
+
+func routePreviewKey(provider, alias string) string {
+	return strings.ToLower(strings.TrimSpace(provider)) + "\x00" + strings.ToLower(strings.TrimSpace(alias))
+}
