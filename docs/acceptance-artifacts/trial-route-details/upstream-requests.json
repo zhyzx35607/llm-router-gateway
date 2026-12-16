@@ -1,0 +1,57 @@
+[
+  {
+    "receive_sequence": 1,
+    "scenario": "direct",
+    "upstream": "primary-provider",
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "upstream_model": "primary-upstream-model",
+    "status_code": 200,
+    "authentication_matched": true,
+    "handling_duration_ms": 89
+  },
+  {
+    "receive_sequence": 2,
+    "scenario": "fallback",
+    "upstream": "primary-provider",
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "upstream_model": "primary-upstream-model",
+    "status_code": 503,
+    "authentication_matched": true,
+    "handling_duration_ms": 100
+  },
+  {
+    "receive_sequence": 3,
+    "scenario": "fallback",
+    "upstream": "backup-provider",
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "upstream_model": "backup-upstream-model",
+    "status_code": 200,
+    "authentication_matched": true,
+    "handling_duration_ms": 116
+  },
+  {
+    "receive_sequence": 4,
+    "scenario": "all-fail",
+    "upstream": "primary-provider",
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "upstream_model": "primary-upstream-model",
+    "status_code": 503,
+    "authentication_matched": true,
+    "handling_duration_ms": 75
+  },
+  {
+    "receive_sequence": 5,
+    "scenario": "all-fail",
+    "upstream": "backup-provider",
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "upstream_model": "backup-upstream-model",
+    "status_code": 429,
+    "authentication_matched": true,
+    "handling_duration_ms": 115
+  }
+]
