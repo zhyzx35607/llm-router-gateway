@@ -503,7 +503,9 @@ def main():
         if page is not None:
             try:
                 if not page.is_closed():
-                    page.screenshot(path=str(output_dir / "connection-check.png"), full_page=True)
+                    page.locator("#connection-check").screenshot(
+                        path=str(output_dir / "connection-check.png")
+                    )
             except Exception as error:
                 cleanup_errors.append(f"Could not capture browser screenshot: {error}")
         for key in ("browser", "playwright"):

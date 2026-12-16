@@ -382,18 +382,12 @@ def launch_browser(context, gateway_url, provider_url):
         arg=[IMPORT_MODEL, SEND_MODEL],
         timeout=15000,
     )
-    page.wait_for_function(
-        "document.querySelector('#health-last-checked').textContent !== '上次检查：从未'",
-        timeout=15000,
-    )
     startup_upstream = read_provider_history(context)
     context["provider_history_baseline"] = startup_upstream
     verify(
         context,
-        "浏览器初始化仅触发一次上游模型探测",
-        len(startup_upstream) == 1
-        and startup_upstream[0].get("method") == "GET"
-        and startup_upstream[0].get("path") == "/v1/models",
+        "浏览器初始化未探测上游",
+        not startup_upstream,
         json.dumps(startup_upstream, ensure_ascii=False),
     )
     gateway_target = page.locator("#gateway-target").inner_text().strip()

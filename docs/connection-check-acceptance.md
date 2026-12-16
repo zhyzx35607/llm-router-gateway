@@ -27,7 +27,7 @@ bash scripts/smoke_connection_check.sh
 
 冒烟脚本需要 Go、Python 3、Python Playwright 及可启动的 Chromium。它不会安装或下载浏览器；浏览器不可用时脚本将失败，不把浏览器验收静默记为通过。脚本会校验页面没有 `console.error`、未捕获页面异常或非预期 HTTP 5xx，并保存仪表盘截图。运行时间约为 65 秒以上。
 
-脚本将临时配置、脱敏日志、请求记录、`validation.json`、退出码和 `connection-check.png` 写入 `$TMPDIR` 下新建的目录（可设置 `CONNECTION_CHECK_ARTIFACT_DIR` 覆盖）。成功产物用于确认模拟场景，不应作为真实上游验收结果。失败时查看 `failure.log` 和 `validation.json`，分享前仍需人工检查截图与日志。
+脚本将临时配置、脱敏日志、请求记录、`validation.json`、退出码和连接自检面板截图 `connection-check.png` 写入 `$TMPDIR` 下新建的目录（可设置 `CONNECTION_CHECK_ARTIFACT_DIR` 覆盖）。成功产物用于确认模拟场景，不应作为真实上游验收结果。失败时查看 `failure.log` 和 `validation.json`，分享前仍需人工检查截图与日志。
 
 ## 故障恢复
 
