@@ -34,9 +34,7 @@ UPSTREAM_B = "smoke-b-upstream"
 MODEL_ID_A = f"{PROVIDER_A}/{ALIAS_A}"
 MODEL_ID_B = f"{PROVIDER_B}/{ALIAS_B}"
 RUN_PATH = "/dashboard/api/model-compare/run"
-# Leave enough time to observe the independent pending card after model A finishes,
-# while keeping the deliberate timeout fixture comfortably beyond this deadline.
-TIMEOUT_MS = 3000
+TIMEOUT_MS = 10000
 
 
 def repository_root() -> Path:
@@ -176,26 +174,25 @@ def make_provider(
                 history.append(entry)
             with mode_lock:
                 current_mode = mode.get("value", "success") if provider_name == PROVIDER_B else "success"
+                release = mode["release"]
 
             if self.path != "/v1/chat/completions":
                 self._respond(404, {"error": "not found"})
                 return
 
+            if provider_name == PROVIDER_B and current_mode != "timeout" and not release.wait(TIMEOUT_MS / 1000):
+                self._respond(500, {"error": "等待状态验收未完成"})
+                return
+
             if provider_name == PROVIDER_B and current_mode == "rate_limit":
-                time.sleep(2.2)
                 self._respond(429, {"error": {"message": "本地限流夹具返回 HTTP 429", "type": "rate_limit_error"}})
                 return
 
             if provider_name == PROVIDER_B and current_mode == "timeout":
-                # This is a real stalled upstream request. The gateway deadline
-                # expires before this fixture tries to send an otherwise valid success.
-                time.sleep(4.5)
+                time.sleep(TIMEOUT_MS / 1000 + 1.5)
 
-            delay = 2.2 if provider_name == PROVIDER_B else 0.18
-            if provider_name == PROVIDER_B and current_mode == "timeout":
-                delay = 0
-            if delay:
-                time.sleep(delay)
+            if provider_name == PROVIDER_A:
+                time.sleep(0.18)
 
             actual_model = f"{upstream_model}-actual"
             self._respond(200, {
@@ -345,6 +342,7 @@ def run_scenario(
 ) -> None:
     with mode_lock:
         mode["value"] = scenario
+        mode["release"] = threading.Event()
     with provider_lock:
         provider_start = len(provider_history)
     api_start = len(api_calls)
@@ -384,6 +382,8 @@ def run_scenario(
     verify(context, f"{scenario} 成功侧回答与上游固定响应一致", card_response(page, MODEL_ID_A) == ANSWER_A, card_response(page, MODEL_ID_A))
     verify(context, f"{scenario} 慢侧仍显示独立等待状态", "请求中" in card_b.locator(".compare-result-status").inner_text(), card_b.inner_text())
     safe_screenshot(page, context["artifact_dir"] / f"{scenario}-等待中.png", context)
+    with mode_lock:
+        mode["release"].set()
 
     if scenario == "success":
         wait_for_card_text(page, MODEL_ID_B, ANSWER_B, timeout=6)
@@ -395,7 +395,7 @@ def run_scenario(
         verify(context, "429 场景保留成功侧回答", card_response(page, MODEL_ID_A) == ANSWER_A, card_response(page, MODEL_ID_A))
         verify(context, "429 场景不伪装成回答", card_response(page, MODEL_ID_B) != ANSWER_B, card_response(page, MODEL_ID_B))
     elif scenario == "timeout":
-        wait_for_card_text(page, MODEL_ID_B, "请求超时（HTTP 504）", timeout=6)
+        wait_for_card_text(page, MODEL_ID_B, "请求超时（HTTP 504）", timeout=TIMEOUT_MS / 1000 + 3)
         verify(context, "真实超时场景失败卡片明确标注超时", "超时" in card_b.locator(".compare-result-status").inner_text(), card_b.inner_text())
         verify(context, "超时场景保留成功侧回答", card_response(page, MODEL_ID_A) == ANSWER_A, card_response(page, MODEL_ID_A))
     else:
@@ -423,7 +423,7 @@ def run_scenario(
     else:
         timeout_calls = [entry for entry in calls if entry["provider"] == PROVIDER_B]
         verify(context, "超时场景保留正确错误码与失败说明", results_by_model[MODEL_ID_B]["status_code"] == 504 and "请求超时（HTTP 504）" in card_b.locator(".compare-result-error").inner_text() and "504" in card_b.inner_text(), card_b.inner_text())
-        verify(context, "超时确由真实上游等待触发网关 deadline", len(timeout_calls) == 1 and results_by_model[MODEL_ID_B]["status_code"] == 504 and results_by_model[MODEL_ID_B]["latency_ms"] >= TIMEOUT_MS - 150 and timeout_calls[0]["request"].get("model") == UPSTREAM_B, json.dumps({"upstream_wait_seconds": 2.2, "gateway_deadline_ms": TIMEOUT_MS, "result": results_by_model.get(MODEL_ID_B), "upstream": timeout_calls}, ensure_ascii=False))
+        verify(context, "超时确由真实上游等待触发网关 deadline", len(timeout_calls) == 1 and results_by_model[MODEL_ID_B]["status_code"] == 504 and results_by_model[MODEL_ID_B]["latency_ms"] >= TIMEOUT_MS - 150 and timeout_calls[0]["request"].get("model") == UPSTREAM_B, json.dumps({"upstream_wait_seconds": TIMEOUT_MS / 1000 + 1.5, "gateway_deadline_ms": TIMEOUT_MS, "result": results_by_model.get(MODEL_ID_B), "upstream": timeout_calls}, ensure_ascii=False))
 
     safe_screenshot(page, context["artifact_dir"] / f"{scenario}-结果.png", context)
     context["scenarios"].append({
@@ -471,7 +471,7 @@ def main() -> int:
         key_a, key_b = context["secrets"]
         provider_history: list[dict] = []
         provider_lock = threading.Lock()
-        mode = {"value": "success"}
+        mode = {"value": "success", "release": threading.Event()}
         mode_lock = threading.Lock()
         provider_a = make_provider(PROVIDER_A, UPSTREAM_A, key_a, ANSWER_A, provider_history, provider_lock, mode, mode_lock)
         provider_b = make_provider(PROVIDER_B, UPSTREAM_B, key_b, ANSWER_B, provider_history, provider_lock, mode, mode_lock)

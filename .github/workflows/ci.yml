@@ -50,6 +50,7 @@ jobs:
       - run: bash scripts/smoke-provider-latency.sh
       - run: bash scripts/smoke_provider_performance_view.sh
       - run: bash scripts/smoke-request-preview.sh
+      - run: bash scripts/smoke_ci_route_recovery.sh
       - run: bash scripts/smoke-request-templates.sh
       - name: Smoke test request examples
         run: |
