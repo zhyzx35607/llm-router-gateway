@@ -1313,6 +1313,14 @@ bash scripts/smoke-routing-playground.sh
 
 `smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
+本地验证路由预览时，可运行：
+
+```sh
+bash scripts/smoke_ci_route_recovery.sh
+```
+
+该脚本在 `TMPDIR` 下创建隔离配置，启动真实网关和本地计数上游，通过 HTTP 请求检查路由策略、指定服务商和备用路由，并确认预览没有向上游发送请求；成功时输出路由预览 API 验收通过信息。它复用 `smoke_route_preview.sh`，无需外部模型服务或凭据。
+
 `smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
 
 ```sh
