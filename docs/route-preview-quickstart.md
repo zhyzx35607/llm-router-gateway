@@ -1,31 +1,38 @@
-# Route preview quickstart
+# 路由预览快速开始
 
-The gateway can evaluate a request against its configured routing profiles before sending traffic to a provider. The sample setup uses two local demo providers and the `cheap` and `fast` profiles in `examples/profiles.json`.
+网关可以在发送请求前，根据已配置的路由策略计算请求将使用的路由。示例配置使用两个本地演示服务商，以及 `examples/profiles.json` 中的 `cheap` 和 `fast` 策略。
 
-Run the CLI preview:
+## 使用命令行
+
+运行路由预览命令：
 
 ```sh
-go run ./cmd/gateway route-preview \
+go run ./cmd/llm-router route-preview \
   --config examples/demo.yaml \
   --model budget \
-  --profile fast \
-  --message 'Explain a rainbow in one sentence.'
+  --profile fast
 ```
 
-The `fast` profile selects provider `private`, alias `rapid`, and upstream model `demo-fast-model`. Its fallback path is provider `public`, alias `budget`, upstream model `demo-budget-model`.
+`fast` 策略会选择服务商 `private`、别名 `rapid` 和上游模型 `demo-fast-model`；备用路由按顺序为服务商 `public`、别名 `budget` 和上游模型 `demo-budget-model`。结果会显示匹配规则作为选择依据，以及首选路由和有序备用路由。可用 `--provider` 固定服务商；省略 `--profile` 时则不指定路由策略。
 
-To inspect the same decision in the dashboard, start the gateway with the sample configuration:
+预览只根据配置计算路由，不探测服务商是否在线或可用，不联系上游，也不发送模型请求。
+
+## 使用仪表盘
+
+使用示例配置启动网关：
 
 ```sh
 go run ./cmd/llm-router --config examples/demo.yaml
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/), enter `budget`, choose `fast`, and enter a representative message. The preview shows the matched profile and ordered fallback path. **Copy request** copies a curl request in the format accepted by `POST /v1/chat/completions`:
+打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，输入 `budget`，选择 `fast`，再输入一条示例消息并点击“预览路由”。预览会显示匹配规则、选中的路由和备用路由顺序。示例消息只用于生成请求命令，不会随预览发送。
+
+点击“复制 curl”只会复制命令；在终端执行后，命令会向 `POST /v1/chat/completions` 发起真实请求并联系配置的服务商，可能产生费用或其他上游副作用：
 
 ```sh
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"budget","router_profile":"fast","messages":[{"role":"user","content":"Explain a rainbow in one sentence."}]}'
+  -d '{"model":"budget","router_profile":"fast","messages":[{"role":"user","content":"用一句话解释彩虹。"}]}'
 ```
 
-The sample configuration is in `examples/demo.yaml`, which loads `examples/profiles.json` through its `routing_profiles` setting. The provider URLs point to the local demo services used by `scripts/smoke-routing.sh`.
+示例配置位于 `examples/demo.yaml`，通过 `routing_profiles` 加载 `examples/profiles.json`。其中的服务商地址指向 `scripts/smoke-routing.sh` 使用的本地演示服务。

@@ -921,7 +921,7 @@
           <div>
             <p class="eyebrow">发送前检查</p>
             <h2>路由预览</h2>
-            <p class="route-preview-intro">查看选中的服务商和备用路由顺序，不会实际联系服务商。</p>
+            <p class="route-preview-intro">预览只根据模型和路由配置选择路由，不会联系服务商。示例消息仅用于生成 curl；运行复制的 curl 会实际发起请求并联系服务商。</p>
           </div>
         </div>
         <form id="route-preview-form" class="route-preview-form">
@@ -937,8 +937,14 @@
                 <option value="">直接选择模型</option>
               </select>
             </div>
+            <div>
+              <label class="field-label" for="route-preview-provider">固定服务商（可选）</label>
+              <select id="route-preview-provider" name="provider" disabled>
+                <option value="">按路由配置选择</option>
+              </select>
+            </div>
           </div>
-          <label class="field-label route-preview-message-label" for="route-preview-message">示例消息</label>
+          <label class="field-label route-preview-message-label" for="route-preview-message">示例消息（仅用于生成 curl）</label>
           <textarea id="route-preview-message" name="message" rows="3" required>你好！</textarea>
           <div class="route-preview-actions">
             <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">预览使用当前的路由配置。</span>
@@ -959,6 +965,10 @@
               <strong id="route-preview-selected">—</strong>
               <span id="route-preview-upstream" class="route-preview-upstream"></span>
             </div>
+          </div>
+          <div id="route-preview-reason-wrap" class="route-preview-reason-wrap" hidden>
+            <span class="route-preview-label">选择原因</span>
+            <p id="route-preview-reason" class="route-preview-reason"></p>
           </div>
           <div class="route-preview-fallback-wrap">
             <span class="route-preview-label">备用路由顺序</span>
