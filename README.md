@@ -259,6 +259,27 @@ go run ./cmd/llm-router route-preview \
 [3] 模型 "not-configured"：未匹配（[unknown_model] 未找到模型别名 "not-configured"。）
 ```
 
+#### 路由策略对照
+
+在仪表盘首页的“路由预览”面板中提交请求信息并使用策略对照，可查看同一请求在各路由策略下的预览结果。单个策略没有匹配路由时，结果会标明“未匹配”并说明原因；配置中没有可比较的路由策略时，会提示没有可比较的策略。
+
+命令行可对输入文件中的请求启用策略对照：
+
+```sh
+llm-router route-preview \
+  --config examples/demo.yaml \
+  --input-file examples/route-preview.json \
+  --compare-profiles
+```
+
+从源码运行时，可将 `llm-router` 替换为 `go run ./cmd/llm-router`。`--compare-profiles` 用于按配置中的路由策略比较输入请求；未匹配和没有可比较策略会分别给出提示。该预览只根据配置计算路由，不会发送聊天请求。
+
+可运行本地冒烟脚本检查此流程：
+
+```sh
+bash scripts/smoke_route_policy_compare.sh
+```
+
 也可以直接调用管理接口（网关默认地址为 `http://127.0.0.1:8080`）：
 
 ```sh

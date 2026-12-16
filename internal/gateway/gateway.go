@@ -1298,6 +1298,54 @@ func (g *Gateway) handleProviderLatencyRun(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
+type routePreviewComparisonResult struct {
+	RequestedModel  string                         `json:"requested_model"`
+	Profile         string                         `json:"profile,omitempty"`
+	Matched         bool                           `json:"matched"`
+	MatchedRule     string                         `json:"matched_rule,omitempty"`
+	Reason          string                         `json:"reason,omitempty"`
+	Selected        *route_preview.Hop             `json:"selected,omitempty"`
+	Fallback        []route_preview.Hop            `json:"fallback"`
+	UnmatchedReason *route_preview.UnmatchedReason `json:"unmatched_reason,omitempty"`
+}
+
+type routePreviewModelComparison struct {
+	RequestedModel string                         `json:"requested_model"`
+	Comparisons    []routePreviewComparisonResult `json:"comparisons"`
+}
+
+func comparisonResultForRoutePreview(result route_preview.Result) routePreviewComparisonResult {
+	comparison := routePreviewComparisonResult{
+		RequestedModel:  result.RequestedModel,
+		Profile:         result.Profile,
+		Matched:         result.Matched,
+		MatchedRule:     result.MatchedRule,
+		Reason:          result.Reason,
+		Fallback:        result.Fallback,
+		UnmatchedReason: result.UnmatchedReason,
+	}
+	if result.Matched {
+		comparison.Selected = &result.Selected
+	}
+	return comparison
+}
+
+func (g *Gateway) compareRoutePreviewProfiles(requestedModel string) ([]routePreviewComparisonResult, error) {
+	comparisons := make([]routePreviewComparisonResult, 0, len(g.routingProfiles))
+	for _, profile := range g.routingProfiles {
+		result := route_preview.Explain(profile.Name, requestedModel, g.routingProfiles, g.previewProviders)
+		if result.Matched {
+			var err error
+			result, err = g.addConfiguredPreviewFallbacks(result)
+			if err != nil {
+				return nil, err
+			}
+		}
+		comparisons = append(comparisons, comparisonResultForRoutePreview(result))
+	}
+	return comparisons, nil
+}
+
 func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		type modelOption struct {
@@ -1327,11 +1375,61 @@ func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	var input struct {
-		Model         string `json:"model"`
-		RouterProfile string `json:"router_profile"`
+		Model           string   `json:"model"`
+		Models          []string `json:"models"`
+		RouterProfile   string   `json:"router_profile"`
+		CompareProfiles bool     `json:"compare_profiles"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if input.CompareProfiles {
+		if len(input.Models) > 0 && strings.TrimSpace(input.Model) != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide either model or models, not both"})
+			return
+		}
+		if len(input.Models) > 0 {
+			modelComparisons := make([]routePreviewModelComparison, 0, len(input.Models))
+			for _, model := range input.Models {
+				comparisons, err := g.compareRoutePreviewProfiles(model)
+				if err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				modelComparisons = append(modelComparisons, routePreviewModelComparison{
+					RequestedModel: strings.TrimSpace(model),
+					Comparisons:    comparisons,
+				})
+			}
+			response := map[string]any{"model_comparisons": modelComparisons}
+			if len(g.routingProfiles) == 0 {
+				response["message"] = "尚未配置路由策略，无法进行比较。"
+			}
+			writeJSON(w, http.StatusOK, response)
+			return
+		}
+		comparisons, err := g.compareRoutePreviewProfiles(input.Model)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if len(g.routingProfiles) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"requested_model": strings.TrimSpace(input.Model),
+				"message":         "尚未配置路由策略，无法进行比较。",
+				"comparisons":     comparisons,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"requested_model": strings.TrimSpace(input.Model),
+			"comparisons":     comparisons,
+		})
+		return
+	}
+	if len(input.Models) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "models requires compare_profiles"})
 		return
 	}
 	providerName := strings.TrimSpace(r.Header.Get("X-Router-Provider"))

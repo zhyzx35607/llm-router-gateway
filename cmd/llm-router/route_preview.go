@@ -52,8 +52,9 @@ func runRoutePreview(args []string, output io.Writer) error {
 	inputFile := flags.String("input-file", "", "包含多条请求的 JSON 文件")
 	profileName := flags.String("profile", "", "可选的路由策略名称")
 	providerName := flags.String("provider", "", "可选的固定服务商名称")
+	compareProfiles := flags.Bool("compare-profiles", false, "对比所有已配置路由策略（不使用 --profile 或 --provider）")
 	flags.Usage = func() {
-		fmt.Fprintln(output, "用法：llm-router route-preview --config 配置文件 (--model 模型别名 | --input-file 请求.json) [--profile 名称] [--provider 名称]")
+		fmt.Fprintln(output, "用法：llm-router route-preview --config 配置文件 (--model 模型别名 | --input-file 请求.json) [--profile 名称] [--provider 名称] [--compare-profiles]")
 		fmt.Fprintln(output, "只读计算配置中的路由结果，不联系服务商；--input-file 可一次预览多条请求。")
 		printFlagDefaults(flags)
 	}
@@ -87,6 +88,26 @@ func runRoutePreview(args []string, output io.Writer) error {
 	providers, err := buildRoutePreviewProviders(config)
 	if err != nil {
 		return err
+	}
+
+	if *compareProfiles {
+		var requests []routeMatrixRequest
+		if strings.TrimSpace(*inputFile) != "" {
+			requests, err = readRouteMatrixRequests(*inputFile)
+			if err != nil {
+				return err
+			}
+		} else {
+			requests = []routeMatrixRequest{{Model: *modelAlias}}
+		}
+		if len(profiles) == 0 {
+			return writeRouteProfileComparisonWithoutProfiles(output, len(requests))
+		}
+		fallbacks, err := readRoutePreviewFallbacks(*configPath, config.ModelFallbacks, config)
+		if err != nil {
+			return err
+		}
+		return writeRouteProfileComparison(output, requests, profiles, providers, fallbacks)
 	}
 
 	if strings.TrimSpace(*inputFile) != "" {
@@ -220,6 +241,48 @@ func writeRouteMatrixPreview(output io.Writer, requests []routeMatrixRequest, de
 			fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
 		}
 		writeRoutePreviewExplanation(output, result, profiles, provider)
+	}
+	return nil
+}
+
+func writeRouteProfileComparisonWithoutProfiles(output io.Writer, requestCount int) error {
+	fmt.Fprintf(output, "策略对比：共 %d 条请求；未配置路由策略，无法进行策略对比（只读，不调用上游）。\n", requestCount)
+	return nil
+}
+
+func writeRouteProfileComparison(output io.Writer, requests []routeMatrixRequest, profiles []routingpolicies.Profile, providers []route_preview.Provider, fallbacks map[string][]string) error {
+	fmt.Fprintf(output, "策略对比：共 %d 条请求，对比 %d 个路由策略（只读，不调用上游）\n", len(requests), len(profiles))
+	for index, request := range requests {
+		if len(requests) == 1 {
+			fmt.Fprintf(output, "模型 %q：\n", request.Model)
+		} else {
+			fmt.Fprintf(output, "[%d] 模型 %q：\n", index+1, request.Model)
+		}
+		for _, profile := range profiles {
+			result := route_preview.Explain(profile.Name, request.Model, profiles, providers)
+			if !result.Matched {
+				if result.UnmatchedReason == nil {
+					fmt.Fprintf(output, "  策略 %q：未匹配\n", profile.Name)
+				} else {
+					fmt.Fprintf(output, "  策略 %q：未匹配（[%s] %s）\n", profile.Name, result.UnmatchedReason.Code, result.UnmatchedReason.Message)
+				}
+				continue
+			}
+			configured := fallbacks[routePreviewKey(result.Selected.Provider, result.Selected.Model)]
+			result.Fallback = mergeRoutePreviewFallbacks(result.Selected, configured, result.Fallback, providers)
+			fmt.Fprintf(output, "  策略 %q：选中 %s/%s（上游模型 %s）；备用顺序：", profile.Name, result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
+			if len(result.Fallback) == 0 {
+				fmt.Fprintln(output, "无")
+				continue
+			}
+			for fallbackIndex, hop := range result.Fallback {
+				if fallbackIndex > 0 {
+					fmt.Fprint(output, " -> ")
+				}
+				fmt.Fprintf(output, "%s/%s（上游模型 %s）", hop.Provider, hop.Model, hop.UpstreamModel)
+			}
+			fmt.Fprintln(output)
+		}
 	}
 	return nil
 }
