@@ -94,7 +94,12 @@
         <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
         <section id="connection-check-result" class="connection-check-result" aria-label="测试响应" hidden>
           <h3>模型响应</h3>
-          <pre id="connection-check-response"></pre>
+          <details id="connection-check-route-details" class="trial-route-details" hidden>
+            <summary>查看本次请求的路由详情</summary>
+            <p id="connection-check-route-summary" class="trial-route-summary"></p>
+            <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
+          </details>
+          <pre id="connection-check-response" hidden></pre>
         </section>
       </section>
 

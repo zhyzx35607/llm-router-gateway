@@ -234,7 +234,7 @@ curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
 
 ### 本地运行示例
 
-准备 Go 1.22 或更新版本和 Python 3，无需 API 密钥。在仓库根目录打开三个终端，在前两个终端分别启动本地 HTTP 上游：
+需要 Go 1.22 或更新版本、Python 3 和 `curl`。本地演示只连接回环地址，无需 API 密钥、环境变量、外部服务或模型下载。在仓库根目录打开三个终端，在前两个终端分别启动本地 HTTP 上游：
 
 ```sh
 python3 examples/model_fallback/provider.py --name 首选模型 --port 9011 --fail-if 触发备用
@@ -254,6 +254,20 @@ python3 examples/model_fallback/provider.py --name 备用模型 --port 9012 --fa
   sed 's/address: ":8080"/address: "127.0.0.1:8080"/' examples/model_fallback/config.yaml > "$demo_dir/config.yaml"
   go run ./cmd/llm-router --config "$demo_dir/config.yaml"
 )
+```
+
+网关启动后，可在任一终端通过管理 API 设置并读取备用顺序，再预览路由。`PUT` 会将设置持久化到临时配置目录中的 `model-fallbacks.json`；路由预览只读取配置，不会调用上游：
+
+```sh
+curl --fail --show-error -X PUT http://127.0.0.1:8080/dashboard/api/model-fallbacks \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred","provider":"preferred-provider","fallback_models":["backup"]}'
+
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/model-fallbacks
+
+curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"preferred"}'
 ```
 
 打开仪表盘的[请求模板](http://127.0.0.1:8080/#request-templates)，点击“新建模板”，填写“模板名称”，把“请求 JSON”替换为：

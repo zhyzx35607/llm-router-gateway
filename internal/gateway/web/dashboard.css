@@ -951,6 +951,14 @@ textarea::placeholder { color: #66717c; }
 .connection-check-result[hidden] { display: none; }
 .connection-check-result h3 { margin: 0; color: #dce3e8; font-size: 11px; font-weight: 600; }
 .connection-check-result pre { max-height: 180px; overflow: auto; margin: 8px 0 0; color: #d1d8ce; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.trial-route-details { margin-top: 10px; border-top: 1px solid #252b33; color: #aab3bc; font-size: 10px; }
+.trial-route-details[hidden] { display: none; }
+.trial-route-details summary { padding: 9px 0; color: #b9d9a0; cursor: pointer; }
+.trial-route-summary { margin: 0 0 8px; color: #909aa4; line-height: 1.5; }
+.trial-route-attempts { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.trial-route-attempts li { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #283039; border-radius: 4px; background: #101419; line-height: 1.5; overflow-wrap: anywhere; }
+.trial-route-attempts strong { color: #dce4e9; font: 10px/1.5 var(--mono); }
+.trial-route-attempts span { color: #8f9aa3; }
 @media (max-width: 760px) {
   .request-curl { padding: 18px 15px; }
   .request-curl-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }

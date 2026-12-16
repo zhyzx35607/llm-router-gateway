@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -1281,6 +1282,124 @@ func TestConfiguredModelFallbackRetriesOnlyTransientFailures(t *testing.T) {
 	}
 	if !preferredSuccess || !backupAfter503 || !backupAfter408 || !rejected {
 		t.Fatalf("request history missing expected preferred, fallback, or non-retryable records: %+v", history.Requests)
+	}
+}
+
+func TestTrialRouteDiagnosticsAreOptInAndDescribeActualAttempts(t *testing.T) {
+	const providerSecret = "provider-key-secret"
+	const callerSecret = "caller-key-secret"
+	const responseSecret = "upstream-response-secret"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode upstream request: %v", err)
+		}
+		if r.Header.Get("Authorization") != "Bearer "+providerSecret {
+			t.Errorf("upstream authorization = %q", r.Header.Get("Authorization"))
+		}
+		if request.Model == "primary-model" {
+			if request.Messages[0].Content == "invalid" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, responseSecret)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, responseSecret)
+			return
+		}
+		writeTestCompletion(w, "backup")
+	}))
+	defer upstream.Close()
+
+	config := Config{Providers: []Provider{
+		{Name: "primary-provider", BaseURL: upstream.URL + "/v1", APIKey: providerSecret, Models: []ModelConfig{{Alias: "preferred", Model: "primary-model", FallbackModels: []string{"backup"}}}},
+		{Name: "backup-provider", BaseURL: upstream.URL + "/v1", APIKey: providerSecret, Models: []ModelConfig{{Alias: "backup", Model: "backup-model"}}},
+	}}
+	server := httptest.NewServer(New(config))
+	defer server.Close()
+
+	makeRequest := func(content string, diagnostics bool) *http.Response {
+		t.Helper()
+		body := fmt.Sprintf(`{"model":"preferred","messages":[{"role":"user","content":%q}]}`, content)
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+callerSecret)
+		request.Header.Set("Content-Type", "application/json")
+		if diagnostics {
+			request.Header.Set("X-Gateway-Trial-Diagnostics", "1")
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+
+	response := makeRequest("retry", true)
+	responseBody, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(responseBody), "backup") {
+		t.Fatalf("fallback response status=%d body=%s", response.StatusCode, responseBody)
+	}
+	encoded := response.Header.Get("X-Gateway-Trial-Route-Details")
+	if encoded == "" || strings.Contains(encoded, "=") {
+		t.Fatalf("diagnostics header is missing or padded: %q", encoded)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("decode route diagnostics: %v", err)
+	}
+	var details []routeDiagnostic
+	if err := json.Unmarshal(decoded, &details); err != nil {
+		t.Fatalf("decode route diagnostics JSON: %v", err)
+	}
+	if len(details) != 2 {
+		t.Fatalf("route diagnostics = %+v, want both actual attempts", details)
+	}
+	if details[0].Model != "preferred" || details[0].Upstream != "primary-provider" || details[0].UpstreamModel != "primary-model" || details[0].Attempt != 1 || details[0].Result != "failure" || details[0].StatusCode != http.StatusServiceUnavailable || details[0].DurationMS < 0 {
+		t.Errorf("primary route diagnostic = %+v", details[0])
+	}
+	if details[1].Model != "backup" || details[1].Upstream != "backup-provider" || details[1].UpstreamModel != "backup-model" || details[1].Attempt != 2 || details[1].Result != "success" || details[1].StatusCode != http.StatusOK || details[1].DurationMS < 0 {
+		t.Errorf("fallback route diagnostic = %+v", details[1])
+	}
+	for _, secret := range []string{providerSecret, callerSecret, responseSecret, upstream.URL, "Authorization", "Bearer"} {
+		if strings.Contains(string(decoded), secret) {
+			t.Errorf("diagnostics leaked %q: %s", secret, decoded)
+		}
+	}
+
+	response = makeRequest("invalid", true)
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("non-retryable response status = %d", response.StatusCode)
+	}
+	encoded = response.Header.Get("X-Gateway-Trial-Route-Details")
+	decoded, err = base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("decode terminal failure diagnostics: %v", err)
+	}
+	details = nil
+	if err := json.Unmarshal(decoded, &details); err != nil {
+		t.Fatalf("decode terminal failure diagnostics JSON: %v", err)
+	}
+	if len(details) != 1 || details[0].UpstreamModel != "primary-model" || details[0].Result != "failure" || details[0].StatusCode != http.StatusBadRequest || strings.Contains(string(decoded), responseSecret) {
+		t.Errorf("terminal failure diagnostics = %s", decoded)
+	}
+
+	response = makeRequest("unmarked", false)
+	response.Body.Close()
+	if response.Header.Get("X-Gateway-Trial-Route-Details") != "" {
+		t.Errorf("unmarked request received diagnostics: %q", response.Header.Get("X-Gateway-Trial-Route-Details"))
 	}
 }
 

@@ -170,6 +170,9 @@ const connectionCheckSendButton = document.querySelector('#connection-check-send
 const connectionCheckStatus = document.querySelector('#connection-check-status');
 const connectionCheckResult = document.querySelector('#connection-check-result');
 const connectionCheckResponse = document.querySelector('#connection-check-response');
+const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
+const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
+const connectionCheckRouteAttempts = document.querySelector('#connection-check-route-attempts');
 const requestTemplateJSON = document.querySelector('#request-template-json');
 const requestTemplateViewCurl = document.querySelector('#request-template-view-curl');
 const requestTemplateCurl = document.querySelector('#request-template-curl');
@@ -1781,13 +1784,76 @@ function connectionCheckChatFailure(status) {
   return `测试请求失败（HTTP ${status}）。请检查网关状态和模型配置后重试。`;
 }
 
+function readTrialRouteDetails(result) {
+  const encoded = result.headers.get('X-Gateway-Trial-Route-Details');
+  if (!encoded) return null;
+  try {
+    const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const attempts = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!Array.isArray(attempts) || attempts.length === 0) return null;
+    return attempts.map((attempt) => {
+      if (!attempt || typeof attempt !== 'object' || Array.isArray(attempt)
+        || !Number.isFinite(attempt.attempt) || attempt.attempt < 1
+        || typeof attempt.model !== 'string'
+        || typeof attempt.upstream !== 'string'
+        || (attempt.upstream_model !== undefined && typeof attempt.upstream_model !== 'string')
+        || !Number.isFinite(attempt.duration_ms) || attempt.duration_ms < 0
+        || typeof attempt.result !== 'string'
+        || (attempt.status_code !== undefined && !Number.isFinite(attempt.status_code))) {
+        throw new Error('Invalid trial route details');
+      }
+      return attempt;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function renderTrialRouteDetails(result) {
+  connectionCheckRouteDetails.hidden = true;
+  connectionCheckRouteSummary.textContent = '';
+  connectionCheckRouteAttempts.replaceChildren();
+  const attempts = readTrialRouteDetails(result);
+  if (!attempts) return false;
+
+  connectionCheckRouteSummary.textContent = attempts.length === 1
+    ? '本次请求仅尝试了 1 个上游，未尝试其他上游。'
+    : `本次请求按以下顺序尝试了 ${attempts.length} 个上游。`;
+  for (const attempt of attempts) {
+    const item = document.createElement('li');
+    const heading = document.createElement('strong');
+    heading.textContent = `第 ${attempt.attempt} 次 · ${attempt.model || '未提供模型名'}`;
+    const upstream = document.createElement('span');
+    upstream.textContent = `上游：${attempt.upstream || '未提供上游名称'}${attempt.upstream_model ? ` · 上游模型：${attempt.upstream_model}` : ''}`;
+    const outcome = document.createElement('span');
+    const knownResults = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+    const resultLabel = knownResults[attempt.result.toLowerCase()] || attempt.result;
+    outcome.textContent = `结果：${resultLabel}${Number.isFinite(attempt.status_code) ? `（HTTP ${attempt.status_code}）` : ''} · 耗时：${attempt.duration_ms} 毫秒`;
+    item.append(heading, upstream, outcome);
+    connectionCheckRouteAttempts.append(item);
+  }
+  connectionCheckRouteDetails.hidden = false;
+  connectionCheckResult.hidden = false;
+  return true;
+}
+
+function resetConnectionCheckResult() {
+  connectionCheckResult.hidden = true;
+  connectionCheckResponse.hidden = true;
+  connectionCheckResponse.textContent = '';
+  connectionCheckRouteDetails.hidden = true;
+  connectionCheckRouteSummary.textContent = '';
+  connectionCheckRouteAttempts.replaceChildren();
+}
+
 async function loadConnectionCheckModels() {
   if (connectionCheckModelsLoading || connectionCheckBusy) return;
   connectionCheckModelsLoading = true;
   updateConnectionCheckControls();
   setConnectionCheckStatus('正在读取网关模型列表…');
-  connectionCheckResult.hidden = true;
-  connectionCheckResponse.textContent = '';
+  resetConnectionCheckResult();
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
   try {
@@ -1853,15 +1919,18 @@ async function runConnectionCheck() {
   }
   connectionCheckBusy = true;
   updateConnectionCheckControls();
-  connectionCheckResult.hidden = true;
-  connectionCheckResponse.textContent = '';
+  resetConnectionCheckResult();
   setConnectionCheckStatus('正在通过网关发送一次非流式测试请求…');
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Gateway-Trial-Diagnostics': '1',
+      },
       signal: controller.signal,
       body: JSON.stringify({
         model,
@@ -1870,6 +1939,7 @@ async function runConnectionCheck() {
         stream: false,
       }),
     });
+    renderTrialRouteDetails(result);
     if (!result.ok) {
       setConnectionCheckStatus(connectionCheckChatFailure(result.status), true);
       return;
@@ -1887,6 +1957,7 @@ async function runConnectionCheck() {
     }
     const content = responseContent(payload.choices?.[0]?.message?.content);
     connectionCheckResponse.textContent = content || '（请求已成功，但模型未返回文本内容。）';
+    connectionCheckResponse.hidden = false;
     connectionCheckResult.hidden = false;
     setConnectionCheckStatus('模型请求成功，已收到响应。');
   } catch {
