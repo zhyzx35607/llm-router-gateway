@@ -1,0 +1,5 @@
+[
+  {"model": "budget", "profile": "fast"},
+  {"model": "budget", "provider": "public"},
+  {"model": "not-configured"}
+]
