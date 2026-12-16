@@ -226,6 +226,26 @@ go run ./cmd/llm-router route-preview \
 
 `--profile` 用于指定已配置的路由策略，`--provider` 可用于固定服务商；省略时按配置和请求模型计算路由。命令只输出路由选择结果，不检查服务商是否在线，也不发起模型请求。
 
+要一次预览多条请求，可将 JSON 数组保存到文件中，每项必须包含 `model`，`profile` 和 `provider` 为可选项：
+
+```json
+[
+  {"model":"budget","profile":"fast"},
+  {"model":"budget","provider":"public"},
+  {"model":"not-configured"}
+]
+```
+
+仓库内的 `examples/route-preview.json` 提供了可直接运行的示例。使用 `--input-file` 指定本地 JSON 文件：
+
+```sh
+go run ./cmd/llm-router route-preview \
+  --config examples/demo.yaml \
+  --input-file examples/route-preview.json
+```
+
+命令逐条输出所选服务商和模型，或未匹配时的原因。批量预览只在本地读取配置并计算路由，不调用上游服务商，也不发送模型请求。
+
 也可以直接调用管理接口（网关默认地址为 `http://127.0.0.1:8080`）：
 
 ```sh

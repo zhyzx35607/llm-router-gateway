@@ -38,16 +38,23 @@ type routePreviewFallback struct {
 	FallbackModels []string `json:"fallback_models"`
 }
 
+type routeMatrixRequest struct {
+	Model    string `json:"model"`
+	Profile  string `json:"profile,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
 func runRoutePreview(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("route-preview", flag.ContinueOnError)
 	flags.SetOutput(output)
 	configPath := flags.String("config", "", "网关 YAML 配置文件")
 	modelAlias := flags.String("model", "", "请求中的模型别名")
+	inputFile := flags.String("input-file", "", "包含多条请求的 JSON 文件")
 	profileName := flags.String("profile", "", "可选的路由策略名称")
 	providerName := flags.String("provider", "", "可选的固定服务商名称")
 	flags.Usage = func() {
-		fmt.Fprintln(output, "用法：llm-router route-preview --config 配置文件 --model 模型别名 [--profile 名称] [--provider 名称]")
-		fmt.Fprintln(output, "只读计算配置中的选中路由与备用顺序，不联系服务商。")
+		fmt.Fprintln(output, "用法：llm-router route-preview --config 配置文件 (--model 模型别名 | --input-file 请求.json) [--profile 名称] [--provider 名称]")
+		fmt.Fprintln(output, "只读计算配置中的路由结果，不联系服务商；--input-file 可一次预览多条请求。")
 		printFlagDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
@@ -59,8 +66,14 @@ func runRoutePreview(args []string, output io.Writer) error {
 	if flags.NArg() != 0 {
 		return errors.New("route-preview 命令不接受位置参数")
 	}
-	if strings.TrimSpace(*configPath) == "" || strings.TrimSpace(*modelAlias) == "" {
-		return errors.New("route-preview 命令需要 --config 和 --model 参数")
+	if strings.TrimSpace(*configPath) == "" {
+		return errors.New("route-preview 命令需要 --config 参数")
+	}
+	if strings.TrimSpace(*inputFile) == "" && strings.TrimSpace(*modelAlias) == "" {
+		return errors.New("route-preview 命令需要 --model 或 --input-file 参数")
+	}
+	if strings.TrimSpace(*inputFile) != "" && strings.TrimSpace(*modelAlias) != "" {
+		return errors.New("--model 与 --input-file 不能同时使用")
 	}
 
 	config, err := readRoutePreviewConfig(*configPath)
@@ -76,23 +89,19 @@ func runRoutePreview(args []string, output io.Writer) error {
 		return err
 	}
 
-	var result route_preview.Result
-	if strings.TrimSpace(*providerName) != "" {
-		selected, err := pinnedRoutePreviewHop(providers, *providerName, *modelAlias)
+	if strings.TrimSpace(*inputFile) != "" {
+		requests, err := readRouteMatrixRequests(*inputFile)
 		if err != nil {
 			return err
 		}
-		result = route_preview.Result{
-			RequestedModel: strings.TrimSpace(*modelAlias),
-			MatchedRule:    "direct model alias",
-			Selected:       selected,
-			Fallback:       []route_preview.Hop{},
-		}
-	} else {
-		result, err = route_preview.Evaluate(*profileName, *modelAlias, profiles, providers)
-		if err != nil {
-			return err
-		}
+		return writeRouteMatrixPreview(output, requests, *profileName, *providerName, profiles, providers)
+	}
+
+	result, err := evaluateRoutePreviewRequest(*modelAlias, *profileName, *providerName, profiles, providers)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*providerName) == "" {
 		fallbacks, err := readRoutePreviewFallbacks(*configPath, config.ModelFallbacks, config)
 		if err != nil {
 			return err
@@ -102,6 +111,63 @@ func runRoutePreview(args []string, output io.Writer) error {
 	}
 
 	return writeRoutePreview(output, result, profiles, *providerName)
+}
+
+func readRouteMatrixRequests(path string) ([]routeMatrixRequest, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取批量请求文件：%w", err)
+	}
+	var requests []routeMatrixRequest
+	if err := json.Unmarshal(data, &requests); err != nil {
+		return nil, fmt.Errorf("解析批量请求 JSON：%w", err)
+	}
+	if len(requests) == 0 {
+		return nil, errors.New("批量请求文件至少需要一条请求")
+	}
+	for index, request := range requests {
+		if strings.TrimSpace(request.Model) == "" {
+			return nil, fmt.Errorf("批量请求第 %d 项必须包含非空 model", index+1)
+		}
+	}
+	return requests, nil
+}
+
+func evaluateRoutePreviewRequest(modelAlias, profileName, providerName string, profiles []routingpolicies.Profile, providers []route_preview.Provider) (route_preview.Result, error) {
+	if strings.TrimSpace(providerName) != "" {
+		selected, err := pinnedRoutePreviewHop(providers, providerName, modelAlias)
+		if err != nil {
+			return route_preview.Result{}, err
+		}
+		return route_preview.Result{
+			RequestedModel: strings.TrimSpace(modelAlias),
+			MatchedRule:    "direct model alias",
+			Selected:       selected,
+			Fallback:       []route_preview.Hop{},
+		}, nil
+	}
+	return route_preview.Evaluate(profileName, modelAlias, profiles, providers)
+}
+
+func writeRouteMatrixPreview(output io.Writer, requests []routeMatrixRequest, defaultProfile, defaultProvider string, profiles []routingpolicies.Profile, providers []route_preview.Provider) error {
+	fmt.Fprintf(output, "批量路由预览：共 %d 条请求（只读，不调用上游）\n", len(requests))
+	for index, request := range requests {
+		profile := request.Profile
+		if strings.TrimSpace(profile) == "" {
+			profile = defaultProfile
+		}
+		provider := request.Provider
+		if strings.TrimSpace(provider) == "" {
+			provider = defaultProvider
+		}
+		result, err := evaluateRoutePreviewRequest(request.Model, profile, provider, profiles, providers)
+		if err != nil {
+			fmt.Fprintf(output, "[%d] 模型 %q：未匹配（%s）\n", index+1, request.Model, err)
+			continue
+		}
+		fmt.Fprintf(output, "[%d] 模型 %q：命中服务商 %q，模型 %q（上游模型 %q）\n", index+1, request.Model, result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
+	}
+	return nil
 }
 
 func readRoutePreviewConfig(path string) (routePreviewConfig, error) {

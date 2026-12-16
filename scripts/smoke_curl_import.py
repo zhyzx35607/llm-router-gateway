@@ -454,7 +454,7 @@ def launch_browser(context, gateway_url, provider_url):
     verify(context, "上游完成前已增量显示首段正文", first_chunk == FIRST_CHUNK and not release_path.exists() and page.locator("#send-button").is_disabled(), repr(first_chunk))
     verify(context, "流式响应仍在生成", page.locator("#chat-status").inner_text().strip() != "响应完成" and "首段正文" in partial_timing and "正在生成" in partial_timing, partial_timing)
     first_chunk_path = Path(context["validation"]["artifact_directory"]) / "curl-import-first-chunk.png"
-    page.screenshot(path=str(first_chunk_path), full_page=True)
+    page.screenshot(path=str(first_chunk_path))
     release_path.touch()
     page.wait_for_function("document.querySelector('#chat-status').textContent.trim() === '响应完成' && !document.querySelector('#send-button').disabled", timeout=30000)
 

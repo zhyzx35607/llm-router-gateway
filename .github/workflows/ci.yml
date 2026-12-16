@@ -52,6 +52,7 @@ jobs:
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke_ci_route_recovery.sh
       - run: bash scripts/smoke-request-templates.sh
+      - run: bash scripts/smoke_route_matrix.sh
       - name: Smoke test request examples
         run: |
           if ! python3 -Es -c 'import requests' 2>/dev/null; then

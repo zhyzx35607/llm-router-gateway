@@ -14,12 +14,21 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "batch" {
-		if err := runBatch(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "batch":
+			if err := runBatch(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
+		case "route-preview":
+			if err := runRoutePreview(os.Args[2:], os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
 		}
-		return
 	}
 
 	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
