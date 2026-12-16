@@ -22,6 +22,12 @@ SCENARIOS = {
     "connection-check-rate-limited": {"upstream_model": "fixture-rate-limited", "status": 429},
     "connection-check-timeout": {"upstream_model": "fixture-timeout", "status": 200, "delay_seconds": 70},
     "connection-check-healthy": {"upstream_model": "fixture-healthy", "status": 200},
+    "connection-check-fallback": {
+        "upstream_model": "fixture-fallback",
+        "status": 503,
+        "fallback_models": ["connection-check-healthy"],
+        "expected_status": 200,
+    },
 }
 API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_API_KEY"
 INVALID_API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_INVALID_API_KEY"
@@ -212,7 +218,7 @@ def validate_direct_chat(context, base_url):
             payload=model_request(alias),
             timeout=15,
         )
-        expected_status = scenario["status"]
+        expected_status = scenario.get("expected_status", scenario["status"])
         verify(context, f"direct chat {alias} returns HTTP {expected_status}", status == expected_status, status)
         result = {"model": alias, "status": status}
         if expected_status == 200:
@@ -286,6 +292,51 @@ def run_dashboard_smoke(context, base_url):
     expect(page.locator("#connection-check-model option")).to_have_count(len(SCENARIOS))
     expect(page.locator("#connection-check-status")).to_contain_text("已读取")
 
+    def verify_route_details(alias, history_start):
+        details = page.locator("#connection-check-route-details")
+        expect(details).to_be_visible()
+        summary = details.locator("summary")
+        if not details.evaluate("element => element.open"):
+            summary.click()
+        rows = page.locator("#connection-check-route-attempts li")
+        fixture_attempts = [
+            request.copy()
+            for request in context["request_history"][history_start:]
+            if request["method"] == "POST"
+        ]
+        upstream_aliases = {
+            scenario["upstream_model"]: model_alias
+            for model_alias, scenario in SCENARIOS.items()
+        }
+        rendered = rows.evaluate_all(
+            "elements => elements.map(element => ({ heading: element.querySelector('strong')?.textContent || '', "
+            "outcome: element.querySelectorAll('span')[1]?.textContent || '' }))"
+        )
+        expected_rows = [
+            {
+                "heading": f"第 {index} 次 · {upstream_aliases.get(request['model'], request['model'])}",
+                "outcome": f"结果：{'成功' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
+            }
+            for index, request in enumerate(fixture_attempts, start=1)
+        ]
+        verify(
+            context,
+            f"dashboard route details {alias} match fixture attempt order and outcomes",
+            len(rendered) == len(expected_rows)
+            and all(
+                actual["heading"] == expected["heading"]
+                and actual["outcome"].startswith(expected["outcome"])
+                for actual, expected in zip(rendered, expected_rows)
+            ),
+            {"rendered": rendered, "fixture_attempts": fixture_attempts},
+        )
+        return details
+
+    def save_route_screenshot(name):
+        page.locator("#connection-check").screenshot(
+            path=str(context["output_dir"] / f"connection-check-{name}.png")
+        )
+
     for alias, scenario in SCENARIOS.items():
         page.locator("#connection-check-model").select_option(alias)
         if scenario.get("delay_seconds"):
@@ -295,6 +346,7 @@ def run_dashboard_smoke(context, base_url):
                 timeout=(UI_REQUEST_TIMEOUT_SECONDS + 10) * 1000,
             )
             continue
+        history_start = len(context["request_history"])
         with page.expect_response(
             lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
             and chat_response.request.method == "POST",
@@ -302,7 +354,7 @@ def run_dashboard_smoke(context, base_url):
         ) as pending_chat:
             page.locator("#connection-check-send").click(timeout=10000)
         chat_response = pending_chat.value
-        expected_status = scenario["status"]
+        expected_status = scenario.get("expected_status", scenario["status"])
         verify(
             context,
             f"dashboard chat {alias} returns HTTP {expected_status}",
@@ -315,8 +367,14 @@ def run_dashboard_smoke(context, base_url):
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
         else:
             expect(status_text).to_contain_text(f"HTTP {expected_status}")
+        verify_route_details(alias, history_start)
+        if alias == "connection-check-healthy":
+            save_route_screenshot("success")
+        elif alias == "connection-check-rate-limited":
+            save_route_screenshot("failure")
 
     page.locator("#connection-check-model").select_option("connection-check-healthy")
+    history_start = len(context["request_history"])
     with page.expect_response(
         lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
         and chat_response.request.method == "POST",
@@ -325,6 +383,7 @@ def run_dashboard_smoke(context, base_url):
         page.locator("#connection-check-send").click(timeout=10000)
     verify(context, "dashboard final success response", pending_chat.value.status == 200, pending_chat.value.status)
     expect(page.locator("#connection-check-status")).to_contain_text("模型请求成功")
+    verify_route_details("connection-check-healthy-final", history_start)
     verify(
         context,
         "browser does not call provider-health check",
@@ -383,6 +442,8 @@ def run_smoke(context, output_dir):
             f"      - alias: {alias}",
             f"        model: {scenario['upstream_model']}",
         ])
+        if scenario.get("fallback_models"):
+            config_lines.append(f"        fallback_models: {json.dumps(scenario['fallback_models'])}")
     config_path.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
 
     context["request_history"] = []
@@ -417,9 +478,15 @@ def run_smoke(context, output_dir):
     fixture_requests = context["request_history"]
     chat_requests = [request for request in fixture_requests if request["method"] == "POST"]
     browser_passed = context["validation"].get("browser", {}).get("status") == "passed"
-    expected_chat_requests = sum(not scenario.get("delay_seconds") for scenario in SCENARIOS.values())
+    expected_chat_requests = sum(
+        1 + len(scenario.get("fallback_models", []))
+        for scenario in SCENARIOS.values()
+        if not scenario.get("delay_seconds")
+    )
     if browser_passed:
-        expected_chat_requests += len(SCENARIOS) + 1
+        expected_chat_requests += sum(
+            1 + len(scenario.get("fallback_models", [])) for scenario in SCENARIOS.values()
+        ) + 1
     verify(
         context,
         "fixture receives only chat completion requests",

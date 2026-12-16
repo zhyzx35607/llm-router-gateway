@@ -1,0 +1,5 @@
+Trial route-details smoke:
+  direct: gateway HTTP 200, 1 diagnostic attempt(s) verified
+  fallback: gateway HTTP 200, 2 diagnostic attempt(s) verified
+  all-fail: gateway HTTP 429, 2 diagnostic attempt(s) verified
+Trial route-details smoke passed.

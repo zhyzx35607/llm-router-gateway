@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -157,6 +158,16 @@ type RequestRecord struct {
 
 // ModelAttempt records one actual upstream model request in route order.
 type ModelAttempt = route_journey.Attempt
+
+type routeDiagnostic struct {
+	Model         string `json:"model"`
+	Upstream      string `json:"upstream"`
+	UpstreamModel string `json:"upstream_model"`
+	Attempt       int    `json:"attempt"`
+	DurationMS    int64  `json:"duration_ms"`
+	Result        string `json:"result"`
+	StatusCode    int    `json:"status_code,omitempty"`
+}
 
 type Gateway struct {
 	audioTranscription  http.Handler
@@ -2536,6 +2547,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			Model:     model, Profile: profileName, RequestedModel: alias, Project: project,
 			Fallback: index > 0, FallbackReason: lastFailureReason, KeyID: keyID,
 			Attempts:      attempts,
+			diagnostics:   r.Header.Get("X-Gateway-Trial-Diagnostics") == "1",
 			ReplayRequest: replayRequest,
 		}
 		route.attemptStarted = time.Now()
@@ -2551,6 +2563,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			setRouteHeaders(w, route)
+			setRouteDiagnostics(w, route)
 			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 			return
@@ -2582,6 +2595,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				setRouteHeaders(w, route)
+				setRouteDiagnostics(w, route)
 				g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 				http.Error(w, "could not read upstream response", http.StatusBadGateway)
 				return
@@ -2600,6 +2614,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			setRouteHeaders(w, route)
+			setRouteDiagnostics(w, route)
 			g.addRecord(g.newRecord(route, "failed", http.StatusBadGateway, nil, "", time.Since(started)))
 			http.Error(w, "could not read upstream response", http.StatusBadGateway)
 		}
@@ -2618,6 +2633,7 @@ type requestRoute struct {
 	FallbackReason string
 	Attempts       []ModelAttempt
 	attemptStarted time.Time
+	diagnostics    bool
 	KeyID          string
 	ReplayRequest  json.RawMessage
 }
@@ -2736,6 +2752,7 @@ func (g *Gateway) forwardResponse(w http.ResponseWriter, response *http.Response
 	}
 	copyResponseHeaders(w.Header(), response.Header)
 	setRouteHeaders(w, route)
+	setRouteDiagnostics(w, route)
 	g.addRecord(record)
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)
@@ -2751,8 +2768,12 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 		route.finishResponse(lineReadAt, true)
 		return false
 	}
+	if len(route.Attempts) > 0 {
+		route.Attempts[len(route.Attempts)-1].LatencyMS = lineReadAt.Sub(route.attemptStarted).Milliseconds()
+	}
 	copyResponseHeaders(w.Header(), response.Header)
 	setRouteHeaders(w, route)
+	setRouteDiagnostics(w, route)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(response.StatusCode)
@@ -2889,6 +2910,32 @@ func setRouteHeaders(w http.ResponseWriter, route requestRoute) {
 	w.Header().Set("X-LLM-Router-Provider", route.Model.Provider.Name)
 	w.Header().Set("X-LLM-Router-Upstream-Model", route.Model.Model)
 	w.Header().Set("X-LLM-Router-Fallback", strconv.FormatBool(route.Fallback))
+}
+
+func setRouteDiagnostics(w http.ResponseWriter, route requestRoute) {
+	if !route.diagnostics {
+		return
+	}
+	details := make([]routeDiagnostic, 0, len(route.Attempts))
+	for index, attempt := range route.Attempts {
+		result := "failure"
+		if attempt.Outcome == "completed" {
+			result = "success"
+		}
+		duration := attempt.LatencyMS
+		if duration < 0 {
+			duration = 0
+		}
+		details = append(details, routeDiagnostic{
+			Model: attempt.Model, Upstream: attempt.Provider, UpstreamModel: attempt.UpstreamModel, Attempt: index + 1,
+			DurationMS: duration, Result: result, StatusCode: attempt.StatusCode,
+		})
+	}
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		return
+	}
+	w.Header().Set("X-Gateway-Trial-Route-Details", base64.RawURLEncoding.EncodeToString(encoded))
 }
 
 func (g *Gateway) modelCosts(model Model) (inputRate, outputRate float64, cachedInputRate *float64, configured bool) {

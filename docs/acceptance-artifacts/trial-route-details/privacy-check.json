@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "verified_at": "2026-12-16T07:40:07.964378+00:00",
+  "checked": {
+    "two_generated_fixture_credentials": "未记录其值；DOM、诊断、响应头、截图 OCR、产物字节均无匹配",
+    "private_upstream_error": "失败响应包含私有标记及合成凭据；页面、截图 OCR、产物均无匹配",
+    "authorization_header_values": "未保存；仅保留鉴权匹配布尔值",
+    "raw_upstream_error_bodies": "未保存响应正文、HAR 或网关原始日志",
+    "screenshots": "三个原始面板截图；未覆盖、替换或修改界面内容"
+  }
+}
