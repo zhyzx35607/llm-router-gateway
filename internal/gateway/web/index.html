@@ -29,6 +29,7 @@
         <div class="topbar-tools">
           <a class="health-link" href="#model-compare">模型对照</a>
           <a class="health-link" href="#provider-latency">速度对比</a>
+          <a class="health-link" href="#connection-check">连接自检</a>
           <a class="health-link" href="/model-playground/">模型试用</a>
           <a class="health-link" href="#chat-workspace">对话</a>
           <a class="health-link" href="#request-curl">代码示例</a>
@@ -67,6 +68,34 @@
           <code>POST <b>/v1/chat/completions</b></code>
           <span class="endpoint-note">请使用模型别名作为模型名称</span>
         </div>
+      </section>
+
+      <section class="connection-check panel" id="connection-check" aria-labelledby="connection-check-heading" lang="zh-CN">
+        <div class="panel-heading connection-check-heading">
+          <div>
+            <p class="eyebrow">连接自检</p>
+            <h2 id="connection-check-heading">检查模型连通性</h2>
+            <p class="connection-check-intro">读取网关当前提供的模型别名，并通过标准聊天接口发送一条简短测试消息。</p>
+          </div>
+        </div>
+        <p class="connection-check-notice">注意：发送测试会调用真实模型，消耗令牌并可能产生费用。无需在此填写服务商 API 密钥。</p>
+        <div class="connection-check-controls">
+          <label class="connection-check-model" for="connection-check-model">
+            <span class="field-label">选择模型别名</span>
+            <select id="connection-check-model" name="model" disabled>
+              <option value="">请先读取模型列表</option>
+            </select>
+          </label>
+          <div class="connection-check-buttons">
+            <button id="connection-check-load" class="text-button" type="button">读取模型列表</button>
+            <button id="connection-check-send" class="send-button" type="button" disabled><span>发送测试请求</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+        <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
+        <section id="connection-check-result" class="connection-check-result" aria-label="测试响应" hidden>
+          <h3>模型响应</h3>
+          <pre id="connection-check-response"></pre>
+        </section>
       </section>
 
       <section class="request-curl panel" id="request-curl" aria-labelledby="request-curl-heading" lang="zh-CN">

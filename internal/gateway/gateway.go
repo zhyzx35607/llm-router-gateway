@@ -1372,7 +1372,7 @@ func (g *Gateway) handleProviderHealth(w http.ResponseWriter, r *http.Request) {
 	report := g.healthReport
 	g.healthMu.RUnlock()
 	if report == nil {
-		report = g.checkProviderHealth(r.Context())
+		report = &provider_health.Report{Providers: []provider_health.ProviderResult{}}
 	}
 	writeJSON(w, http.StatusOK, report)
 }

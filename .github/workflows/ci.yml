@@ -68,6 +68,20 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test dashboard connection check
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export CONNECTION_CHECK_ARTIFACT_DIR="$RUNNER_TEMP/connection-check-artifacts"
+          bash scripts/smoke_connection_check.sh
+          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/connection-check.png"
+          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: connection-check-browser-smoke
+          path: ${{ runner.temp }}/connection-check-artifacts/
       - name: Smoke test model comparison browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise provider connection checks through the gateway API and dashboard."""
+"""Exercise connection checks through the gateway API and dashboard."""
 
 import json
 import os
 from pathlib import Path
+import secrets
 import socket
 import subprocess
 import sys
@@ -17,12 +18,16 @@ from urllib.request import Request, urlopen
 
 
 SCENARIOS = {
-    "connection-check-healthy": ("healthy", "connection-check-model-healthy"),
-    "connection-check-unauthorized": ("unauthorized", "connection-check-model-unauthorized"),
-    "connection-check-rate-limited": ("rate-limited", "connection-check-model-rate-limited"),
-    "connection-check-timeout": ("timeout", "connection-check-model-timeout"),
+    "connection-check-unauthorized": {"upstream_model": "fixture-unauthorized", "status": 401},
+    "connection-check-rate-limited": {"upstream_model": "fixture-rate-limited", "status": 429},
+    "connection-check-timeout": {"upstream_model": "fixture-timeout", "status": 200, "delay_seconds": 70},
+    "connection-check-healthy": {"upstream_model": "fixture-healthy", "status": 200},
 }
-TIMEOUT_SECONDS = 5
+API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_API_KEY"
+INVALID_API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_INVALID_API_KEY"
+UNAUTHORIZED_MODEL = "fixture-unauthorized"
+SUCCESS_CONTENT = "Local fixture connection check succeeded."
+UI_REQUEST_TIMEOUT_SECONDS = 65
 
 
 def artifact_directory():
@@ -59,14 +64,24 @@ def verify(context, name, condition, detail):
         raise AssertionError(f"{name}: {detail}")
 
 
-def request_json(url, method="GET", timeout=10):
-    request = Request(url, method=method, headers={"Accept": "application/json"})
+def decode_json(data):
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {"raw": data.decode("utf-8", errors="replace")}
+
+
+def request_json(url, method="GET", payload=None, timeout=10):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=data, method=method, headers=headers)
     try:
         with urlopen(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
+            return response.status, decode_json(response.read())
     except HTTPError as error:
-        body = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {url} returned HTTP {error.code}: {body}") from error
+        return error.code, decode_json(error.read())
 
 
 def wait_for_gateway(process, base_url, timeout=30):
@@ -76,42 +91,81 @@ def wait_for_gateway(process, base_url, timeout=30):
         if process.poll() is not None:
             raise RuntimeError(f"Gateway exited early with status {process.returncode}")
         try:
-            request_json(f"{base_url}/v1/models", timeout=1)
-            return
-        except (OSError, URLError, ValueError, RuntimeError) as error:
+            status, _payload = request_json(f"{base_url}/v1/models", timeout=1)
+            if status == 200:
+                return
+            last_error = RuntimeError(f"gateway readiness returned HTTP {status}")
+        except (OSError, URLError, ValueError) as error:
             last_error = error
-            time.sleep(0.1)
+        time.sleep(0.1)
     raise TimeoutError(f"Gateway did not become ready: {last_error}")
 
 
-def make_provider_servers(ports, request_history, history_lock):
-    servers = []
+def make_provider_server(port, request_history, history_lock, expected_api_key):
+    scenario_by_model = {
+        scenario["upstream_model"]: {"alias": alias, **scenario}
+        for alias, scenario in SCENARIOS.items()
+    }
 
     class ProviderHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = {}
+            model_id = payload.get("model") if isinstance(payload, dict) else None
+            scenario = scenario_by_model.get(model_id)
+            authorization = self.headers.get("Authorization", "")
+            auth_present = bool(authorization)
+            auth_matches = authorization == f"Bearer {expected_api_key}"
+
+            if self.path != "/v1/chat/completions":
+                status, response = 404, {"error": {"message": "fixture path not found"}}
+            elif not auth_matches:
+                status, response = 401, {"error": {"message": "fixture authorization rejected"}}
+            elif scenario is None:
+                status, response = 400, {"error": {"message": "fixture model not found"}}
+            elif scenario["status"] == 200:
+                status = 200
+                response = {
+                    "id": "fixture-completion",
+                    "object": "chat.completion",
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": SUCCESS_CONTENT},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }
+            else:
+                status = scenario["status"]
+                response = {"error": {"message": f"fixture returned HTTP {status}"}}
+
+            with history_lock:
+                request_history.append({
+                    "method": self.command,
+                    "path": self.path,
+                    "model": model_id if isinstance(model_id, str) else None,
+                    "status": status,
+                    "auth_present": auth_present,
+                    "auth_matches": auth_matches,
+                })
+            if scenario and scenario.get("delay_seconds"):
+                time.sleep(scenario["delay_seconds"])
+            self.respond(status, response)
+
         def do_GET(self):
             with history_lock:
                 request_history.append({
-                    "provider": self.server.provider_name,
                     "method": self.command,
                     "path": self.path,
+                    "model": None,
+                    "status": 404,
+                    "auth_present": bool(self.headers.get("Authorization")),
+                    "auth_matches": self.headers.get("Authorization", "") == f"Bearer {expected_api_key}",
                 })
-            if self.path != "/v1/models":
-                self.respond(404, {"error": "not found"})
-                return
-            if self.server.scenario == "timeout":
-                time.sleep(TIMEOUT_SECONDS + 1)
-                try:
-                    self.respond(200, {"data": [{"id": self.server.model_id}]})
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-                return
-            if self.server.scenario == "unauthorized":
-                self.respond(401, {"error": "fixture unauthorized"})
-                return
-            if self.server.scenario == "rate-limited":
-                self.respond(429, {"error": "fixture rate limited"})
-                return
-            self.respond(200, {"object": "list", "data": [{"id": self.server.model_id}]})
+            self.respond(404, {"error": {"message": "fixture GET routes are not used by connection checks"}})
 
         def respond(self, status, value):
             body = json.dumps(value).encode("utf-8")
@@ -119,51 +173,181 @@ def make_provider_servers(ports, request_history, history_lock):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def log_message(self, *_args):
             pass
 
-    for name, (scenario, model_id) in SCENARIOS.items():
-        server = ThreadingHTTPServer(("127.0.0.1", ports[len(servers)]), ProviderHandler)
-        server.daemon_threads = True
-        server.provider_name = name
-        server.scenario = scenario
-        server.model_id = model_id
-        servers.append(server)
-    return servers
+    server = ThreadingHTTPServer(("127.0.0.1", port), ProviderHandler)
+    server.daemon_threads = True
+    return server
 
 
-def validate_report(context, report, stage):
-    providers = {provider["name"]: provider for provider in report.get("providers", [])}
-    verify(context, f"{stage} report contains all providers", set(providers) == set(SCENARIOS), list(providers))
-    for name, (scenario, _model_id) in SCENARIOS.items():
-        provider = providers[name]
-        model = provider["models"][0]
-        expected = "healthy" if scenario == "healthy" else "unavailable"
-        verify(context, f"{stage} {name} status", provider["status"] == expected, provider["status"])
-        verify(context, f"{stage} {name} model status", model["status"] == expected, model["status"])
-        if scenario == "unauthorized":
-            verify(context, f"{stage} HTTP 401 detail", "401" in provider.get("error", ""), provider.get("error"))
-        elif scenario == "rate-limited":
-            verify(context, f"{stage} HTTP 429 detail", "429" in provider.get("error", ""), provider.get("error"))
-        elif scenario == "timeout":
-            detail = provider.get("error", "").lower()
-            verify(
-                context,
-                f"{stage} timeout detail",
-                "timeout" in detail or "deadline exceeded" in detail,
-                provider.get("error"),
+def model_request(alias):
+    return {
+        "model": alias,
+        "messages": [{"role": "user", "content": "connection check"}],
+        "max_tokens": 48,
+        "stream": False,
+    }
+
+
+def model_ids(payload):
+    data = payload.get("data", []) if isinstance(payload, dict) else []
+    return [model.get("id") for model in data if isinstance(model, dict)]
+
+
+def validate_direct_chat(context, base_url):
+    results = []
+    for alias, scenario in SCENARIOS.items():
+        if scenario.get("delay_seconds"):
+            results.append({"model": alias, "status": "tested in browser"})
+            continue
+        status, payload = request_json(
+            f"{base_url}/v1/chat/completions",
+            method="POST",
+            payload=model_request(alias),
+            timeout=15,
+        )
+        expected_status = scenario["status"]
+        verify(context, f"direct chat {alias} returns HTTP {expected_status}", status == expected_status, status)
+        result = {"model": alias, "status": status}
+        if expected_status == 200:
+            choices = payload.get("choices", []) if isinstance(payload, dict) else []
+            content = choices[0].get("message", {}).get("content") if choices else None
+            verify(context, f"direct chat {alias} returns fixture content", content == SUCCESS_CONTENT, content)
+            result["content"] = content
+        else:
+            error = payload.get("error", {}).get("message") if isinstance(payload, dict) else None
+            expected_error = "fixture authorization rejected" if expected_status == 401 else f"fixture returned HTTP {expected_status}"
+            verify(context, f"direct chat {alias} includes fixture error", error == expected_error, error)
+            result["error"] = error
+        results.append(result)
+    write_json(context["output_dir"] / "chat-results.json", results)
+
+
+def run_dashboard_smoke(context, base_url):
+    try:
+        from playwright.sync_api import expect, sync_playwright
+    except ImportError as error:
+        raise RuntimeError("Python Playwright is required for browser smoke validation") from error
+
+    try:
+        context["playwright"] = sync_playwright().start()
+        context["browser"] = context["playwright"].chromium.launch(headless=True)
+    except Exception as error:
+        raise RuntimeError("Unable to launch Chromium for browser smoke validation") from error
+
+    page = context["browser"].new_page(viewport={"width": 1440, "height": 1100}, device_scale_factor=1)
+    context["page"] = page
+    browser_requests = []
+    page_errors = []
+    console_errors = []
+    expected_http_console_errors = []
+    server_errors = []
+    page.on("request", lambda request: browser_requests.append({
+        "method": request.method,
+        "path": "/" + request.url.split("/", 3)[-1].split("?", 1)[0] if "://" in request.url else request.url,
+    }))
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+    def record_console_message(message):
+        if message.type != "error":
+            return
+        if message.text in {
+            "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+            "Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        }:
+            expected_http_console_errors.append(message.text)
+        else:
+            console_errors.append(message.text)
+
+    page.on("console", record_console_message)
+    page.on("response", lambda response: server_errors.append({
+        "method": response.request.method,
+        "path": "/" + response.url.split("/", 3)[-1].split("?", 1)[0] if "://" in response.url else response.url,
+        "status": response.status,
+    }) if response.status >= 500 else None)
+    context["browser_requests"] = browser_requests
+    page.goto(f"{base_url}/#connection-check", wait_until="domcontentloaded", timeout=30000)
+    expect(page.locator("#connection-check")).to_be_visible()
+
+    load_button = page.locator("#connection-check-load")
+    with page.expect_response(
+        lambda response: response.url.endswith("/v1/models") and response.request.method == "GET",
+        timeout=15000,
+    ) as pending:
+        load_button.click(timeout=10000)
+    response = pending.value
+    verify(context, "dashboard model load returns HTTP 200", response.status == 200, response.status)
+    expect(page.locator("#connection-check-model option")).to_have_count(len(SCENARIOS))
+    expect(page.locator("#connection-check-status")).to_contain_text("已读取")
+
+    for alias, scenario in SCENARIOS.items():
+        page.locator("#connection-check-model").select_option(alias)
+        if scenario.get("delay_seconds"):
+            page.locator("#connection-check-send").click(timeout=10000)
+            expect(page.locator("#connection-check-status")).to_contain_text(
+                "测试请求超时",
+                timeout=(UI_REQUEST_TIMEOUT_SECONDS + 10) * 1000,
             )
+            continue
+        with page.expect_response(
+            lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
+            and chat_response.request.method == "POST",
+            timeout=15000,
+        ) as pending_chat:
+            page.locator("#connection-check-send").click(timeout=10000)
+        chat_response = pending_chat.value
+        expected_status = scenario["status"]
+        verify(
+            context,
+            f"dashboard chat {alias} returns HTTP {expected_status}",
+            chat_response.status == expected_status,
+            chat_response.status,
+        )
+        status_text = page.locator("#connection-check-status")
+        if expected_status == 200:
+            expect(status_text).to_contain_text("模型请求成功")
+            expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
+        else:
+            expect(status_text).to_contain_text(f"HTTP {expected_status}")
+
+    page.locator("#connection-check-model").select_option("connection-check-healthy")
+    with page.expect_response(
+        lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
+        and chat_response.request.method == "POST",
+        timeout=15000,
+    ) as pending_chat:
+        page.locator("#connection-check-send").click(timeout=10000)
+    verify(context, "dashboard final success response", pending_chat.value.status == 200, pending_chat.value.status)
+    expect(page.locator("#connection-check-status")).to_contain_text("模型请求成功")
+    verify(
+        context,
+        "browser does not call provider-health check",
+        not any(request["path"].startswith("/dashboard/api/provider-health/check") for request in browser_requests),
+        "no provider-health request observed",
+    )
+    verify(context, "browser has no uncaught page errors", not page_errors, page_errors)
+    verify(context, "browser has no application console errors", not console_errors, console_errors)
+    verify(context, "browser has no unexpected HTTP 5xx responses", not server_errors, server_errors)
+    context["validation"]["browser"] = {
+        "status": "passed",
+        "expected_http_console_errors": expected_http_console_errors,
+    }
 
 
 def run_smoke(context, output_dir):
     repo_root = Path(__file__).resolve().parents[1]
-    gateway_port, *provider_ports = available_ports(len(SCENARIOS) + 1)
+    gateway_port, provider_port = available_ports(2)
     base_url = f"http://127.0.0.1:{gateway_port}"
     gateway_binary = output_dir / "llm-router"
     config_path = output_dir / "gateway.yaml"
     gateway_log_path = output_dir / "gateway.log"
+    context["output_dir"] = output_dir
     context["validation"].update({"gateway_url": base_url, "config_path": str(config_path)})
 
     build = subprocess.run(
@@ -174,75 +358,85 @@ def run_smoke(context, output_dir):
         timeout=180,
     )
     build_output = (build.stdout or "") + (build.stderr or "")
-    context["validation"]["build_output"] = build_output
     verify(context, "gateway build", build.returncode == 0, build_output or "go build succeeded")
 
-    config_lines = [f'server:\n  address: "127.0.0.1:{gateway_port}"\n', "providers:"]
-    for provider_port, (name, (_scenario, model_id)) in zip(provider_ports, SCENARIOS.items()):
+    fixture_secret = context["fixture_secret"]
+    invalid_fixture_secret = context["invalid_fixture_secret"]
+    config_lines = [
+        f'server:\n  address: "127.0.0.1:{gateway_port}"\n',
+        "providers:",
+        "  - name: connection-check-unauthorized-fixture",
+        f'    base_url: "http://127.0.0.1:{provider_port}/v1"',
+        f"    api_key: ${{{INVALID_API_KEY_ENV}}}",
+        "    models:",
+        f"      - alias: connection-check-unauthorized",
+        f"        model: {UNAUTHORIZED_MODEL}",
+        "  - name: connection-check-fixture",
+        f'    base_url: "http://127.0.0.1:{provider_port}/v1"',
+        f"    api_key: ${{{API_KEY_ENV}}}",
+        "    models:",
+    ]
+    for alias, scenario in SCENARIOS.items():
+        if alias == "connection-check-unauthorized":
+            continue
         config_lines.extend([
-            f"  - name: {name}",
-            f'    base_url: "http://127.0.0.1:{provider_port}/v1"',
-            "    models:",
-            f"      - alias: {name}-model",
-            f"        model: {model_id}",
+            f"      - alias: {alias}",
+            f"        model: {scenario['upstream_model']}",
         ])
     config_path.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
 
-    history_lock = threading.Lock()
     context["request_history"] = []
-    servers = make_provider_servers(provider_ports, context["request_history"], history_lock)
-    context["providers"] = servers
-    for server in servers:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        context["provider_threads"].append(thread)
+    history_lock = threading.Lock()
+    server = make_provider_server(provider_port, context["request_history"], history_lock, fixture_secret)
+    context["provider"] = server
+    provider_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    provider_thread.start()
+    context["provider_thread"] = provider_thread
 
+    gateway_env = os.environ.copy()
+    gateway_env[API_KEY_ENV] = fixture_secret
+    gateway_env[INVALID_API_KEY_ENV] = invalid_fixture_secret
     with gateway_log_path.open("w", encoding="utf-8") as log_file:
         context["gateway"] = subprocess.Popen(
             [str(gateway_binary), "--config", str(config_path)],
             cwd=repo_root,
+            env=gateway_env,
             stdout=log_file,
             stderr=subprocess.STDOUT,
         )
     wait_for_gateway(context["gateway"], base_url)
 
-    status, report = request_json(f"{base_url}/dashboard/api/provider-health/check", method="POST", timeout=15)
-    verify(context, "health check POST returns HTTP 200", status == 200, status)
-    verify(context, "health check report has timestamp", bool(report.get("checked_at")), report.get("checked_at"))
-    validate_report(context, report, "API")
-    write_json(output_dir / "health-report.json", report)
+    status, models = request_json(f"{base_url}/v1/models")
+    expected_aliases = list(SCENARIOS)
+    verify(context, "GET /v1/models returns HTTP 200", status == 200, status)
+    verify(context, "GET /v1/models lists configured aliases", model_ids(models) == expected_aliases, model_ids(models))
+    write_json(output_dir / "models.json", models)
+    validate_direct_chat(context, base_url)
+    run_dashboard_smoke(context, base_url)
 
-    try:
-        from playwright.sync_api import expect, sync_playwright
-    except ImportError as error:
-        raise RuntimeError("Python Playwright is required for the dashboard portion of this smoke") from error
-
-    context["playwright"] = sync_playwright().start()
-    context["browser"] = context["playwright"].chromium.launch(headless=True)
-    page = context["browser"].new_page(viewport={"width": 1440, "height": 1100}, device_scale_factor=1)
-    context["page"] = page
-    page_errors = []
-    page.on("pageerror", lambda error: page_errors.append(str(error)))
-    page.goto(f"{base_url}/#provider-health", wait_until="domcontentloaded", timeout=30000)
-    expect(page.locator("#provider-health-list")).to_contain_text("connection-check-healthy", timeout=15000)
-    button = page.locator("#refresh-provider-health")
-    with page.expect_response(
-        lambda response: response.url.endswith("/dashboard/api/provider-health/check")
-        and response.request.method == "POST",
-        timeout=15000,
-    ) as pending:
-        button.click(timeout=10000)
-    response = pending.value
-    verify(context, "dashboard refresh returns HTTP 200", response.status == 200, response.status)
-    expect(page.locator("#health-message")).to_have_text("服务商检查完成。", timeout=15000)
-    expect(page.locator("#health-provider-count")).to_have_text("4")
-    expect(page.locator("#health-healthy-count")).to_have_text("1")
-    expect(page.locator("#health-unavailable-count")).to_have_text("3")
-    validate_report(context, response.json(), "Dashboard")
-    verify(context, "dashboard displays HTTP 401", page.locator("#provider-health-list").inner_text().count("401") > 0, "401 detail rendered")
-    verify(context, "dashboard displays HTTP 429", page.locator("#provider-health-list").inner_text().count("429") > 0, "429 detail rendered")
-    verify(context, "dashboard displays timeout", "timeout" in page.locator("#provider-health-list").inner_text().lower(), "timeout detail rendered")
-    verify(context, "browser has no uncaught page errors", not page_errors, page_errors)
+    fixture_requests = context["request_history"]
+    chat_requests = [request for request in fixture_requests if request["method"] == "POST"]
+    browser_passed = context["validation"].get("browser", {}).get("status") == "passed"
+    expected_chat_requests = sum(not scenario.get("delay_seconds") for scenario in SCENARIOS.values())
+    if browser_passed:
+        expected_chat_requests += len(SCENARIOS) + 1
+    verify(
+        context,
+        "fixture receives only chat completion requests",
+        len(chat_requests) == expected_chat_requests,
+        len(chat_requests),
+    )
+    verify(context, "fixture receives no model-directory probes", not any(request["path"].endswith("/models") for request in fixture_requests), fixture_requests)
+    verify(
+        context,
+        "fixture receives valid auth except for the synthetic unauthorized model",
+        all(
+            request["auth_present"]
+            and request["auth_matches"] == (request["model"] != UNAUTHORIZED_MODEL)
+            for request in fixture_requests
+        ),
+        [{"model": request["model"], "auth_present": request["auth_present"], "auth_matches": request["auth_matches"]} for request in fixture_requests],
+    )
 
 
 def stop_process(process):
@@ -258,17 +452,40 @@ def stop_process(process):
     return process.returncode
 
 
+def sanitize_artifacts(output_dir, secrets_to_check):
+    leaked_paths = []
+    secret_values = [secret.encode("utf-8") for secret in secrets_to_check]
+    for path in output_dir.iterdir():
+        if not path.is_file():
+            continue
+        content = path.read_bytes()
+        leaked_secrets = [secret for secret in secret_values if secret in content]
+        if not leaked_secrets:
+            continue
+        leaked_paths.append(path.name)
+        if path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+            path.unlink()
+        else:
+            for secret in leaked_secrets:
+                content = content.replace(secret, b"[REDACTED]")
+            path.write_bytes(content)
+    return leaked_paths
+
+
 def main():
     output_dir = artifact_directory()
     context = {
+        "fixture_secret": secrets.token_urlsafe(32),
+        "invalid_fixture_secret": secrets.token_urlsafe(32),
         "validation": {"status": "running", "checks": []},
         "request_history": [],
-        "providers": [],
-        "provider_threads": [],
+        "provider": None,
+        "provider_thread": None,
         "gateway": None,
         "playwright": None,
         "browser": None,
         "page": None,
+        "browser_requests": [],
     }
     failure = None
     exit_code = 0
@@ -302,26 +519,42 @@ def main():
                 context["validation"].setdefault("process_exit_codes", {})["gateway"] = return_code
         except Exception as error:
             cleanup_errors.append(f"Could not stop gateway: {error}")
-        for server in context["providers"]:
+        server = context.get("provider")
+        if server is not None:
             try:
                 server.shutdown()
                 server.server_close()
             except Exception as error:
-                cleanup_errors.append(f"Could not stop {server.provider_name}: {error}")
-        for thread in context["provider_threads"]:
-            thread.join(timeout=5)
+                cleanup_errors.append(f"Could not stop fixture server: {error}")
+        provider_thread = context.get("provider_thread")
+        if provider_thread is not None:
+            provider_thread.join(timeout=5)
         if cleanup_errors:
             context["validation"]["status"] = "failed"
             failure = (failure + "\n" if failure else "") + "\n".join(cleanup_errors)
             exit_code = 1
         write_json(output_dir / "upstream-requests.json", context["request_history"])
+        write_json(output_dir / "browser-requests.json", context["browser_requests"])
+        if failure and exit_code:
+            (output_dir / "failure.log").write_text(failure, encoding="utf-8")
+        elif (output_dir / "failure.log").exists():
+            (output_dir / "failure.log").unlink()
+        leaked_paths = sanitize_artifacts(
+            output_dir,
+            (context["fixture_secret"], context["invalid_fixture_secret"]),
+        )
+        if leaked_paths:
+            context["validation"]["status"] = "failed"
+            context["validation"]["credential_leak"] = {"redacted_files": leaked_paths}
+            failure = (failure + "\n" if failure else "") + "Fixture API key was found and redacted in generated artifacts."
+            (output_dir / "failure.log").write_text(failure, encoding="utf-8")
+            sanitize_artifacts(
+                output_dir,
+                (context["fixture_secret"], context["invalid_fixture_secret"]),
+            )
+            exit_code = 1
         write_json(output_dir / "validation.json", context["validation"])
         (output_dir / "exit-code.txt").write_text(f"{exit_code}\n", encoding="utf-8")
-        failure_path = output_dir / "failure.log"
-        if exit_code:
-            failure_path.write_text(failure or "Connection check smoke failed.\n", encoding="utf-8")
-        elif failure_path.exists():
-            failure_path.unlink()
 
     print(f"Connection check smoke {context['validation']['status']}. Artifacts: {output_dir}")
     if exit_code:

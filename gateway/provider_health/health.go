@@ -111,12 +111,7 @@ func checkProvider(ctx context.Context, client *http.Client, provider Provider) 
 			if err == nil {
 				defer response.Body.Close()
 				if response.StatusCode < 200 || response.StatusCode >= 300 {
-					body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-					detail := strings.TrimSpace(string(body))
 					err = fmt.Errorf("GET /models returned %s", response.Status)
-					if detail != "" {
-						err = fmt.Errorf("%w: %s", err, detail)
-					}
 				} else {
 					var models modelList
 					if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&models); decodeErr != nil {
