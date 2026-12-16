@@ -13,7 +13,15 @@ func TestConversationSurvivesReopenAndCanBeUpdatedAndDeleted(t *testing.T) {
 	}
 	created, err := store.Create(Conversation{
 		Title: "First chat", SystemInstruction: "Be concise", Model: "local",
-		Messages: []Message{{Role: "user", Content: "hello"}, {Role: "assistant", Content: "hi", Model: "local"}},
+		Messages: []Message{
+			{Role: "user", Content: "hello"},
+			{
+				Role: "assistant", Content: "hi", Model: "local", RouteModel: "local", Provider: "test-provider",
+				UpstreamModel: "actual-model", LatencyMS: 31, Usage: map[string]any{"total_tokens": float64(5)},
+				RouteAttempts:        []RouteAttempt{{Attempt: 1, Model: "local", Upstream: "test-provider", Result: "success", DurationMS: 31}},
+				RouteAttemptsAtStart: true, CompletionStatus: "complete",
+			},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +35,9 @@ func TestConversationSurvivesReopenAndCanBeUpdatedAndDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, exists := store.Get(created.ID)
-	if !exists || reopened.Title != "First chat" || len(reopened.Messages) != 2 || reopened.Messages[1].Model != "local" {
+	if !exists || reopened.Title != "First chat" || len(reopened.Messages) != 2 || reopened.Messages[1].Model != "local" ||
+		reopened.Messages[1].UpstreamModel != "actual-model" || reopened.Messages[1].CompletionStatus != "complete" ||
+		len(reopened.Messages[1].RouteAttempts) != 1 || reopened.Messages[1].Usage["total_tokens"] != float64(5) {
 		t.Fatalf("reopened conversation = %+v, exists=%t", reopened, exists)
 	}
 	updated, err := store.Update(created.ID, Conversation{
