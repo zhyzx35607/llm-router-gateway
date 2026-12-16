@@ -155,6 +155,7 @@ const requestCurlSystem = document.querySelector('#request-curl-system');
 const requestCurlMessage = document.querySelector('#request-curl-message');
 const requestCurlGenerate = document.querySelector('#request-curl-generate');
 const requestCurlRun = document.querySelector('#request-curl-run');
+const requestCurlStop = document.querySelector('#request-curl-stop');
 const requestCurlStatus = document.querySelector('#request-curl-status');
 const requestCurlResult = document.querySelector('#request-curl-result');
 const requestCurlCode = document.querySelector('#request-curl-code code');
@@ -347,6 +348,7 @@ let requestTemplateCurlVersion = 0;
 let requestCurlLanguage = 'curl';
 let requestCurlRequest = null;
 let requestCurlController = null;
+let requestCurlRunning = false;
 let connectionCheckModels = [];
 let connectionCheckModelsLoading = false;
 let connectionCheckBusy = false;
@@ -1737,6 +1739,7 @@ function updateRequestCurlControls() {
   requestCurlModel.disabled = !requestCurlModel.value;
   requestCurlGenerate.disabled = requestCurlModel.disabled || Boolean(requestCurlController);
   requestCurlRun.disabled = requestCurlGenerate.disabled || !requestCurlRequest;
+  requestCurlStop.hidden = !requestCurlRunning;
 }
 
 function setRequestCurlStatus(message, isError = false) {
@@ -1832,7 +1835,8 @@ function formatRequestCurlResponseMeta(replayed, route, elapsed, requestedModel,
   ].filter(Boolean);
   if (route?.attempts?.length) {
     const outcomes = route.attempts.map((attempt) => {
-      const resultLabel = attempt.result === 'success' ? '成功' : attempt.result === 'failure' ? '失败' : attempt.result;
+      const labels = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+      const resultLabel = labels[attempt.result.toLowerCase()] || attempt.result;
       const upstream = attempt.upstream_model ? ` / ${attempt.upstream_model}` : '';
       const statusCode = Number.isFinite(attempt.status_code) ? `，HTTP ${attempt.status_code}` : '';
       return `第 ${attempt.attempt} 次：${attempt.model} → ${attempt.upstream}${upstream}（${resultLabel}${statusCode}，${attempt.duration_ms} ms）`;
@@ -2007,6 +2011,7 @@ function invalidateRequestCurlExample() {
   const hadExample = requestCurlRequest || requestCurlController;
   requestCurlController?.abort();
   requestCurlController = null;
+  requestCurlRunning = false;
   requestCurlRequest = null;
   requestCurlExamples = { curl: '', python: '', javascript: '' };
   requestCurlResult.hidden = true;
@@ -2102,6 +2107,7 @@ async function runRequestCurlExample() {
   const request = requestCurlRequest;
   const controller = new AbortController();
   requestCurlController = controller;
+  requestCurlRunning = true;
   updateRequestCurlControls();
   requestCurlResponse.hidden = false;
   requestCurlResponseCode.textContent = '';
@@ -2122,9 +2128,9 @@ async function runRequestCurlExample() {
     });
     route = readRequestCurlRouteMetadata(result);
     const replayed = await replayResponse(result, request.stream, (content) => {
-      if (!controller.signal.aborted) requestCurlResponseCode.append(content);
+      if (requestCurlController === controller && !controller.signal.aborted) requestCurlResponseCode.append(content);
     });
-    if (controller.signal.aborted) return;
+    if (requestCurlController !== controller) return;
     requestCurlResponseCode.textContent = replayed.content || '（模型未返回文本内容）';
     const incomplete = request.stream && !replayed.complete;
     requestCurlResponseMeta.textContent = formatRequestCurlResponseMeta(
@@ -2142,8 +2148,9 @@ async function runRequestCurlExample() {
     setRequestCurlResponseStatus('请求成功。');
     setRequestCurlStatus('试运行已完成。');
   } catch (error) {
-    if (controller.signal.aborted) return;
+    if (requestCurlController !== controller) return;
     const replayed = error.partialReplay || null;
+    if (replayed?.content) requestCurlResponseCode.textContent = replayed.content;
     requestCurlResponseMeta.textContent = formatRequestCurlResponseMeta(
       replayed,
       route,
@@ -2151,14 +2158,19 @@ async function runRequestCurlExample() {
       request.model,
       request.stream,
     );
-    const message = replayed
-      ? '流式响应中断，已收到的内容已保留，但响应可能不完整。'
-      : error.message || '试运行请求失败。';
+    const message = controller.signal.aborted
+      ? (replayed?.content ? '试运行已停止；已收到的文本已保留，响应未完成。' : '试运行已停止，响应未完成。')
+      : replayed
+        ? (replayed.content ? '流式响应中断，已收到的文本已保留，但回答未完成。' : '流式响应中断，回答未完成。')
+        : error.message || '试运行请求失败。';
     setRequestCurlResponseStatus(message, true);
-    setRequestCurlStatus(replayed ? '试运行流式响应不完整。' : '试运行失败。', true);
+    setRequestCurlStatus(controller.signal.aborted
+      ? '试运行已停止，响应未完成。'
+      : replayed ? '试运行流式响应不完整。' : '试运行失败。', true);
   } finally {
-    if (!controller.signal.aborted) {
+    if (requestCurlController === controller) {
       requestCurlController = null;
+      requestCurlRunning = false;
       updateRequestCurlControls();
     }
   }
@@ -6592,6 +6604,7 @@ requestCurlTabs.forEach((tab) => {
 });
 requestCurlCopy.addEventListener('click', copyRequestCurlExample);
 requestCurlRun.addEventListener('click', runRequestCurlExample);
+requestCurlStop.addEventListener('click', () => requestCurlController?.abort());
 requestTemplateJSON.addEventListener('input', invalidateRequestTemplateCurl);
 requestTemplateViewCurl.addEventListener('click', viewRequestTemplateCurl);
 requestTemplateCopyCurl.addEventListener('click', copyRequestTemplateCurl);
