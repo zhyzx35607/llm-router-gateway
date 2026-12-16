@@ -29,6 +29,9 @@ providers:
     models:
       - alias: alpha-model
         model: upstream-alpha
+        fallback_models:
+          - beta-model
+          - gamma-model
       - alias: shared-model
         model: upstream-alpha-shared
   - name: beta
@@ -39,7 +42,13 @@ providers:
         model: upstream-beta
       - alias: shared-model
         model: upstream-beta-shared
-`, server.URL, server.URL)
+  - name: gamma
+    base_url: %q
+    api_key: test-key
+    models:
+      - alias: gamma-model
+        model: upstream-gamma
+`, server.URL, server.URL, server.URL)
 	writeRouteMatrixTestFile(t, configPath, []byte(config))
 	writeRouteMatrixTestFile(t, filepath.Join(tempDir, "profiles.json"), []byte(`{"profiles":[{"name":"direct"}]}`))
 
@@ -58,10 +67,28 @@ providers:
 	}
 
 	text := output.String()
-	for _, expected := range []string{"alpha-model", `服务商 "alpha"`, "未匹配", "unknown-model", "beta-model", `服务商 "beta"`, "shared-model"} {
+	for _, expected := range []string{
+		"alpha-model",
+		`服务商 "alpha"`,
+		"匹配规则：路由策略 \"direct\"",
+		"选中路由：服务商 alpha，模型 alpha-model（上游模型 upstream-alpha）",
+		"候选路由（按尝试顺序）",
+		`选择原因：路由策略 "direct" 未配置模型优先级，因此使用请求别名 "alpha-model"。`,
+		"未匹配",
+		"unknown-model",
+		"[unknown_model] 未找到模型别名",
+		"beta-model",
+		`服务商 "beta"`,
+		"shared-model",
+	} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("batch output does not contain %q:\n%s", expected, text)
 		}
+	}
+	firstFallback := strings.Index(text, "2. 备用：服务商 beta，模型 beta-model")
+	secondFallback := strings.Index(text, "3. 备用：服务商 gamma，模型 gamma-model")
+	if firstFallback < 0 || secondFallback < 0 || firstFallback >= secondFallback {
+		t.Errorf("configured fallback order is not preserved:\n%s", text)
 	}
 	unknownIndex := strings.Index(text, "未匹配")
 	if unknownIndex < 0 {
@@ -118,10 +145,11 @@ providers:
       - alias: alpha-model
         model: upstream-alpha
 `))
-	writeRouteMatrixTestFile(t, filepath.Join(tempDir, "profiles.json"), []byte(`{"profiles":[{"name":"known"}]}`))
+	writeRouteMatrixTestFile(t, filepath.Join(tempDir, "profiles.json"), []byte(`{"profiles":[{"name":"known"},{"name":"blocked","model_priorities":["alpha-model"],"excluded_providers":["alpha"]}]}`))
 	inputPath := filepath.Join(tempDir, "requests.json")
 	writeRouteMatrixTestFile(t, inputPath, []byte(`[
 		{"model":"alpha-model","profile":"unknown"},
+		{"model":"alpha-model","profile":"blocked"},
 		{"model":"alpha-model","profile":"known"}
 	]`))
 
@@ -130,11 +158,35 @@ providers:
 		t.Fatalf("runRoutePreview() error = %v; output: %s", err, output.String())
 	}
 	text := output.String()
-	if !strings.Contains(text, `[1] 模型 "alpha-model"：未匹配`) || !strings.Contains(text, `routing profile "unknown" not found`) {
+	if !strings.Contains(text, `[1] 模型 "alpha-model"：未匹配（[unknown_profile] 未找到路由策略 "unknown"。）`) {
 		t.Errorf("output does not identify the unknown profile as unmatched: %s", text)
 	}
-	if !strings.Contains(text, `[2] 模型 "alpha-model"：命中服务商 "alpha"`) {
+	if !strings.Contains(text, `[2] 模型 "alpha-model"：未匹配（[no_available_route]`) {
+		t.Errorf("output does not identify the blocked profile as unmatched: %s", text)
+	}
+	if !strings.Contains(text, `[3] 模型 "alpha-model"：命中服务商 "alpha"`) {
 		t.Errorf("output does not continue to the later request: %s", text)
+	}
+}
+
+func TestRunRoutePreviewSingleReportsStructuredUnmatchedReason(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "config.yaml")
+	writeRouteMatrixTestFile(t, configPath, []byte(`providers:
+  - name: alpha
+    models:
+      - alias: alpha-model
+        model: upstream-alpha
+`))
+
+	var output bytes.Buffer
+	if err := runRoutePreview([]string{"--config", configPath, "--model", "unknown-model"}, &output); err != nil {
+		t.Fatalf("runRoutePreview() error = %v; output: %s", err, output.String())
+	}
+	for _, expected := range []string{"匹配状态：未匹配", "未匹配原因：[unknown_model] 未找到模型别名 \"unknown-model\"。"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("single output does not contain %q:\n%s", expected, output.String())
+		}
 	}
 }
 

@@ -244,7 +244,20 @@ go run ./cmd/llm-router route-preview \
   --input-file examples/route-preview.json
 ```
 
-命令逐条输出所选服务商和模型，或未匹配时的原因。批量预览只在本地读取配置并计算路由，不调用上游服务商，也不发送模型请求。
+命令只读取本地配置并计算候选路由，不探测服务商状态、不联系上游，也不发送模型请求。批量输出会为命中项列出匹配规则、选中路由和按尝试顺序排列的候选路由；未匹配项会显示原因码和说明。以上示例的关键输出如下：
+
+```text
+[1] 模型 "budget"：命中服务商 "private"，模型 "rapid"（上游模型 "demo-fast-model"）
+路由策略：fast
+匹配规则：路由策略 "fast"
+选中路由：服务商 private，模型 rapid（上游模型 demo-fast-model）
+候选路由（按尝试顺序）：
+  1. 【选中】服务商 private，模型 rapid（上游模型 demo-fast-model）
+  2. 备用：服务商 public，模型 budget（上游模型 demo-budget-model）
+选择原因：路由策略 "fast" 选择了优先级第 1 位的模型 "rapid"。
+...
+[3] 模型 "not-configured"：未匹配（[unknown_model] 未找到模型别名 "not-configured"。）
+```
 
 也可以直接调用管理接口（网关默认地址为 `http://127.0.0.1:8080`）：
 
@@ -254,7 +267,7 @@ curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
   -d '{"model":"preferred"}'
 ```
 
-响应中的 `matched_rule` 表示匹配到的规则，`selected` 是首选路由，`fallback` 数组按网关实际尝试顺序返回；每项包含服务商 `provider`、网关别名 `model` 和上游模型 `upstream_model`。需要指定路由策略时，在请求体中加入已配置的 `router_profile` 名称，例如：
+命中时，响应中的 `matched` 为 `true`，`matched_rule` 表示匹配规则，`reason` 说明选择原因，`selected` 是首选路由，`fallback` 数组按尝试顺序返回。路由项包含服务商 `provider`、网关别名 `model` 和上游模型 `upstream_model`。未匹配时接口仍返回 HTTP 200，`matched` 为 `false`，并在 `unmatched_reason` 中提供原因码 `code` 和说明 `message`。需要指定路由策略时，在请求体中加入已配置的 `router_profile` 名称，例如：
 
 ```sh
 curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
