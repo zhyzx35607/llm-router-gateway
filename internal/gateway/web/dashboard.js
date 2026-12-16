@@ -5526,7 +5526,7 @@ async function streamResponse(result, startedAt, onFirstContent) {
 
   while (true) {
     const { value, done } = await reader.read();
-    buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+    buffer = (buffer + decoder.decode(value || new Uint8Array(), { stream: !done })).replace(/\r\n/g, '\n');
     let boundary;
     while ((boundary = buffer.indexOf('\n\n')) !== -1) {
       const rawEvent = buffer.slice(0, boundary);
@@ -6320,7 +6320,7 @@ async function streamConversationResponse(result, assistant, responseNode) {
   try {
     while (true) {
       const { value, done } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n');
+      buffer = (buffer + decoder.decode(value || new Uint8Array(), { stream: !done })).replace(/\r\n/g, '\n');
       let boundary;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const rawEvent = buffer.slice(0, boundary);

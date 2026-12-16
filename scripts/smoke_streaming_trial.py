@@ -21,8 +21,8 @@ PROVIDER = "streaming-trial"
 ALIAS = "stream-smoke"
 UPSTREAM_MODEL = "stream-smoke-upstream"
 MODEL_ID = ALIAS
-PROMPTS = ["complete stream", "upstream disconnect"]
-PARTIALS = ["held partial ", "disconnect partial "]
+PROMPTS = ["complete stream", "upstream disconnect", "conversation CRLF stream"]
+PARTIALS = ["held partial ", "disconnect partial ", "conversation partial "]
 COMPLETION = "then completed."
 
 
@@ -88,8 +88,8 @@ def make_provider_server(port, history, history_lock, gates):
     class ProviderHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def _write_frame(self, value):
-            frame = f"data: {json.dumps(value, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
+        def _write_frame(self, value, line_ending="\n"):
+            frame = f"data: {json.dumps(value, ensure_ascii=False, separators=(',', ':'))}{line_ending}{line_ending}".encode("utf-8")
             self.wfile.write(frame)
             self.wfile.flush()
 
@@ -130,7 +130,8 @@ def make_provider_server(port, history, history_lock, gates):
             self.end_headers()
             self.close_connection = True
             try:
-                self._write_frame({"choices": [{"delta": {"content": PARTIALS[request_number - 1]}}]})
+                if request_number != 3:
+                    self._write_frame({"choices": [{"delta": {"content": PARTIALS[request_number - 1]}}]})
                 if request_number == 1:
                     gates["first_chunk"].set()
                     if not gates["finish_first"].wait(timeout=30):
@@ -144,6 +145,20 @@ def make_provider_server(port, history, history_lock, gates):
                         self.connection.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
+                elif request_number == 3:
+                    self._write_frame(
+                        {"choices": [{"delta": {"content": PARTIALS[2]}}]},
+                        line_ending="\r\n",
+                    )
+                    gates["conversation_first_chunk"].set()
+                    if not gates["finish_conversation"].wait(timeout=30):
+                        raise TimeoutError("Timed out waiting to finish the conversation fixture stream")
+                    self._write_frame(
+                        {"choices": [{"delta": {"content": COMPLETION}}]},
+                        line_ending="\r\n",
+                    )
+                    self.wfile.write(b"data: [DONE]\r\n\r\n")
+                    self.wfile.flush()
                 else:
                     raise AssertionError(f"Unexpected upstream request number {request_number}")
             except (BrokenPipeError, ConnectionResetError, OSError):
@@ -224,6 +239,84 @@ def run_browser_scenarios(context, gateway_url, output_dir):
             context["browser_events"]["chat_requests"].append(body)
 
     page.on("request", record_browser_request)
+    page.add_init_script(
+        r"""
+        (() => {
+          const conversationPrompt = __CONVERSATION_PROMPT__;
+          const originalFetch = window.fetch.bind(window);
+          window.__streamingTrialCrlfSplit = { observed: false };
+          window.fetch = async (input, init) => {
+            const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+            let body;
+            try {
+              body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+            } catch {
+              body = null;
+            }
+            const isConversationTrial = url.pathname === '/v1/chat/completions'
+              && body?.messages?.some((message) => message.role === 'user' && message.content === conversationPrompt);
+            const response = await originalFetch(input, init);
+            if (!isConversationTrial || !response.body) return response;
+
+            const reader = response.body.getReader();
+            const delimiter = [13, 10, 13, 10];
+            const stream = new ReadableStream({
+              async start(controller) {
+                let chunks = [];
+                let size = 0;
+                let boundary = -1;
+                try {
+                  while (boundary < 0) {
+                    const result = await reader.read();
+                    if (result.done) {
+                      for (const chunk of chunks) controller.enqueue(chunk);
+                      controller.close();
+                      return;
+                    }
+                    chunks.push(result.value);
+                    size += result.value.length;
+                    const bytes = new Uint8Array(size);
+                    let offset = 0;
+                    for (const chunk of chunks) {
+                      bytes.set(chunk, offset);
+                      offset += chunk.length;
+                    }
+                    for (let index = 0; index <= bytes.length - delimiter.length; index++) {
+                      if (delimiter.every((byte, part) => bytes[index + part] === byte)) {
+                        boundary = index;
+                        break;
+                      }
+                    }
+                    if (boundary >= 0) {
+                      controller.enqueue(bytes.slice(0, boundary + 1));
+                      controller.enqueue(bytes.slice(boundary + 1, boundary + 3));
+                      controller.enqueue(bytes.slice(boundary + 3));
+                      window.__streamingTrialCrlfSplit.observed = true;
+                      chunks = [];
+                    }
+                  }
+                  while (true) {
+                    const result = await reader.read();
+                    if (result.done) break;
+                    controller.enqueue(result.value);
+                  }
+                  controller.close();
+                } catch (error) {
+                  controller.error(error);
+                } finally {
+                  reader.releaseLock();
+                }
+              },
+            });
+            return new Response(stream, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            });
+          };
+        })();
+        """.replace("__CONVERSATION_PROMPT__", json.dumps(PROMPTS[2]))
+    )
     page.goto(gateway_url, wait_until="domcontentloaded", timeout=30000)
     model_select = page.locator("#request-curl-model")
     page.wait_for_function(
@@ -300,19 +393,55 @@ def run_browser_scenarios(context, gateway_url, output_dir):
     page.screenshot(path=str(output_dir / "disconnected-stream.png"))
     assert_request_count(context, 2, "disconnected response")
 
+    conversation_model = page.locator("#conversation-model")
+    page.wait_for_function(
+        "Array.from(document.querySelector('#conversation-model').options)"
+        f".some((option) => option.value === {json.dumps(MODEL_ID)})",
+        timeout=15000,
+    )
+    conversation_model.select_option(MODEL_ID)
+    page.locator("#conversation-prompt").fill(PROMPTS[2])
+    page.locator("#send-conversation").click()
+    wait_for_event(context["gates"]["conversation_first_chunk"], "conversation CRLF SSE chunk")
+    wait_for_request_count(context, 3)
+    page.wait_for_function(
+        "() => { const message = document.querySelector('#conversation-messages .conversation-message.assistant:last-of-type'); "
+        "return message?.querySelector('.conversation-message-text')?.textContent === 'conversation partial ' "
+        "&& message.querySelector('.conversation-message-status')?.textContent === '正在生成…'; }",
+        timeout=15000,
+    )
+    split_observed = page.evaluate("window.__streamingTrialCrlfSplit?.observed === true")
+    verify(context, "conversation stream splits the CRLF delimiter across browser reads",
+           split_observed, f"split observed: {split_observed}")
+    verify(context, "conversation answer appears while the upstream is still open",
+           context["gates"]["conversation_first_chunk"].is_set()
+           and not context["gates"]["finish_conversation"].is_set(),
+           "the first answer segment is visible before the fixture releases the response")
+    page.screenshot(path=str(output_dir / "conversation-partial.png"))
+    assert_request_count(context, 3, "conversation partial response")
+    context["gates"]["finish_conversation"].set()
+    page.wait_for_function(
+        "() => { const message = document.querySelector('#conversation-messages .conversation-message.assistant:last-of-type'); "
+        "return message?.querySelector('.conversation-message-text')?.textContent === 'conversation partial then completed.' "
+        "&& message.querySelector('.conversation-message-status')?.textContent === '已完成'; }",
+        timeout=15000,
+    )
+    page.screenshot(path=str(output_dir / "conversation-completed.png"))
+
     page.wait_for_timeout(150)
-    assert_request_count(context, 2, "both scenarios")
+    assert_request_count(context, 3, "all scenarios")
     verify(context, "browser generates exactly two examples",
            len(context["browser_events"]["example_requests"]) == 2,
            f"found {len(context['browser_events']['example_requests'])}")
     browser_requests = context["browser_events"]["chat_requests"]
-    verify(context, "browser sends exactly two chat requests", len(browser_requests) == 2,
+    verify(context, "browser sends exactly three chat requests", len(browser_requests) == 3,
            f"found {len(browser_requests)}")
     expected_order = [
         ("/dashboard/api/request-curl", PROMPTS[0]),
         ("/v1/chat/completions", PROMPTS[0]),
         ("/dashboard/api/request-curl", PROMPTS[1]),
         ("/v1/chat/completions", PROMPTS[1]),
+        ("/v1/chat/completions", PROMPTS[2]),
     ]
     observed_order = []
     for event in context["browser_events"]["request_order"]:
@@ -330,7 +459,7 @@ def run_browser_scenarios(context, gateway_url, output_dir):
                bool(user_messages) and user_messages[-1] == PROMPTS[index], json.dumps(user_messages, ensure_ascii=False))
     with context["history_lock"]:
         requests = list(context["upstream_requests"])
-    verify(context, "upstream receives exactly two chat requests", len(requests) == 2,
+    verify(context, "upstream receives exactly three chat requests", len(requests) == 3,
            f"found {len(requests)}")
     for index, request in enumerate(requests):
         verify(context, f"upstream request {index + 1} is the expected model and stream",
@@ -434,6 +563,8 @@ def main():
             "first_chunk": threading.Event(),
             "finish_first": threading.Event(),
             "disconnected": threading.Event(),
+            "conversation_first_chunk": threading.Event(),
+            "finish_conversation": threading.Event(),
         },
         "provider_server": None,
         "provider_thread": None,
@@ -452,7 +583,7 @@ def main():
         context["validation"]["failure"] = failure
         exit_code = 1
     finally:
-        for gate_name in ("finish_first",):
+        for gate_name in ("finish_first", "finish_conversation"):
             context["gates"][gate_name].set()
         cleanup_errors = []
         page = context.get("page")

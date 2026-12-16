@@ -68,6 +68,24 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test streaming request trial
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export STREAMING_TRIAL_ARTIFACT_DIR="$RUNNER_TEMP/streaming-trial-artifacts"
+          bash scripts/smoke_streaming_trial.sh
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/partial-stream.png"
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/completed-stream.png"
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/disconnected-stream.png"
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-partial.png"
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-completed.png"
+          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: streaming-trial-browser-smoke
+          path: ${{ runner.temp }}/streaming-trial-artifacts/
       - name: Smoke test dashboard connection check
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
