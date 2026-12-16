@@ -1342,23 +1342,31 @@ func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "所选服务商未配置该模型"})
 			return
 		}
-		writeJSON(w, http.StatusOK, route_preview.Result{
+		result := route_preview.Result{
 			RequestedModel: requestedModel,
+			Matched:        true,
 			MatchedRule:    "direct model alias",
+			Reason:         fmt.Sprintf("按固定服务商 %q 选择，并验证该服务商配置了请求模型别名。", model.Provider.Name),
 			Selected: route_preview.Hop{
 				Provider:      model.Provider.Name,
 				Model:         model.Alias,
 				UpstreamModel: model.Model,
 			},
 			Fallback: []route_preview.Hop{},
-		})
+		}
+		writeJSON(w, http.StatusOK, result)
 		return
 	}
 	profileName := strings.TrimSpace(r.Header.Get("X-Router-Profile"))
 	if profileName == "" {
 		profileName = strings.TrimSpace(input.RouterProfile)
 	}
-	result, err := g.PreviewRoute(profileName, input.Model)
+	result := route_preview.Explain(profileName, input.Model, g.routingProfiles, g.previewProviders)
+	if !result.Matched {
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+	result, err := g.addConfiguredPreviewFallbacks(result)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1368,10 +1376,14 @@ func (g *Gateway) handleRoutePreview(w http.ResponseWriter, r *http.Request) {
 
 // PreviewRoute evaluates a request against the loaded routing configuration.
 func (g *Gateway) PreviewRoute(profileName, requestedModel string) (route_preview.Result, error) {
-	result, err := route_preview.Evaluate(profileName, requestedModel, g.routingProfiles, g.previewProviders)
-	if err != nil {
-		return route_preview.Result{}, err
+	result := route_preview.Explain(profileName, requestedModel, g.routingProfiles, g.previewProviders)
+	if result.UnmatchedReason != nil {
+		return route_preview.Result{}, errors.New(result.UnmatchedReason.Message)
 	}
+	return g.addConfiguredPreviewFallbacks(result)
+}
+
+func (g *Gateway) addConfiguredPreviewFallbacks(result route_preview.Result) (route_preview.Result, error) {
 	configuredFallbacks, err := g.configuredFallbackModels(g.modelByProvider[result.Selected.Provider][result.Selected.Model])
 	if err != nil {
 		return route_preview.Result{}, err

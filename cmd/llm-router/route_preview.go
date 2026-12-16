@@ -94,12 +94,22 @@ func runRoutePreview(args []string, output io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return writeRouteMatrixPreview(output, requests, *profileName, *providerName, profiles, providers)
+		var fallbacks map[string][]string
+		if routeMatrixHasUnpinnedRequest(requests, *providerName) {
+			fallbacks, err = readRoutePreviewFallbacks(*configPath, config.ModelFallbacks, config)
+			if err != nil {
+				return err
+			}
+		}
+		return writeRouteMatrixPreview(output, requests, *profileName, *providerName, profiles, providers, fallbacks)
 	}
 
 	result, err := evaluateRoutePreviewRequest(*modelAlias, *profileName, *providerName, profiles, providers)
 	if err != nil {
 		return err
+	}
+	if !result.Matched {
+		return writeRoutePreviewUnmatched(output, result)
 	}
 	if strings.TrimSpace(*providerName) == "" {
 		fallbacks, err := readRoutePreviewFallbacks(*configPath, config.ModelFallbacks, config)
@@ -137,19 +147,46 @@ func evaluateRoutePreviewRequest(modelAlias, profileName, providerName string, p
 	if strings.TrimSpace(providerName) != "" {
 		selected, err := pinnedRoutePreviewHop(providers, providerName, modelAlias)
 		if err != nil {
-			return route_preview.Result{}, err
+			code := "provider_not_found"
+			for _, provider := range providers {
+				if provider.Name == strings.TrimSpace(providerName) {
+					code = "model_not_configured"
+					break
+				}
+			}
+			return route_preview.Result{
+				RequestedModel: strings.TrimSpace(modelAlias),
+				Matched:        false,
+				Fallback:       []route_preview.Hop{},
+				UnmatchedReason: &route_preview.UnmatchedReason{
+					Code:    code,
+					Message: err.Error(),
+				},
+			}, nil
 		}
 		return route_preview.Result{
 			RequestedModel: strings.TrimSpace(modelAlias),
+			Matched:        true,
 			MatchedRule:    "direct model alias",
 			Selected:       selected,
 			Fallback:       []route_preview.Hop{},
 		}, nil
 	}
-	return route_preview.Evaluate(profileName, modelAlias, profiles, providers)
+	return route_preview.Explain(profileName, modelAlias, profiles, providers), nil
 }
 
-func writeRouteMatrixPreview(output io.Writer, requests []routeMatrixRequest, defaultProfile, defaultProvider string, profiles []routingpolicies.Profile, providers []route_preview.Provider) error {
+func routeMatrixHasUnpinnedRequest(requests []routeMatrixRequest, defaultProvider string) bool {
+	if strings.TrimSpace(defaultProvider) == "" {
+		for _, request := range requests {
+			if strings.TrimSpace(request.Provider) == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func writeRouteMatrixPreview(output io.Writer, requests []routeMatrixRequest, defaultProfile, defaultProvider string, profiles []routingpolicies.Profile, providers []route_preview.Provider, fallbacks map[string][]string) error {
 	fmt.Fprintf(output, "批量路由预览：共 %d 条请求（只读，不调用上游）\n", len(requests))
 	for index, request := range requests {
 		profile := request.Profile
@@ -165,7 +202,24 @@ func writeRouteMatrixPreview(output io.Writer, requests []routeMatrixRequest, de
 			fmt.Fprintf(output, "[%d] 模型 %q：未匹配（%s）\n", index+1, request.Model, err)
 			continue
 		}
+		if !result.Matched {
+			reason := result.UnmatchedReason
+			if reason == nil {
+				fmt.Fprintf(output, "[%d] 模型 %q：未匹配\n", index+1, request.Model)
+			} else {
+				fmt.Fprintf(output, "[%d] 模型 %q：未匹配（[%s] %s）\n", index+1, request.Model, reason.Code, reason.Message)
+			}
+			continue
+		}
+		if strings.TrimSpace(provider) == "" {
+			configured := fallbacks[routePreviewKey(result.Selected.Provider, result.Selected.Model)]
+			result.Fallback = mergeRoutePreviewFallbacks(result.Selected, configured, result.Fallback, providers)
+		}
 		fmt.Fprintf(output, "[%d] 模型 %q：命中服务商 %q，模型 %q（上游模型 %q）\n", index+1, request.Model, result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
+		if result.Profile != "" {
+			fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
+		}
+		writeRoutePreviewExplanation(output, result, profiles, provider)
 	}
 	return nil
 }
@@ -348,6 +402,23 @@ func writeRoutePreview(output io.Writer, result route_preview.Result, profiles [
 	if result.Profile != "" {
 		fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
 	}
+	writeRoutePreviewExplanation(output, result, profiles, providerPin)
+	return nil
+}
+
+func writeRoutePreviewUnmatched(output io.Writer, result route_preview.Result) error {
+	fmt.Fprintf(output, "请求模型：%s\n", result.RequestedModel)
+	if result.Profile != "" {
+		fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
+	}
+	fmt.Fprintln(output, "匹配状态：未匹配")
+	if result.UnmatchedReason != nil {
+		fmt.Fprintf(output, "未匹配原因：[%s] %s\n", result.UnmatchedReason.Code, result.UnmatchedReason.Message)
+	}
+	return nil
+}
+
+func writeRoutePreviewExplanation(output io.Writer, result route_preview.Result, profiles []routingpolicies.Profile, providerPin string) {
 	fmt.Fprintf(output, "匹配规则：%s\n", routePreviewMatchedRule(result.MatchedRule))
 	fmt.Fprintf(output, "选中路由：服务商 %s，模型 %s（上游模型 %s）\n", result.Selected.Provider, result.Selected.Model, result.Selected.UpstreamModel)
 	fmt.Fprintln(output, "候选路由（按尝试顺序）：")
@@ -356,7 +427,6 @@ func writeRoutePreview(output io.Writer, result route_preview.Result, profiles [
 		fmt.Fprintf(output, "  %d. 备用：服务商 %s，模型 %s（上游模型 %s）\n", index+2, hop.Provider, hop.Model, hop.UpstreamModel)
 	}
 	fmt.Fprintf(output, "选择原因：%s\n", routePreviewReason(result, profiles, providerPin))
-	return nil
 }
 
 func routePreviewMatchedRule(rule string) string {
@@ -369,6 +439,9 @@ func routePreviewMatchedRule(rule string) string {
 func routePreviewReason(result route_preview.Result, profiles []routingpolicies.Profile, providerPin string) string {
 	if strings.TrimSpace(providerPin) != "" {
 		return fmt.Sprintf("按 --provider 固定到服务商 %q，并验证该服务商配置了请求模型别名。", result.Selected.Provider)
+	}
+	if strings.TrimSpace(result.Reason) != "" {
+		return result.Reason
 	}
 	if result.Profile == "" {
 		return fmt.Sprintf("未指定路由策略；请求模型别名由配置中的服务商 %q 直接匹配。", result.Selected.Provider)

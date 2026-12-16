@@ -1254,31 +1254,44 @@ function setRoutePreviewStatus(message, isError = false) {
 }
 
 function renderRoutePreview(payload) {
+  const matched = payload.matched !== false;
   const selected = payload.selected || {};
-  document.querySelector('#route-preview-rule').textContent = payload.matched_rule || '直接选择模型';
-  document.querySelector('#route-preview-selected').textContent = `${selected.provider || '未知服务商'} / ${selected.model || '未知模型'}`;
-  document.querySelector('#route-preview-upstream').textContent = selected.upstream_model
+  document.querySelector('#route-preview-rule').textContent = matched
+    ? payload.matched_rule || '直接选择模型'
+    : '未匹配';
+  document.querySelector('#route-preview-selected-wrap').hidden = !matched;
+  document.querySelector('#route-preview-selected').textContent = matched
+    ? `${selected.provider || '未知服务商'} / ${selected.model || '未知模型'}`
+    : '';
+  document.querySelector('#route-preview-upstream').textContent = matched && selected.upstream_model
     ? `上游模型：${selected.upstream_model}`
     : '';
-  const reason = typeof payload.reason === 'string'
+  const reason = !matched && payload.unmatched_reason && typeof payload.unmatched_reason.message === 'string'
+    ? payload.unmatched_reason.message.trim()
+    : typeof payload.reason === 'string'
     ? payload.reason.trim()
     : payload.reason && typeof payload.reason === 'object'
       ? JSON.stringify(payload.reason)
       : '';
+  document.querySelector('#route-preview-reason-label').textContent = matched ? '选择原因' : '未匹配原因';
   document.querySelector('#route-preview-reason').textContent = reason;
   document.querySelector('#route-preview-reason-wrap').hidden = !reason;
 
   const fallbackList = document.querySelector('#route-preview-fallback');
   fallbackList.replaceChildren();
-  for (const route of payload.fallback || []) {
-    const item = element('li', '', `${route.provider} / ${route.model}`);
-    if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `上游模型：${route.upstream_model}`));
-    fallbackList.append(item);
-  }
-  if (!fallbackList.childElementCount) {
-    fallbackList.append(element('li', 'route-preview-no-fallback', '未配置备用路由'));
+  document.querySelector('#route-preview-fallback-wrap').hidden = !matched;
+  if (matched) {
+    for (const route of payload.fallback || []) {
+      const item = element('li', '', `${route.provider} / ${route.model}`);
+      if (route.upstream_model) item.append(element('span', 'route-preview-upstream', `上游模型：${route.upstream_model}`));
+      fallbackList.append(item);
+    }
+    if (!fallbackList.childElementCount) {
+      fallbackList.append(element('li', 'route-preview-no-fallback', '未配置备用路由'));
+    }
   }
   routePreviewResult.hidden = false;
+  return matched;
 }
 
 async function previewRoute(event) {
@@ -1298,8 +1311,8 @@ async function previewRoute(event) {
       body: JSON.stringify(request),
     });
     if (!result.ok) throw new Error(await responseError(result, '无法预览路由'));
-    renderRoutePreview(await result.json());
-    setRoutePreviewStatus('路由预览已完成，未发送请求。');
+    const matched = renderRoutePreview(await result.json());
+    setRoutePreviewStatus(matched ? '路由预览已完成，未发送请求。' : '当前配置没有匹配的路由。');
   } catch (error) {
     setRoutePreviewStatus(error.message || '无法预览路由。', true);
   } finally {
