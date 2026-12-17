@@ -461,6 +461,7 @@ func mergeRoutePreviewFallbacks(selected route_preview.Hop, configuredAliases []
 }
 
 func writeRoutePreview(output io.Writer, result route_preview.Result, profiles []routingpolicies.Profile, providerPin string) error {
+	fmt.Fprintln(output, "只读预览：不会向上游发送请求。")
 	fmt.Fprintf(output, "请求模型：%s\n", result.RequestedModel)
 	if result.Profile != "" {
 		fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
@@ -470,6 +471,7 @@ func writeRoutePreview(output io.Writer, result route_preview.Result, profiles [
 }
 
 func writeRoutePreviewUnmatched(output io.Writer, result route_preview.Result) error {
+	fmt.Fprintln(output, "只读预览：不会向上游发送请求。")
 	fmt.Fprintf(output, "请求模型：%s\n", result.RequestedModel)
 	if result.Profile != "" {
 		fmt.Fprintf(output, "路由策略：%s\n", result.Profile)
