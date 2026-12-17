@@ -390,6 +390,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == endpointCheckAPIPath:
 		g.handleEndpointCheck(w, r)
+	case r.URL.Path == modelHealthCheckAPIPath:
+		g.handleModelHealthCheck(w, r)
 	case r.URL.Path == "/dashboard/api/model-presets" || strings.HasPrefix(r.URL.Path, "/dashboard/api/model-presets/"):
 		g.handleModelPresets(w, r)
 	case r.URL.Path == "/dashboard/api/model-favorites":

@@ -69,7 +69,12 @@ type Report struct {
 // matches its response against the configured model IDs.
 func Check(ctx context.Context, providers []Provider) Report {
 	report := Report{Providers: make([]ProviderResult, len(providers))}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	var wg sync.WaitGroup
 	for i, provider := range providers {
 		wg.Add(1)

@@ -83,6 +83,7 @@ const providerComparisonConfirmationCancel = document.querySelector('#provider-c
 const providerComparisonConfirmationSubmit = document.querySelector('#provider-comparison-confirmation-submit');
 const providerComparisonRequestTimeoutMS = 65000;
 const connectionCheckRequestTimeoutMS = 65000;
+const modelHealthCheckRequestTimeoutMS = 20000;
 const copyRequestButton = document.querySelector('#copy-request');
 const exportRequestButton = document.querySelector('#export-request');
 const chatForm = document.querySelector('#chat-form');
@@ -186,6 +187,14 @@ const connectionCheckResponse = document.querySelector('#connection-check-respon
 const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
 const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
 const connectionCheckRouteAttempts = document.querySelector('#connection-check-route-attempts');
+const modelHealthCheckModel = document.querySelector('#model-health-check-model');
+const modelHealthCheckButton = document.querySelector('#model-health-check-button');
+const modelHealthCheckStatus = document.querySelector('#model-health-check-status');
+const modelHealthCheckResult = document.querySelector('#model-health-check-result');
+const modelHealthCheckResultModel = document.querySelector('#model-health-check-result-model');
+const modelHealthCheckResultBadge = document.querySelector('#model-health-check-result-badge');
+const modelHealthCheckResultDuration = document.querySelector('#model-health-check-result-duration');
+const modelHealthCheckResultMessage = document.querySelector('#model-health-check-result-message');
 const requestTemplateJSON = document.querySelector('#request-template-json');
 const requestTemplateViewCurl = document.querySelector('#request-template-view-curl');
 const requestTemplateCurl = document.querySelector('#request-template-curl');
@@ -364,6 +373,7 @@ let requestCurlRunning = false;
 let connectionCheckModels = [];
 let connectionCheckModelsLoading = false;
 let connectionCheckBusy = false;
+let modelHealthCheckBusy = false;
 let renderedTemplatePrompt = null;
 let promptTemplateRunVersion = 0;
 let preserveConversationPrompt = false;
@@ -1789,6 +1799,187 @@ function renderModelList() {
   }
 }
 
+function updateModelHealthCheckControls() {
+  const hasModel = chatModels.some((model) => model.id === modelHealthCheckModel.value);
+  modelHealthCheckModel.disabled = modelHealthCheckBusy || chatModels.length === 0;
+  modelHealthCheckButton.disabled = modelHealthCheckBusy || !hasModel;
+  modelHealthCheckButton.querySelector('span').textContent = modelHealthCheckBusy ? '检查中…' : '检查连通性';
+}
+
+function setModelHealthCheckStatus(message, isError = false) {
+  modelHealthCheckStatus.textContent = message;
+  modelHealthCheckStatus.classList.toggle('error', isError);
+}
+
+function resetModelHealthCheckResult() {
+  modelHealthCheckResult.hidden = true;
+  modelHealthCheckResult.className = 'model-health-check-result';
+  modelHealthCheckResultModel.textContent = '';
+  modelHealthCheckResultBadge.textContent = '';
+  modelHealthCheckResultBadge.className = 'model-health-check-badge';
+  modelHealthCheckResultDuration.textContent = '';
+  modelHealthCheckResultMessage.textContent = '';
+}
+
+function renderModelHealthCheckModels() {
+  const previousModel = modelHealthCheckModel.value;
+  const models = chatModels.map((model) => model.id);
+  modelHealthCheckModel.replaceChildren();
+  if (!models.length) {
+    modelHealthCheckModel.add(new Option('暂无已配置模型', ''));
+    setModelHealthCheckStatus('尚无可检查的模型别名。请先在网关中配置并启用模型，再刷新页面。', true);
+    resetModelHealthCheckResult();
+    updateModelHealthCheckControls();
+    return;
+  }
+
+  for (const model of models) modelHealthCheckModel.add(new Option(model, model));
+  if (models.includes(previousModel)) modelHealthCheckModel.value = previousModel;
+  if (!models.includes(previousModel)) {
+    resetModelHealthCheckResult();
+    setModelHealthCheckStatus('选择模型后可进行轻量上游连通性检查。');
+  }
+  updateModelHealthCheckControls();
+}
+
+function modelHealthCheckOutcome(status) {
+  if (status === 'unconfigured') {
+    return {
+      status: 'unconfigured',
+      label: '尚未配置',
+      message: '未找到已配置模型。请确认模型别名已启用，并刷新模型列表后重试。',
+    };
+  }
+  if (status === 'healthy') {
+    return {
+      status: 'healthy',
+      label: '连通正常',
+      message: '服务商模型列表中发现此模型。轻量检查未调用聊天生成，完整生成情况仍需以实际请求为准。',
+    };
+  }
+  if (status === 'degraded') {
+    return {
+      status: 'degraded',
+      label: '响应较慢',
+      message: '服务商模型列表中发现此模型，但上游响应较慢。轻量检查未调用聊天生成；若问题持续，请检查服务商端点或稍后重试。',
+    };
+  }
+  if (status === 'unavailable') {
+    return {
+      status: 'unavailable',
+      label: '暂不可用',
+      message: '上游暂未确认该模型可用，可能是服务商端点不可达、模型未发布或配置不匹配。请核对模型配置，或稍后重试。',
+    };
+  }
+  return {
+    status: 'unknown',
+    label: '结果未知',
+    message: '网关未能确认该模型的连通状态。请检查网关版本与模型配置后重试。',
+  };
+}
+
+function showModelHealthCheckResult(model, outcome, durationMS) {
+  modelHealthCheckResult.className = `model-health-check-result ${outcome.status}`;
+  modelHealthCheckResultModel.textContent = model;
+  modelHealthCheckResultBadge.className = `model-health-check-badge ${outcome.status}`;
+  modelHealthCheckResultBadge.textContent = outcome.label;
+  modelHealthCheckResultDuration.textContent = `${Math.max(0, Math.round(durationMS))} 毫秒`;
+  modelHealthCheckResultMessage.textContent = outcome.message;
+  modelHealthCheckResult.hidden = false;
+}
+
+function modelHealthCheckHTTPFailure(status) {
+  if (status === 400 || status === 404) {
+    return '该模型可能已被移除或尚未配置。请刷新模型列表，并确认模型别名已启用。';
+  }
+  if (status === 401 || status === 403) {
+    return '网关拒绝了此次检查。请确认当前页面已连接到正确的网关，并检查访问权限。';
+  }
+  if (status === 429) return '检查请求过于频繁，请稍后重试。';
+  if (status >= 500) return '网关暂时无法完成检查。请确认网关运行正常后重试。';
+  return `检查请求未成功（HTTP ${status}）。请检查模型配置后重试。`;
+}
+
+async function runModelHealthCheck() {
+  if (modelHealthCheckBusy) return;
+  const model = modelHealthCheckModel.value;
+  if (!chatModels.some((entry) => entry.id === model)) {
+    setModelHealthCheckStatus('请先选择当前已配置的模型别名。', true);
+    return;
+  }
+
+  modelHealthCheckBusy = true;
+  updateModelHealthCheckControls();
+  resetModelHealthCheckResult();
+  setModelHealthCheckStatus(`正在检查 ${model} 的上游连通性…`);
+  const controller = new AbortController();
+  const startedAt = performance.now();
+  const timeoutID = window.setTimeout(() => controller.abort(), modelHealthCheckRequestTimeoutMS);
+  try {
+    const result = await fetch('/dashboard/api/model-health-check', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ model }),
+    });
+    const elapsedMS = performance.now() - startedAt;
+    if (!result.ok) {
+      const outcome = {
+        status: 'unknown',
+        label: '检查未完成',
+        message: modelHealthCheckHTTPFailure(result.status),
+      };
+      showModelHealthCheckResult(model, outcome, elapsedMS);
+      setModelHealthCheckStatus('模型连通性检查未完成，请查看下方建议。', true);
+      return;
+    }
+
+    let payload;
+    try {
+      payload = await result.json();
+    } catch {
+      payload = null;
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      const outcome = {
+        status: 'unknown',
+        label: '结果未知',
+        message: '网关返回的检查结果无法识别。请确认网关版本支持模型连通性检查后重试。',
+      };
+      showModelHealthCheckResult(model, outcome, performance.now() - startedAt);
+      setModelHealthCheckStatus('模型连通性检查未完成，请查看下方建议。', true);
+      return;
+    }
+
+    const outcome = modelHealthCheckOutcome(payload.status);
+    const durationMS = Number.isFinite(payload.duration_ms) && payload.duration_ms >= 0
+      ? payload.duration_ms
+      : performance.now() - startedAt;
+    showModelHealthCheckResult(model, outcome, durationMS);
+    const statusMessage = outcome.status === 'healthy'
+      ? '检查完成。'
+      : outcome.status === 'unconfigured'
+        ? '模型尚未配置，请查看下方建议。'
+        : '检查未通过，请查看下方建议。';
+    setModelHealthCheckStatus(statusMessage, outcome.status !== 'healthy');
+  } catch {
+    const timedOut = controller.signal.aborted;
+    const outcome = {
+      status: 'unknown',
+      label: '检查未完成',
+      message: timedOut
+        ? '检查超时。请确认服务商端点可访问后稍后重试。'
+        : '无法连接到网关检查接口。请确认网关正在运行，并检查当前页面的网络连接。',
+    };
+    showModelHealthCheckResult(model, outcome, performance.now() - startedAt);
+    setModelHealthCheckStatus('模型连通性检查未完成，请查看下方建议。', true);
+  } finally {
+    window.clearTimeout(timeoutID);
+    modelHealthCheckBusy = false;
+    updateModelHealthCheckControls();
+  }
+}
+
 function renderModelFavorites() {
   const selectedModel = favoriteModelSelect.value;
   const availableModels = favoriteModelOptions.filter((model) => favoriteModels.includes(model.id));
@@ -1945,6 +2136,7 @@ async function sendFavoriteQuestion(event) {
 function renderModels(models) {
   const selectedModel = modelSelect.value;
   chatModels = models.filter((model) => typeof model.id === 'string' && model.id.length > 0);
+  renderModelHealthCheckModels();
   modelCount.textContent = String(chatModels.length);
   renderRequestCurlModels();
   renderAudioSpeechModels(audioSpeechModel.value);
@@ -3548,6 +3740,7 @@ async function loadModels() {
   } catch (error) {
     configuredModels = [];
     chatModels = [];
+    renderModelHealthCheckModels();
     renderRequestCurlModels();
     setRequestCurlStatus('无法读取模型列表，请检查网关后刷新页面。', true);
     renderPresetModelChoices();
@@ -6864,6 +7057,12 @@ requestCurlForm.addEventListener('submit', generateRequestCurlExamples);
 requestCurlForm.addEventListener('input', invalidateRequestCurlExample);
 connectionCheckLoadButton.addEventListener('click', loadConnectionCheckModels);
 connectionCheckSendButton.addEventListener('click', runConnectionCheck);
+modelHealthCheckModel.addEventListener('change', () => {
+  resetModelHealthCheckResult();
+  setModelHealthCheckStatus('选择模型后可进行轻量上游连通性检查。');
+  updateModelHealthCheckControls();
+});
+modelHealthCheckButton.addEventListener('click', runModelHealthCheck);
 requestCurlTabs.forEach((tab) => {
   tab.addEventListener('click', () => selectRequestCurlLanguage(tab.dataset.requestCurlLanguage));
   tab.addEventListener('keydown', (event) => {

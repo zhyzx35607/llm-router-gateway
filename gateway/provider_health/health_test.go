@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,6 +77,33 @@ func TestCheckDoesNotExposeCredentialsInProviderError(t *testing.T) {
 		if strings.Contains(message, apiKey) || strings.Contains(message, "Bearer") {
 			t.Fatalf("provider health error exposed credentials: %q", message)
 		}
+	}
+}
+
+func TestCheckDoesNotFollowRedirectsWithCredentials(t *testing.T) {
+	const apiKey = "redirect-secret-key"
+	var redirectedRequests atomic.Int32
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectedRequests.Add(1)
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("redirected request authorization = %q, want no credentials", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]string{"id": "model"}}})
+	}))
+	defer redirectTarget.Close()
+
+	redirectSource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", redirectTarget.URL+"/models")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirectSource.Close()
+
+	report := Check(context.Background(), []Provider{{
+		Name: "redirecting", BaseURL: redirectSource.URL, APIKey: apiKey,
+		Models: []Model{{Alias: "m", ID: "model"}},
+	}})
+	if report.Providers[0].Status != "unavailable" || redirectedRequests.Load() != 0 {
+		t.Fatalf("redirect result = %#v, redirected requests = %d; want unavailable and no follow", report.Providers[0], redirectedRequests.Load())
 	}
 }
 
