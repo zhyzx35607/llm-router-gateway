@@ -1555,6 +1555,12 @@ bash scripts/smoke-routing-playground.sh
 bash scripts/smoke_ci_route_recovery.sh
 ```
 
+`smoke_gateway_startup.sh` 使用临时配置和隔离的数据目录启动真实 `llm-router` 网关入口，并请求 `/v1/models` 确认服务可用且返回配置的模型。此探测不访问上游，也不依赖凭据；CI 会与路由恢复冒烟一并运行。
+
+```sh
+bash scripts/smoke_gateway_startup.sh
+```
+
 `smoke_usage_breakdown.sh` 使用真实模型服务手动验收用量明细页面，不属于 CI 检查：
 
 ```sh
