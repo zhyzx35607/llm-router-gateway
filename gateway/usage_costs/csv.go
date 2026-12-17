@@ -121,7 +121,7 @@ func WriteCSV(w io.Writer, rows []DailyModel) error {
 // estimate. Empty usage and cost cells remain distinguishable from zero.
 func WriteRequestCSV(w io.Writer, rows []RequestDetail) error {
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"请求 ID", "请求时间", "服务商", "模型", "状态", "HTTP 状态码", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知", "价格未配置"}); err != nil {
+	if err := writer.Write([]string{"请求 ID", "请求时间", "服务商", "模型", "状态", "HTTP 状态码", "输入令牌", "输出令牌", "缓存输入令牌", "估算费用（USD）", "用量未知", "价格未配置", "延迟（毫秒）", "总令牌"}); err != nil {
 		return fmt.Errorf("write request CSV header: %w", err)
 	}
 	for _, row := range rows {
@@ -137,11 +137,12 @@ func WriteRequestCSV(w io.Writer, rows []RequestDetail) error {
 		if row.Unpriced {
 			unpriced = "是"
 		}
-		var inputTokens, outputTokens, cachedInputTokens *int64
+		var inputTokens, outputTokens, cachedInputTokens, totalTokens *int64
 		if row.Usage != nil {
 			inputTokens = row.Usage.InputTokens
 			outputTokens = row.Usage.OutputTokens
 			cachedInputTokens = row.Usage.CachedInputTokens
+			totalTokens = row.Usage.TotalTokens
 		}
 		record := []string{
 			row.ID,
@@ -156,6 +157,8 @@ func WriteRequestCSV(w io.Writer, rows []RequestDetail) error {
 			floatString(row.EstimatedCostUSD),
 			unknownUsage,
 			unpriced,
+			intString(row.LatencyMS),
+			intString(totalTokens),
 		}
 		if err := writer.Write(record); err != nil {
 			return fmt.Errorf("write request CSV row: %w", err)
