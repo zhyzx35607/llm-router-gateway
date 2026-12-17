@@ -59,7 +59,7 @@ go run ./cmd/llm-router endpoint-check --config examples/openai.yaml --provider 
 可用本地模拟服务验证端点检查流程，需要 Go、Python 3、`curl`、Python Playwright 及其 Chromium 浏览器：
 
 ```sh
-bash scripts/smoke_endpoint_check.sh
+bash scripts/smoke_provider_connectivity.sh
 ```
 
 该冒烟脚本不需要真实服务商凭据，也不调用真实模型。完整的命令行、网页操作及故障排查说明见[上游端点检查快速指南](docs/endpoint-check-quickstart.md)。
@@ -1507,7 +1507,7 @@ mkdir -p "$STREAMING_TRIAL_ARTIFACT_DIR" "$CONNECTION_CHECK_ARTIFACT_DIR" "$MODE
 bash scripts/smoke_route_dry_run.sh
 bash scripts/smoke_route_preview.sh
 bash scripts/smoke_route_usage_report.sh
-bash scripts/smoke_endpoint_check.sh
+bash scripts/smoke_provider_connectivity.sh
 bash scripts/smoke_streaming_trial.sh
 test -s "$STREAMING_TRIAL_ARTIFACT_DIR/partial-stream.png"
 test -s "$STREAMING_TRIAL_ARTIFACT_DIR/completed-stream.png"

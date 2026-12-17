@@ -78,6 +78,28 @@ func TestCheckRejectsLineBreaksInAPIKey(t *testing.T) {
 	}
 }
 
+func TestCheckDoesNotFollowRedirectsWithConfiguredCredentials(t *testing.T) {
+	const apiKey = "redirect-test-secret"
+	var redirectedAuthorization string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			http.Redirect(w, r, "/capture", http.StatusFound)
+			return
+		}
+		redirectedAuthorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	result := Check(context.Background(), Target{Name: "redirect", BaseURL: server.URL + "/v1", APIKey: apiKey})
+	if result.Status != StatusConfigError || result.StatusCode != http.StatusFound {
+		t.Fatalf("Check() = %+v, want redirect rejected as configuration error", result)
+	}
+	if redirectedAuthorization != "" {
+		t.Errorf("redirect request forwarded Authorization: %q", redirectedAuthorization)
+	}
+}
+
 func TestCheckReportsTimeoutAsUnreachable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
