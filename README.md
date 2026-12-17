@@ -242,7 +242,7 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"cloud","task_tag":"coding","context_length":8192,"messages":[{"role":"user","content":"检查这段代码。"}]}'
 ```
 
-预览请求体中的 `model`、`task` 和 `context_length` 与匹配条件对应，仪表盘会显示命中的规则和目标模型。规则管理接口为 `GET`/`POST /dashboard/api/routing-rules`，使用 `PUT`/`DELETE /dashboard/api/routing-rules/{id}` 修改或删除规则。通过 `POST /dashboard/api/routing-rules/{id}/move` 及请求体 `{"direction":"up"}` 或 `{"direction":"down"}` 调整顺序，通过 `POST /dashboard/api/routing-rules/{id}/enabled` 及请求体 `{"enabled":true}` 或 `{"enabled":false}` 启用或停用规则。
+在“请求路由规则”页面的预览区填写请求模型名，并可选填写任务标签和上下文令牌数。预览结果会显示首条匹配的启用规则及其匹配条件、顺序和目标模型；未命中时会明确说明没有规则匹配，请求将继续使用网关原有路由流程。预览只计算路由选择，不会发起聊天请求、联系上游或写入用量记录。对应接口 `POST /dashboard/api/routing-rules/preview` 接受 `model`、`task_tag` 和 `context_length`，任务标签也可通过 `X-Router-Task` 请求头提供。规则管理接口为 `GET`/`POST /dashboard/api/routing-rules`，使用 `PUT`/`DELETE /dashboard/api/routing-rules/{id}` 修改或删除规则。通过 `POST /dashboard/api/routing-rules/{id}/move` 及请求体 `{"direction":"up"}` 或 `{"direction":"down"}` 调整顺序，通过 `POST /dashboard/api/routing-rules/{id}/enabled` 及请求体 `{"enabled":true}` 或 `{"enabled":false}` 启用或停用规则。
 
 要在本机启动网关并通过 HTTP 请求核对预览、模型名/任务/上下文匹配、规则优先级、启停及未匹配时的默认路由，可运行：
 

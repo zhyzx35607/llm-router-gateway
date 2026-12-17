@@ -181,32 +181,38 @@ func (g *Gateway) writeRoutingRuleModels(w http.ResponseWriter) {
 }
 
 func (g *Gateway) previewRoutingRule(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Model         string `json:"model"`
-		Task          string `json:"task"`
-		TaskTag       string `json:"task_tag"`
-		ContextLength *int   `json:"context_length"`
-	}
+	var input map[string]json.RawMessage
 	if err := decodeRoutingRule(w, r, &input); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	model := strings.TrimSpace(input.Model)
+	var model string
+	if err := json.Unmarshal(input["model"], &model); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求模型名必须是字符串"})
+		return
+	}
+	model = strings.TrimSpace(model)
 	if model == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求模型名不能为空"})
 		return
 	}
-	if input.ContextLength != nil && *input.ContextLength < 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "context_length 必须是大于或等于 0 的整数"})
+	task := strings.TrimSpace(r.Header.Get("X-Router-Task"))
+	if taskData, exists := input["task"]; exists {
+		if err := json.Unmarshal(taskData, &task); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task 必须是字符串"})
+			return
+		}
+	}
+	if taskData, exists := input["task_tag"]; exists {
+		if err := json.Unmarshal(taskData, &task); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task_tag 必须是字符串"})
+			return
+		}
+	}
+	contextLength, err := routingContextLength(input)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
-	}
-	task := input.Task
-	if strings.TrimSpace(task) == "" {
-		task = input.TaskTag
-	}
-	contextLength := 0
-	if input.ContextLength != nil {
-		contextLength = *input.ContextLength
 	}
 	selected, matched := g.routingRules.Select(routingplayground.Input{
 		Model: model, Task: task, ContextLength: contextLength,
@@ -214,8 +220,8 @@ func (g *Gateway) previewRoutingRule(w http.ResponseWriter, r *http.Request) {
 	response := map[string]any{"matched": matched, "selected_model": ""}
 	if matched {
 		response["selected_model"] = selected.Model
-		response["rule"] = map[string]string{
-			"id": selected.RuleID, "name": selected.RuleName, "model": selected.Model,
+		response["rule"] = map[string]any{
+			"id": selected.RuleID, "name": selected.RuleName, "model": selected.Model, "match": selected.Match,
 		}
 	}
 	writeJSON(w, http.StatusOK, response)

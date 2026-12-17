@@ -45,9 +45,10 @@ type Input struct {
 
 // Result identifies the first enabled rule that matched a request.
 type Result struct {
-	RuleID   string `json:"rule_id"`
-	RuleName string `json:"rule_name"`
-	Model    string `json:"model"`
+	RuleID   string   `json:"rule_id"`
+	RuleName string   `json:"rule_name"`
+	Model    string   `json:"model"`
+	Match    Criteria `json:"match"`
 }
 
 type fileData struct {
@@ -260,7 +261,7 @@ func (s *Store) Select(input Input) (Result, bool) {
 	defer s.mu.RUnlock()
 	for _, rule := range s.rules {
 		if rule.Enabled && matches(rule.Match, input) {
-			return Result{RuleID: rule.ID, RuleName: rule.Name, Model: rule.Model}, true
+			return Result{RuleID: rule.ID, RuleName: rule.Name, Model: rule.Model, Match: copyCriteria(rule.Match)}, true
 		}
 	}
 	return Result{}, false
@@ -321,15 +322,20 @@ func validOptionalText(value string) bool {
 }
 
 func copyRule(rule Rule) Rule {
-	if rule.Match.ContextMin != nil {
-		value := *rule.Match.ContextMin
-		rule.Match.ContextMin = &value
-	}
-	if rule.Match.ContextMax != nil {
-		value := *rule.Match.ContextMax
-		rule.Match.ContextMax = &value
-	}
+	rule.Match = copyCriteria(rule.Match)
 	return rule
+}
+
+func copyCriteria(criteria Criteria) Criteria {
+	if criteria.ContextMin != nil {
+		value := *criteria.ContextMin
+		criteria.ContextMin = &value
+	}
+	if criteria.ContextMax != nil {
+		value := *criteria.ContextMax
+		criteria.ContextMax = &value
+	}
+	return criteria
 }
 
 func copyRules(rules []Rule) []Rule {

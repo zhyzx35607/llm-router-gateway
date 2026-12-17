@@ -80,3 +80,34 @@ func TestSelectAppliesAllConfiguredCriteriaAndLeavesUnmatchedRequestsAlone(t *te
 		}
 	}
 }
+
+func TestSelectReturnsCopyOfMatchCriteria(t *testing.T) {
+	store := NewMemory()
+	minimum, maximum := 100, 4000
+	_, err := store.Create(Rule{
+		Name:    "长上下文编程",
+		Enabled: true,
+		Match: Criteria{
+			Model:      "gpt-4o",
+			Task:       "coding",
+			ContextMin: &minimum,
+			ContextMax: &maximum,
+		},
+		Model: "long-context-model",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selected, ok := store.Select(Input{Model: "gpt-4o", Task: "coding", ContextLength: 1200})
+	if !ok {
+		t.Fatal("expected a matching rule")
+	}
+	*selected.Match.ContextMin = 1
+	*selected.Match.ContextMax = 2
+
+	rules := store.List()
+	if len(rules) != 1 || *rules[0].Match.ContextMin != 100 || *rules[0].Match.ContextMax != 4000 {
+		t.Fatalf("mutating selected match criteria changed stored rule: %+v", rules)
+	}
+}

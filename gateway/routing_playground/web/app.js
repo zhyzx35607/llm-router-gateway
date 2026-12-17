@@ -285,12 +285,31 @@ function addPreviewResult(payload) {
   previewResult.classList.toggle('no-match', !payload.matched);
   const heading = payload.matched ? '命中路由规则' : '未命中路由规则';
   previewResult.append(makeElement('span', '', heading));
-  previewResult.append(makeElement('strong', '', payload.selected_model || '沿用网关默认路由'));
-  if (payload.matched && payload.rule) {
-    const ruleName = payload.rule.name || payload.rule.rule_name || payload.rule.id || payload.rule.rule_id || '已命中规则';
-    previewResult.append(makeElement('span', 'preview-rule', `命中规则：${ruleName}`));
-  } else if (!payload.matched) {
-    previewResult.append(makeElement('span', 'preview-rule', '此请求会继续使用网关现有默认路由。'));
+  if (!payload.matched) {
+    previewResult.append(makeElement('strong', '', '未选择路由规则'));
+    previewResult.append(makeElement('span', 'preview-rule', '后续模型选择仍由请求模型、路由方案及网关配置决定。'));
+    previewResult.hidden = false;
+    return;
+  }
+
+  const matchedRule = payload.rule || {};
+  const ruleIndex = rules.findIndex((rule) => matchedRule.id ? rule.id === matchedRule.id : rule.name === matchedRule.name);
+  const configuredRule = ruleIndex >= 0 ? rules[ruleIndex] : null;
+  const ruleName = matchedRule.name || matchedRule.rule_name || matchedRule.id || matchedRule.rule_id || '已命中规则';
+  const targetModel = payload.selected_model || matchedRule.model || configuredRule?.model || '未返回目标模型';
+  const match = matchedRule.match || configuredRule?.match;
+
+  previewResult.append(makeElement('strong', '', `目标模型：${targetModel}`));
+  previewResult.append(makeElement('span', 'preview-rule', `命中规则：${ruleName}`));
+  if (match) {
+    previewResult.append(makeElement('span', 'preview-rule', `匹配条件：${conditionLabels({ match }).join('；')}`));
+  } else {
+    previewResult.append(makeElement('span', 'preview-rule', '匹配条件：未返回规则条件。'));
+  }
+  if (ruleIndex >= 0) {
+    previewResult.append(makeElement('span', 'preview-rule', `规则优先顺序：第 ${ruleIndex + 1} 条（按列表从上到下匹配，越靠前越优先）。`));
+  } else {
+    previewResult.append(makeElement('span', 'preview-rule', '规则优先顺序：按列表从上到下匹配，越靠前越优先。'));
   }
   previewResult.hidden = false;
 }
@@ -304,7 +323,7 @@ async function previewRoute(event) {
     previewResult.textContent = '请输入请求模型名。';
     return;
   }
-  const body = { model, task: previewTaskInput.value.trim() };
+  const body = { model, task_tag: previewTaskInput.value.trim() };
   try {
     const contextLength = optionalInteger(previewContextInput);
     if (contextLength !== undefined) body.context_length = contextLength;
