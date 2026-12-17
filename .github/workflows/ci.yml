@@ -75,6 +75,12 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: 核验路由只读预览
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          bash scripts/smoke_route_dry_run.sh
       - name: Smoke test route usage report
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

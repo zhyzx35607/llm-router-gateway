@@ -211,6 +211,20 @@ if no_available_route != expected_no_available_route:
 print(output, end="" if output.endswith("\n") else "\n")
 PY
 
+"$tmp_dir/llm-router" route-preview \
+  --config "$tmp_dir/config.yaml" \
+  --model budget \
+  --profile fast >"$tmp_dir/single-matched.out"
+grep -Fq '只读预览：不会向上游发送请求。' "$tmp_dir/single-matched.out"
+grep -Fq '选中路由：服务商 private，模型 rapid（上游模型 demo-fast-model）' "$tmp_dir/single-matched.out"
+
+"$tmp_dir/llm-router" route-preview \
+  --config "$tmp_dir/config.yaml" \
+  --model not-configured >"$tmp_dir/single-unmatched.out"
+grep -Fq '只读预览：不会向上游发送请求。' "$tmp_dir/single-unmatched.out"
+grep -Fq '匹配状态：未匹配' "$tmp_dir/single-unmatched.out"
+grep -Fq '[unknown_model] 未找到模型别名 "not-configured"。' "$tmp_dir/single-unmatched.out"
+
 upstream_requests="$(curl --silent --show-error --fail "http://127.0.0.1:$upstream_port/count")"
 if [[ "$upstream_requests" != "0" ]]; then
   echo "route explanation unexpectedly called the upstream ($upstream_requests requests)" >&2

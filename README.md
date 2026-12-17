@@ -325,6 +325,12 @@ curl --fail --show-error http://127.0.0.1:8080/dashboard/api/route-preview \
   -d '{"model":"preferred","router_profile":"fallback-check"}'
 ```
 
+可运行端到端冒烟脚本验证命令行和仪表盘的匹配、未匹配结果及选择说明。脚本会启动真实网关、命令行和本地计数上游，并通过浏览器检查网页路由预览；所有预览均应保持上游请求数为零。运行需要 Go、Python 3、Playwright/Chromium 和 `curl`：
+
+```sh
+bash scripts/smoke_route_dry_run.sh
+```
+
 真实请求成功后，响应头 `X-LLM-Router-Requested-Model`、`X-LLM-Router-Model` 和 `X-LLM-Router-Fallback` 分别表示请求别名、最终响应模型和是否发生切换。请求详情中的“路由经过”按实际调用顺序列出模型、服务商和结果；切换后的记录以最终成功模型作为 `model`、`provider` 和 `upstream_model`，并通过 `fallback_reason` 记录切换原因。普通直接模型别名请求若带有 `X-Router-Provider`，网关会固定到指定服务商并跳过备用模型；要验证自动切换，请求中不要设置此请求头。
 
 ### 本地运行示例
