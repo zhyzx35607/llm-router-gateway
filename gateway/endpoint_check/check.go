@@ -39,13 +39,13 @@ type Result struct {
 
 // Check requests the target's /models endpoint using an optional Bearer key.
 func Check(ctx context.Context, target Target) Result {
-	return check(ctx, &http.Client{Timeout: requestTimeout}, target)
+	return check(ctx, newHTTPClient(), target)
 }
 
 // CheckAll checks each target concurrently and preserves the input order.
 func CheckAll(ctx context.Context, targets []Target) []Result {
 	results := make([]Result, len(targets))
-	client := &http.Client{Timeout: requestTimeout}
+	client := newHTTPClient()
 	var wait sync.WaitGroup
 	for index, target := range targets {
 		wait.Add(1)
@@ -56,6 +56,15 @@ func CheckAll(ctx context.Context, targets []Target) []Result {
 	}
 	wait.Wait()
 	return results
+}
+
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func check(ctx context.Context, client *http.Client, target Target) Result {

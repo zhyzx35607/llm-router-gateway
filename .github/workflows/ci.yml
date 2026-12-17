@@ -97,7 +97,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
-          bash scripts/smoke_endpoint_check.sh
+          bash scripts/smoke_provider_connectivity.sh
       - name: Smoke test streaming request trial
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

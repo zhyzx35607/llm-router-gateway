@@ -40,7 +40,7 @@ go run ./cmd/llm-router endpoint-check --config examples/openai.yaml --provider 
 需要 Go、Python 3、`curl`、Python Playwright 及其 Chromium 浏览器。在仓库根目录运行：
 
 ```sh
-bash scripts/smoke_endpoint_check.sh
+bash scripts/smoke_provider_connectivity.sh
 ```
 
 脚本验证命令行、仪表盘 API 和浏览器交互，不需要真实服务商凭据，也不调用真实模型。
