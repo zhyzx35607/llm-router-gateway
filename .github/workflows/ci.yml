@@ -33,6 +33,7 @@ jobs:
           node --check internal/gateway/web/provider-latency.js
           node --check internal/gateway/web/usage-trends.js
           node --check internal/gateway/web/project-usage.js
+          node --check internal/gateway/web/route-usage-summary.js
           node --check gateway/model_playground/web/app.js
           node --check gateway/usage_breakdown/web/app.js
           node --check gateway/usage_calendar/web/app.js
@@ -43,7 +44,10 @@ jobs:
           node --check gateway/usage_insights/web/app.js
           node --check scripts/smoke-chat-workspace.mjs
       - run: node --test scripts/curl-import.test.js
+      - run: node --test scripts/route-usage-summary.test.js
       - run: go build ./...
+      - name: 核验路由目标请求摘要
+        run: bash scripts/smoke_route_usage_summary.sh
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke_model_comparison.sh
       - run: bash scripts/smoke-model-favorites.sh

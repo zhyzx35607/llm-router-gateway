@@ -141,6 +141,7 @@ go run ./cmd/model-compare --help
 - 在仪表盘的用量账单中按日期范围和模型筛选调用，查看请求次数、令牌用量及估算费用，展开单次请求详情，并将筛选结果导出为 CSV。
 - 在请求记录中按日期范围、模型、状态和关键词筛选历史调用，查看请求量、成功率和平均延迟，展开失败详情，并将当前筛选结果导出为 Markdown 或 CSV。
 - 在主仪表盘的“最近请求”区域查看近期上游调用表现：按 UTC 日期对每条实际路由尝试统计成功率和延迟，并按上游模型、服务商筛选；fallback 前失败的上游尝试也会单独计入，可从关联请求详情核对尝试经过。
+- 在主仪表盘的“路由目标请求摘要”或通过 `llm-router route-usage-summary` 查看按服务商和配置模型别名汇总的已保存请求数及最近调用时间；没有记录的目标也会列出。
 - 在仪表盘的请求模板管理区保存、编辑、载入和删除完整聊天请求；可从请求历史保存请求内容，载入后向真实上游发起请求。
 - 在仪表盘的“代码示例”中生成并复制 cURL、Python 或 JavaScript 代码，也可直接试运行同一请求；流式回答会逐段显示，并展示实际路由、耗时和尝试结果，连接中断后保留已收到的文本并标记回答未完成。
 - 在主仪表盘的“请求调试台”（`/#playground`）粘贴 cURL 请求，导入模型、文本消息和流式开关；命令不会执行，导入后需核对、编辑并手动发送。
@@ -1264,6 +1265,36 @@ bash scripts/smoke-request-templates.sh
 ```sh
 bash scripts/smoke_usage_insights.sh
 python3 scripts/smoke_model_health_summary.py
+```
+
+### 路由目标请求摘要
+
+启动网关后，在主仪表盘点击“路由目标请求摘要”，或打开 `/#route-usage-summary`。页面列出服务商、配置模型别名、上游模型、已保存请求数、最近调用时间（UTC）和记录状态；点击“刷新摘要”可重新读取本地记录。配置中没有调用记录的目标也会列出，并显示“暂无调用记录”。
+
+每条保存的网关请求记录计为一次，包含失败请求；统计按记录顶层的服务商名称和配置模型别名精确匹配，而不是上游模型 ID，fallback 尝试不会拆分计数。页面、API 和 CLI 均只读取本地用量记录，不会请求上游服务或产生模型费用。
+
+也可以通过 CLI 读取同一摘要：
+
+```sh
+llm-router route-usage-summary --config examples/openai.yaml
+llm-router route-usage-summary --config examples/openai.yaml --provider openai --model cloud
+```
+
+`--provider` 和 `--model` 可分别筛选服务商和配置模型别名；筛选不区分大小写。
+
+只读 JSON 接口为 `GET /dashboard/api/route-usage-summary`：
+
+```sh
+curl --fail --show-error \
+  http://127.0.0.1:8080/dashboard/api/route-usage-summary
+```
+
+响应包含 `time_zone`（`UTC`）和 `targets`；每个目标包含 `provider`、`model`（配置别名）、`upstream_model`、`requests`、`last_called_at` 和 `has_records`。没有记录时，请求数为 `0`、最近调用时间为空字符串、`has_records` 为 `false`。
+
+无需 API 密钥即可验证 CLI 的本地请求计数、最近调用时间、无记录提示和服务商/模型别名筛选；脚本不请求上游服务：
+
+```sh
+bash scripts/smoke_route_usage_summary.sh
 ```
 
 ### 近期上游调用表现
