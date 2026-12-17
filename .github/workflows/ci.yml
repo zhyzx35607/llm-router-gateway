@@ -57,6 +57,7 @@ jobs:
       - run: python3 -B scripts/smoke_provider_usage.py
       - run: bash scripts/smoke-request-preview.sh
       - run: bash scripts/smoke_ci_route_recovery.sh
+      - run: bash scripts/smoke_gateway_startup.sh
       - run: bash scripts/smoke-request-templates.sh
       - run: bash scripts/smoke_route_matrix.sh
       - name: Smoke test request examples
