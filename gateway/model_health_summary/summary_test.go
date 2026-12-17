@@ -147,6 +147,22 @@ func TestQueryUsesLegacyRequestFieldsWhenAttemptsAreAbsent(t *testing.T) {
 	}
 }
 
+func TestQueryTreatsRedirectStatusAsFailureWhenOutcomeIsMissing(t *testing.T) {
+	record := usage_costs.Record{
+		ID: "redirect-request", CreatedAt: "2026-12-15T10:00:00Z", Model: "redirect-model",
+		Provider: "provider", StatusCode: http.StatusFound,
+	}
+	result, err := Query([]usage_costs.Record{record}, Filter{
+		From: "2026-12-15", To: "2026-12-15",
+	}, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Query() error = %v", err)
+	}
+	if result.Summary.Requests != 1 || result.Summary.Successes != 0 || result.Summary.Failures != 1 || result.Summary.SuccessRate != 0 {
+		t.Fatalf("redirect status summary = %+v", result.Summary)
+	}
+}
+
 func TestQueryRejectsInvalidDateRanges(t *testing.T) {
 	for _, filter := range []Filter{
 		{From: "2026-02-30", To: "2026-03-01"},

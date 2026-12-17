@@ -113,6 +113,17 @@ go run ./cmd/llm-router usage-report --config examples/openai.yaml
 go run ./cmd/llm-router usage-report --config examples/openai.yaml --from 2025-03-01 --to 2025-03-07
 ```
 
+### 模型健康概览
+
+`model-health` 从配置对应的本地历史记录中按服务商和上游模型汇总调用表现，不会向上游发送请求。表格列出服务商、上游模型、请求次数、成功率、平均延迟和中位延迟；启用故障切换时，每次上游尝试分别计数。没有可用的延迟样本时显示“未知”。日期使用 `YYYY-MM-DD`，按 UTC 统计且包含首尾两天；省略日期时默认最近 7 个 UTC 日期（含今天），`--from` 不得晚于 `--to`。
+
+```sh
+go run ./cmd/llm-router model-health --config examples/openai.yaml
+go run ./cmd/llm-router model-health --config examples/openai.yaml --from 2026-12-10 --to 2026-12-16
+```
+
+所选日期范围没有匹配记录时，命令会提示“所选日期范围内没有模型健康记录”，而不列出模型行。
+
 独立模型对照服务、其费用预估命令及模型对照 CLI 也提供帮助：
 
 ```sh
