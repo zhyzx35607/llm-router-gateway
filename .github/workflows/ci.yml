@@ -226,6 +226,8 @@ jobs:
           name: history-to-debug-browser-smoke
           path: ${{ runner.temp }}/history-debug-artifacts/
       - run: bash scripts/smoke-request-replay.sh
+      - name: Smoke test request CSV export
+        run: bash scripts/smoke_request_csv_export.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh
       - run: bash scripts/smoke_usage_insights.sh

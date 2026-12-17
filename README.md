@@ -113,6 +113,27 @@ go run ./cmd/llm-router usage-report --config examples/openai.yaml
 go run ./cmd/llm-router usage-report --config examples/openai.yaml --from 2025-03-01 --to 2025-03-07
 ```
 
+### 导出脱敏请求明细
+
+`request-csv --config <配置文件> [--from YYYY-MM-DD] [--to YYYY-MM-DD]` 将已保存的单次请求元数据以 CSV 写到标准输出，可用 `>` 保存为文件。日期按 UTC 筛选，包含首尾两天；两个日期均省略时默认最近 7 个 UTC 日期（含今天），仅指定 `--to` 时从该日期前 6 天起，仅指定 `--from` 时到今天（UTC），`--from` 不得晚于 `--to`：
+
+```sh
+go run ./cmd/llm-router request-csv --config examples/openai.yaml
+go run ./cmd/llm-router request-csv --config examples/openai.yaml --from 2026-12-10 --to 2026-12-16 > requests.csv
+```
+
+命令根据配置中的 `usage_costs` 路径查找价格表和对应的持久化请求记录；未设置时默认使用配置文件同目录的 `usage-costs.json` 价格表及 `usage-costs.jsonl` 请求记录。需已有网关保存的记录，导出时无需网关正在运行。
+
+CSV 包含请求 ID、请求时间、模型/服务商、状态和 HTTP 状态码、延迟、输入/输出/缓存/总令牌数，以及按当前价格表估算的可用费用。缺失的令牌数、延迟和费用留空，与数值 `0` 区分。没有匹配记录时，标准输出仅包含 CSV 表头，标准错误输出提示“所选日期范围内没有匹配的请求记录；CSV 仅包含表头。”。
+
+导出不包含提示词、请求或响应正文、API 密钥及其他凭据；命令无需交互输入或服务商凭据，也不会向上游发送请求。模型、服务商和请求 ID 等元数据仍可能识别业务，请按敏感数据保管导出文件。
+
+使用隔离的本地请求记录验证真实 CLI、日期边界、空范围提示和敏感字段排除（需要 Go 和 Python 3）：
+
+```sh
+bash scripts/smoke_request_csv_export.sh
+```
+
 ### 模型健康概览
 
 `model-health` 从配置对应的本地历史记录中按服务商和上游模型汇总调用表现，不会向上游发送请求。表格列出服务商、上游模型、请求次数、成功率、平均延迟和中位延迟；启用故障切换时，每次上游尝试分别计数。没有可用的延迟样本时显示“未知”。日期使用 `YYYY-MM-DD`，按 UTC 统计且包含首尾两天；省略日期时默认最近 7 个 UTC 日期（含今天），`--from` 不得晚于 `--to`。
