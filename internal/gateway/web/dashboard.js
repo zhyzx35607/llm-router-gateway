@@ -152,6 +152,12 @@ const routePreviewButton = document.querySelector('#preview-route-button');
 const copyRoutePreviewButton = document.querySelector('#copy-route-preview-request');
 const routePreviewCurl = document.querySelector('#route-preview-curl');
 let routePreviewModels = [];
+const endpointCheckProvider = document.querySelector('#endpoint-check-provider');
+const endpointCheckButton = document.querySelector('#endpoint-check-button');
+const endpointCheckStatus = document.querySelector('#endpoint-check-status');
+const endpointCheckResults = document.querySelector('#endpoint-check-results');
+let endpointCheckBusy = false;
+let endpointCheckHasRun = false;
 const requestCurlForm = document.querySelector('#request-curl-form');
 const requestCurlModel = document.querySelector('#request-curl-model');
 const requestCurlTemperature = document.querySelector('#request-curl-temperature');
@@ -927,6 +933,7 @@ async function copyHealthRequest(model, button) {
 function renderProviderHealth(payload) {
   providerHealth = payload || { providers: [] };
   const providers = Array.isArray(providerHealth.providers) ? providerHealth.providers : [];
+  syncEndpointCheckProviders();
   const counts = { healthy: 0, degraded: 0, unavailable: 0 };
   for (const provider of providers) {
     for (const model of provider.models || []) counts[healthStatus(model.status || provider.status)]++;
@@ -1280,6 +1287,101 @@ function updateRoutePreviewProviders() {
   if (providers.includes(previousProvider)) routePreviewProvider.value = previousProvider;
 }
 
+function endpointCheckProviderNames(additionalNames = []) {
+  const names = [
+    ...routePreviewModels.map((model) => model.provider),
+    ...(providerHealth?.providers || []).map((provider) => provider.name),
+    ...additionalNames,
+  ];
+  return [...new Set(names.filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim()))];
+}
+
+function syncEndpointCheckProviders(additionalNames = []) {
+  const previousProvider = endpointCheckProvider.value;
+  const providers = endpointCheckProviderNames(additionalNames);
+  endpointCheckProvider.replaceChildren(new Option('全部目标', ''));
+  for (const provider of providers) endpointCheckProvider.add(new Option(provider, provider));
+  if (providers.includes(previousProvider)) endpointCheckProvider.value = previousProvider;
+  endpointCheckProvider.disabled = endpointCheckBusy || providers.length === 0;
+  endpointCheckButton.disabled = endpointCheckBusy || providers.length === 0;
+  if (!endpointCheckBusy && !endpointCheckHasRun) {
+    setEndpointCheckStatus(providers.length
+      ? `已读取 ${providers.length} 个已配置服务商，可开始检查。`
+      : '没有发现可检查的已配置服务商。');
+  }
+}
+
+function setEndpointCheckStatus(message, isError = false) {
+  endpointCheckStatus.textContent = message;
+  endpointCheckStatus.classList.toggle('error', isError);
+}
+
+function endpointCheckStatusLabel(status) {
+  if (status === 'success') return '可访问';
+  if (status === 'unreachable') return '暂时不可达';
+  if (status === 'config_error') return '配置错误';
+  return '未知状态';
+}
+
+function renderEndpointCheckResult(result) {
+  const status = ['success', 'unreachable', 'config_error'].includes(result.status) ? result.status : 'unknown';
+  const card = element('article', `endpoint-check-card ${status}`);
+  const heading = element('div', 'endpoint-check-card-heading');
+  heading.append(
+    element('h3', 'endpoint-check-name', result.name || '未命名目标'),
+    element('span', `endpoint-check-badge ${status}`, endpointCheckStatusLabel(result.status)),
+  );
+
+  const details = element('dl', 'endpoint-check-details');
+  details.append(
+    element('dt', '', '检查耗时'),
+    element('dd', '', `${Number.isFinite(result.duration_ms) ? result.duration_ms : 0} 毫秒`),
+    element('dt', '', 'HTTP 状态码'),
+    element('dd', '', Number.isFinite(result.status_code) && result.status_code > 0 ? `HTTP ${result.status_code}` : '未收到响应'),
+  );
+  card.append(heading, details, element('p', 'endpoint-check-reason', result.message || '没有提供原因说明。'));
+  return card;
+}
+
+async function runEndpointCheck() {
+  if (endpointCheckBusy) return;
+  const provider = endpointCheckProvider.value;
+  endpointCheckBusy = true;
+  endpointCheckHasRun = true;
+  endpointCheckProvider.disabled = true;
+  endpointCheckButton.disabled = true;
+  endpointCheckButton.querySelector('span').textContent = '检查中…';
+  endpointCheckResults.replaceChildren();
+  endpointCheckResults.hidden = true;
+  setEndpointCheckStatus(provider ? `正在检查 ${provider}…` : '正在检查全部目标…');
+
+  try {
+    const result = await fetch('/dashboard/api/endpoint-check', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(provider ? { provider } : {}),
+    });
+    if (!result.ok) throw new Error(await responseError(result, '无法检查路由目标'));
+    const payload = await result.json();
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    syncEndpointCheckProviders(results.map((entry) => entry.name));
+    if (!results.length) {
+      setEndpointCheckStatus('没有可检查的已配置服务商。');
+      return;
+    }
+    for (const entry of results) endpointCheckResults.append(renderEndpointCheckResult(entry));
+    endpointCheckResults.hidden = false;
+    const successes = results.filter((entry) => entry.status === 'success').length;
+    setEndpointCheckStatus(`检查完成：${results.length} 个目标，${successes} 个可访问。`);
+  } catch (error) {
+    setEndpointCheckStatus(error.message || '检查路由目标失败，请稍后重试。', true);
+  } finally {
+    endpointCheckBusy = false;
+    endpointCheckButton.querySelector('span').textContent = endpointCheckHasRun ? '重新检查' : '检查连通性';
+    syncEndpointCheckProviders();
+  }
+}
+
 function setRoutePreviewStatus(message, isError = false) {
   routePreviewStatus.textContent = message;
   routePreviewStatus.classList.toggle('error', isError);
@@ -1464,6 +1566,7 @@ async function loadRoutePreviewOptions() {
     const payload = await result.json();
     const models = Array.isArray(payload.models) ? payload.models : [];
     routePreviewModels = models;
+    syncEndpointCheckProviders();
     const modelOptions = document.querySelector('#route-preview-models');
     modelOptions.replaceChildren();
     for (const model of models) {
@@ -6746,6 +6849,10 @@ fallbackAddButton.addEventListener('click', () => {
 });
 fallbackSaveButton.addEventListener('click', saveModelFallbacks);
 routePreviewForm.addEventListener('submit', previewRoute);
+endpointCheckButton.addEventListener('click', runEndpointCheck);
+endpointCheckProvider.addEventListener('change', () => {
+  endpointCheckButton.querySelector('span').textContent = endpointCheckHasRun ? '重新检查' : '检查连通性';
+});
 routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
 routePreviewModelsInput.addEventListener('input', updateRoutePreviewRequest);
 routePreviewCompareProfiles.addEventListener('change', updateRoutePreviewRequest);
