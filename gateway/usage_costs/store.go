@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -116,25 +117,10 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open usage records: %w", err)
 	}
 	store.log = file
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	indices := make(map[string]int)
-	for scanner.Scan() {
-		var record Record
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			_ = file.Close()
-			return nil, fmt.Errorf("decode usage record: %w", err)
-		}
-		if index, exists := indices[record.ID]; exists {
-			store.records[index] = mergeRecord(store.records[index], record)
-		} else {
-			indices[record.ID] = len(store.records)
-			store.records = append(store.records, record)
-		}
-	}
-	if err := scanner.Err(); err != nil {
+	store.records, err = readRecords(file)
+	if err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("read usage records: %w", err)
+		return nil, err
 	}
 	if _, err := file.Seek(0, 2); err != nil {
 		_ = file.Close()
@@ -145,6 +131,47 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+// ReadRecords reads the request JSON-lines file beside the configured prices
+// path without creating files or loading the price table. Missing records are
+// treated as an empty log.
+func ReadRecords(pricesPath string) ([]Record, error) {
+	if strings.TrimSpace(pricesPath) == "" {
+		return []Record{}, nil
+	}
+	file, err := os.Open(recordsPath(pricesPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Record{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open usage records: %w", err)
+	}
+	defer file.Close()
+	return readRecords(file)
+}
+
+func readRecords(reader io.Reader) ([]Record, error) {
+	var records []Record
+	indices := make(map[string]int)
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		var record Record
+		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+			return nil, fmt.Errorf("decode usage record: %w", err)
+		}
+		if index, exists := indices[record.ID]; exists {
+			records[index] = mergeRecord(records[index], record)
+		} else {
+			indices[record.ID] = len(records)
+			records = append(records, record)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read usage records: %w", err)
+	}
+	return records, nil
 }
 
 // Close releases the persistent append log. It is safe to call on memory stores.
