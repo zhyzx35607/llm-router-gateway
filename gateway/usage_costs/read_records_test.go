@@ -19,6 +19,11 @@ func TestReadRecordsPreservesPersistentDuplicateIDMerging(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if info, err := os.Stat(logPath); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("request log fixture must be owner-writable before Open, got mode %04o", info.Mode().Perm())
+	}
 	store, err := Open(pricesPath)
 	if err != nil {
 		t.Fatal(err)
