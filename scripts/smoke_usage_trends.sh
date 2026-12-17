@@ -182,6 +182,6 @@ assert (csv_row["输入令牌"], csv_row["输出令牌"], csv_row["总令牌"]) 
 assert float(csv_row["平均耗时（毫秒）"]) >= 20, csv_row
 
 dashboard = request("/dashboard")
-assert "调用、耗时与令牌趋势" in dashboard, "管理页面未显示用量趋势面板"
+assert "调用、错误、耗时与令牌趋势" in dashboard, "管理页面未显示用量与错误趋势面板"
 print("通过：真实网关请求、模型筛选趋势统计与 CSV 导出")
 PY
