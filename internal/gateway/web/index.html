@@ -42,6 +42,7 @@
           <a class="health-link" href="/stream-playground/">流式调试台</a>
           <a class="health-link" href="/routing-playground/">请求路由规则</a>
           <a class="health-link" href="#route-preview">路由预览</a>
+          <a class="health-link" href="#endpoint-check">路由目标检查</a>
           <a class="health-link" href="#model-fallbacks">故障切换</a>
           <a class="health-link" href="#model-aliases">模型别名</a>
           <a class="health-link" href="#model-presets">模型预设</a>
@@ -994,6 +995,27 @@
         <section id="route-preview-comparisons-result" class="route-preview-comparisons-result" aria-label="路由策略比较结果" aria-live="polite" hidden>
           <div id="route-preview-comparisons"></div>
         </section>
+      </section>
+
+      <section class="endpoint-check panel" id="endpoint-check" aria-labelledby="endpoint-check-heading" lang="zh-CN">
+        <div class="panel-heading endpoint-check-heading">
+          <div>
+            <p class="eyebrow">服务商诊断</p>
+            <h2 id="endpoint-check-heading">检查路由目标连通性</h2>
+            <p class="endpoint-check-intro">直接检查已配置服务商的 API 端点，不会发送模型请求或产生令牌费用。</p>
+          </div>
+        </div>
+        <div class="endpoint-check-controls">
+          <label class="endpoint-check-provider" for="endpoint-check-provider">
+            <span class="field-label">检查目标</span>
+            <select id="endpoint-check-provider" name="provider">
+              <option value="">全部目标</option>
+            </select>
+          </label>
+          <button id="endpoint-check-button" class="send-button" type="button"><span>检查连通性</span><span aria-hidden="true">↗</span></button>
+        </div>
+        <p id="endpoint-check-status" class="endpoint-check-status" role="status" aria-live="polite">正在读取已配置服务商…</p>
+        <div id="endpoint-check-results" class="endpoint-check-results" aria-live="polite" hidden></div>
       </section>
 
       <section class="model-aliases panel" id="model-aliases" aria-labelledby="model-aliases-heading" lang="zh-CN">

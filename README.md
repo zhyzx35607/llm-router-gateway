@@ -43,6 +43,27 @@ go run ./cmd/llm-router --config examples/openai.yaml
 
 使用其他 OpenAI 兼容服务商时，复制 `examples/openai.yaml`，按服务商提供的信息修改 `base_url`、`api_key` 环境变量名及每个模型的上游 `model` ID。`alias` 是客户端和仪表盘使用的网关模型名。配置可以包含一个或多个提供方，每个提供方可配置多个模型；例如跨提供方比较时，网关配置格式见[模型对照](#模型对照)。
 
+### 上游端点检查
+
+配置好提供方后，可先用端点检查验证上游模型目录接口是否可访问。命令行默认检查配置中的全部目标；传入 `--provider` 可只检查指定提供方：
+
+```sh
+go run ./cmd/llm-router endpoint-check --config examples/openai.yaml
+go run ./cmd/llm-router endpoint-check --config examples/openai.yaml --provider openai
+```
+
+每个目标固定 5 秒超时；任一目标检查失败时，CLI 以非零状态退出。重新运行 CLI 会重新读取 YAML 配置和当前环境变量。
+
+仪表盘的“路由目标检查”面板（`/#endpoint-check`）也可检查单个或全部目标，查看检查结果和耗时。修改 YAML 或凭据环境变量后，需使用更新后的环境重启网关，再点击“重新检查”；网络恢复后可直接重新检查。检查通过向各目标发送轻量的 `GET /models` 请求，不运行模型推理、不消耗模型令牌；网络连接失败和配置问题会分别报告。此项检查不同于下方“连接自检”中的聊天测试，后者会调用真实模型。
+
+可用本地模拟服务验证端点检查流程，需要 Go、Python 3、`curl`、Python Playwright 及其 Chromium 浏览器：
+
+```sh
+bash scripts/smoke_endpoint_check.sh
+```
+
+该冒烟脚本不需要真实服务商凭据，也不调用真实模型。完整的命令行、网页操作及故障排查说明见[上游端点检查快速指南](docs/endpoint-check-quickstart.md)。
+
 ### 首次配置与连接自检
 
 首次接入时，先从服务商文档确认 OpenAI 兼容 API 的 `base_url`、认证方式和可用模型 ID。`base_url` 应包含服务商要求的路径前缀（例如 `https://api.openai.com/v1`）；模型配置里的 `model` 填上游实际 ID，`alias` 则是客户端和仪表盘使用的网关模型名。本仓库 OpenAI 示例的上游 ID 为 `gpt-4o-mini` 和 `gpt-4.1-mini`，Ollama 示例使用 `qwen2.5:7b`；这些只是示例配置，实际可用模型和账号权限以服务商为准。

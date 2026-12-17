@@ -920,6 +920,35 @@ textarea::placeholder { color: #66717c; }
   .route-preview-fields, .route-preview-outcome { grid-template-columns: 1fr; }
 }
 
+.endpoint-check { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
+.endpoint-check-heading { align-items: center; }
+.endpoint-check-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
+.endpoint-check-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-top: 17px; }
+.endpoint-check-provider { display: block; flex: 1 1 260px; min-width: 0; }
+.endpoint-check-provider select { width: 100%; height: 39px; padding: 0 11px; color: #e3e8ec; border: 1px solid #303740; border-radius: 6px; background: #0c1014; font-size: 12px; }
+.endpoint-check-provider select:disabled { color: #747d87; cursor: wait; }
+.endpoint-check-controls button { height: 39px; }
+.endpoint-check-controls button:disabled { opacity: .55; cursor: not-allowed; }
+.endpoint-check-status { min-height: 15px; margin: 10px 0 0; color: #808b96; font-size: 10px; line-height: 1.5; }
+.endpoint-check-status.error { color: #ef9785; }
+.endpoint-check-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; margin-top: 16px; }
+.endpoint-check-results[hidden] { display: none; }
+.endpoint-check-card { min-width: 0; padding: 13px; border: 1px solid #303740; border-radius: 6px; background: #0c1014; }
+.endpoint-check-card.success { border-color: #315246; }
+.endpoint-check-card.unreachable, .endpoint-check-card.config_error, .endpoint-check-card.unknown { border-color: #51433a; }
+.endpoint-check-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.endpoint-check-name { min-width: 0; margin: 0; color: #dce4e9; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.endpoint-check-badge { flex: 0 0 auto; padding: 3px 6px; color: #8cd0ae; border: 1px solid #315246; border-radius: 4px; font: 9px var(--mono); }
+.endpoint-check-badge.unreachable, .endpoint-check-badge.config_error, .endpoint-check-badge.unknown { color: #e5ac8e; border-color: #51433a; }
+.endpoint-check-details { display: grid; grid-template-columns: minmax(76px, auto) 1fr; gap: 5px 10px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #252b33; font-size: 10px; }
+.endpoint-check-details dt { color: #77828d; }
+.endpoint-check-details dd { margin: 0; color: #c5ced4; font-family: var(--mono); }
+.endpoint-check-reason { margin: 10px 0 0; color: #aeb8c1; font-size: 10px; line-height: 1.55; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .endpoint-check { padding: 18px 15px; }
+  .endpoint-check-controls button { width: 100%; }
+}
+
 .request-curl { margin-top: 16px; padding: 22px 24px; scroll-margin-top: 18px; }
 .request-curl-heading { align-items: center; }
 .request-curl-intro { margin: 7px 0 0; color: #87929c; font-size: 11px; line-height: 1.6; }
