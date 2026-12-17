@@ -232,6 +232,12 @@ jobs:
         run: bash scripts/smoke_request_csv_export.sh
       - run: bash scripts/smoke_usage_costs.sh
       - run: bash scripts/smoke_usage_trends.sh
+      - name: 核验模型调用错误趋势面板
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          bash scripts/smoke_usage_dashboard.sh
       - run: bash scripts/smoke_usage_insights.sh
       - run: python3 scripts/smoke_model_health_summary.py
       - run: bash scripts/smoke_model_health_view.sh
