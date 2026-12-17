@@ -287,7 +287,7 @@ type accumulator struct {
 
 func (a *accumulator) add(outcome string, statusCode int, latencyMS int64, latencyValid bool) {
 	a.requests++
-	if strings.EqualFold(strings.TrimSpace(outcome), "failed") || statusCode >= http.StatusBadRequest {
+	if strings.EqualFold(strings.TrimSpace(outcome), "failed") || statusCode >= http.StatusMultipleChoices {
 		a.failures++
 	} else {
 		a.successes++
