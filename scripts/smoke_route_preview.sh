@@ -1,7 +1,7 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/route-preview-smoke.XXXXXX")"
 tmp_dir="$(cd "$tmp_dir" && pwd)"
 upstream_pid=""
@@ -9,18 +9,18 @@ gateway_pid=""
 
 cleanup() {
   for process_id in "$gateway_pid" "$upstream_pid"; do
-    if [[ -n "$process_id" ]]; then
+    if [ -n "$process_id" ]; then
       kill "$process_id" 2>/dev/null || true
     fi
   done
   for process_id in "$gateway_pid" "$upstream_pid"; do
-    if [[ -n "$process_id" ]]; then
+    if [ -n "$process_id" ]; then
       wait "$process_id" 2>/dev/null || true
     fi
   done
   rm -rf "$tmp_dir"
 }
-trap cleanup EXIT
+trap cleanup 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -71,8 +71,9 @@ PY
 
 python3 -B "$tmp_dir/counting_upstream.py" "$tmp_dir/upstream.port" >"$tmp_dir/upstream.log" 2>&1 &
 upstream_pid=$!
-for _ in $(seq 1 100); do
-  if [[ -s "$tmp_dir/upstream.port" ]]; then
+attempt=0
+while [ "$attempt" -lt 100 ]; do
+  if [ -s "$tmp_dir/upstream.port" ]; then
     break
   fi
   if ! kill -0 "$upstream_pid" 2>/dev/null; then
@@ -81,13 +82,14 @@ for _ in $(seq 1 100); do
     exit 1
   fi
   sleep 0.05
+  attempt=$((attempt + 1))
 done
-if [[ ! -s "$tmp_dir/upstream.port" ]]; then
+if [ ! -s "$tmp_dir/upstream.port" ]; then
   cat "$tmp_dir/upstream.log" >&2
   echo "counting upstream did not become ready" >&2
   exit 1
 fi
-upstream_port="$(<"$tmp_dir/upstream.port")"
+upstream_port="$(cat "$tmp_dir/upstream.port")"
 gateway_port="$(python3 -c 'import socket; sock = socket.socket(); sock.bind(("127.0.0.1", 0)); print(sock.getsockname()[1]); sock.close()')"
 
 cat > "$tmp_dir/profiles.json" <<'JSON'
@@ -139,7 +141,8 @@ dashboard_url="http://127.0.0.1:$gateway_port"
 "$tmp_dir/llm-router" --config "$tmp_dir/config.yaml" >"$tmp_dir/gateway.log" 2>&1 &
 gateway_pid=$!
 ready=0
-for _ in $(seq 1 100); do
+attempt=0
+while [ "$attempt" -lt 100 ]; do
   if curl --silent --fail "$dashboard_url/dashboard/api/route-preview" >"$tmp_dir/catalog.json"; then
     ready=1
     break
@@ -149,8 +152,9 @@ for _ in $(seq 1 100); do
     exit 1
   fi
   sleep 0.05
+  attempt=$((attempt + 1))
 done
-if [[ "$ready" != 1 ]]; then
+if [ "$ready" != 1 ]; then
   cat "$tmp_dir/gateway.log" >&2
   echo "gateway did not become ready at $dashboard_url" >&2
   exit 1
@@ -203,16 +207,73 @@ assert result["fallback"] == [], result
 print("provider_api_preview=" + json.dumps(result, ensure_ascii=False, sort_keys=True))
 PY
 
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Smoke coding route","enabled":true,"match":{"task":"coding","context_min":100,"context_max":200},"model":"rapid"}' \
+  "$dashboard_url/dashboard/api/routing-rules" > "$tmp_dir/routing-rule.json"
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"budget","task_tag":"coding","context_length":120}' \
+  "$dashboard_url/dashboard/api/routing-rules/preview" > "$tmp_dir/routing-rule-task-tag-hit.json"
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  -H 'X-Router-Task: coding' \
+  -d '{"model":"budget","context_length":120}' \
+  "$dashboard_url/dashboard/api/routing-rules/preview" > "$tmp_dir/routing-rule-header-hit.json"
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  -H 'X-Router-Task: coding' \
+  -d '{"model":"budget","task_tag":"uncategorized","context_length":120}' \
+  "$dashboard_url/dashboard/api/routing-rules/preview" > "$tmp_dir/routing-rule-task-tag-miss.json"
+curl --silent --show-error --fail \
+  -H 'Content-Type: application/json' \
+  -H 'X-Router-Task: coding' \
+  -d '{"model":"budget","context_length":80}' \
+  "$dashboard_url/dashboard/api/routing-rules/preview" > "$tmp_dir/routing-rule-context-miss.json"
+python3 - \
+  "$tmp_dir/routing-rule-task-tag-hit.json" \
+  "$tmp_dir/routing-rule-header-hit.json" \
+  "$tmp_dir/routing-rule-task-tag-miss.json" \
+  "$tmp_dir/routing-rule-context-miss.json" <<'PY'
+import json
+import sys
+
+def load(path):
+    with open(path, encoding="utf-8") as stream:
+        return json.load(stream)
+
+task_tag_hit, header_hit, task_tag_miss, context_miss = map(load, sys.argv[1:])
+for matched in (task_tag_hit, header_hit):
+    assert matched["matched"] is True, matched
+    assert matched["selected_model"] == "rapid", matched
+    assert matched["rule"]["id"], matched
+    assert matched["rule"]["name"] == "Smoke coding route", matched
+    assert matched["rule"]["model"] == "rapid", matched
+    assert matched["rule"]["match"] == {
+        "task": "coding",
+        "context_min": 100,
+        "context_max": 200,
+    }, matched
+for unmatched in (task_tag_miss, context_miss):
+    assert unmatched["matched"] is False, unmatched
+    assert unmatched["selected_model"] == "", unmatched
+    assert "rule" not in unmatched, unmatched
+print("routing_rules_api_task_tag_hit=" + json.dumps(task_tag_hit, ensure_ascii=False, sort_keys=True))
+print("routing_rules_api_header_hit=" + json.dumps(header_hit, ensure_ascii=False, sort_keys=True))
+print("routing_rules_api_task_tag_miss=" + json.dumps(task_tag_miss, ensure_ascii=False, sort_keys=True))
+print("routing_rules_api_context_miss=" + json.dumps(context_miss, ensure_ascii=False, sort_keys=True))
+PY
+
 "$tmp_dir/llm-router" usage-report --config "$tmp_dir/config.yaml" > "$tmp_dir/usage-report.out"
 grep -Fq '所选日期范围内没有上游调用记录。' "$tmp_dir/usage-report.out"
-if [[ -s "$tmp_dir/usage-costs.jsonl" ]]; then
+if [ -s "$tmp_dir/usage-costs.jsonl" ]; then
   cat "$tmp_dir/usage-report.out" >&2
   echo "route preview unexpectedly created usage records" >&2
   exit 1
 fi
 
 upstream_requests="$(curl --silent --show-error --fail "http://127.0.0.1:$upstream_port/count")"
-if [[ "$upstream_requests" != "0" ]]; then
+if [ "$upstream_requests" != "0" ]; then
   echo "route preview unexpectedly called the upstream ($upstream_requests requests)" >&2
   exit 1
 fi

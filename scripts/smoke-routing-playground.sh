@@ -263,7 +263,7 @@ send_chat 5 '{"model":"incoming","task_tag":"coding","context_length":25,"messag
   demo-route-model-upstream route-model
 
 post_json "/dashboard/api/routing-rules/$model_rule_id/enabled" '{"enabled":false}' >/dev/null
-expect_preview '{"model":"incoming","task":"coding","context_length":25}' \
+expect_preview '{"model":"incoming","task_tag":"coding","context_length":25}' \
   route-context '按上下文长度分流'
 send_chat 6 '{"model":"incoming","task_tag":"coding","context_length":25,"messages":[{"role":"user","content":"write code"}]}' \
   demo-route-context-upstream route-context
