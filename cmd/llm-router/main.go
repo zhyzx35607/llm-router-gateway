@@ -40,6 +40,12 @@ func main() {
 				os.Exit(2)
 			}
 			return
+		case "provider-usage":
+			if err := runProviderUsage(os.Args[2:], os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
 		case "route-usage-summary":
 			if err := runRouteUsageSummary(os.Args[2:], os.Stdout); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -51,7 +57,7 @@ func main() {
 
 	configPath := flag.String("config", "examples/ollama.yaml", "网关 YAML 配置文件")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件] | llm-router route-preview ... | llm-router endpoint-check --config 配置文件 [--provider 名称] | llm-router usage-report --config 配置文件 [--from 日期] [--to 日期] | llm-router route-usage-summary --config 配置文件 [--provider 名称] [--model 别名]")
+		fmt.Fprintln(flag.CommandLine.Output(), "用法：llm-router [--config 配置文件] | llm-router route-preview ... | llm-router endpoint-check --config 配置文件 [--provider 名称] | llm-router usage-report --config 配置文件 [--from 日期] [--to 日期] | llm-router provider-usage --config 配置文件 [--from 日期] [--to 日期] | llm-router route-usage-summary --config 配置文件 [--provider 名称] [--model 别名]")
 		fmt.Fprintln(flag.CommandLine.Output(), "启动模型路由网关及调试台。调试台支持上传录音并试听原音、复制转写文本或下载 TXT。")
 		fmt.Fprintln(flag.CommandLine.Output(), "聊天请求的 model 可填写已配置的模型别名或已启用的模型友好别名，网关会映射到上游实际模型。")
 		fmt.Fprintln(flag.CommandLine.Output(), "打开仪表盘顶部的“用量与费用”，可按 API 客户端、日期和模型筛选请求次数、令牌、平均延迟与估算费用，并查看请求详情或导出 CSV。")
