@@ -1440,7 +1440,7 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-以下命令覆盖 `.github/workflows/ci.yml` 中的格式、Go、JavaScript 和功能冒烟门禁；CI 另会准备 Python `requests`、Playwright/Chromium，并上传浏览器验收产物。先按[路由经过浏览器验收](#路由经过浏览器验收)准备 Playwright 和 Chromium，并确保已安装 Git、Node.js 和 curl。若缺少 Python `requests`，以下命令会在临时虚拟环境中安装。若同时设置了 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，请求重放验收会调用真实上游，可能产生费用；仅做本地检查时请先运行 `unset OPENAI_BASE_URL OPENAI_API_KEY` 跳过该项。
+当前 CI 门禁以 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 为准，包含 Go 格式、测试和构建，JavaScript 检查与测试，以及本地上游和浏览器冒烟。完整本地复跑需要 Git、Go 1.22 或更新版本、Node.js、Python 3、Bash、`curl`、Python Playwright 和 Chromium。浏览器环境按[路由经过浏览器验收](#路由经过浏览器验收)准备；若缺少 Python `requests`，下方命令会在临时虚拟环境中安装。请求重放冒烟仅在 `OPENAI_BASE_URL` 与 `OPENAI_API_KEY` 都已设置时调用真实上游，可能产生费用；任一未设置时脚本会报告跳过。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -1457,6 +1457,7 @@ node --check internal/gateway/web/model-compare.js
 node --check internal/gateway/web/provider-latency.js
 node --check internal/gateway/web/usage-trends.js
 node --check internal/gateway/web/project-usage.js
+node --check internal/gateway/web/route-usage-summary.js
 node --check gateway/model_playground/web/app.js
 node --check gateway/usage_breakdown/web/app.js
 node --check gateway/usage_calendar/web/app.js
@@ -1467,14 +1468,20 @@ node --check gateway/stream_playground/web/app.js
 node --check gateway/usage_insights/web/app.js
 node --check scripts/smoke-chat-workspace.mjs
 node --test scripts/curl-import.test.js
+node --test scripts/route-usage-summary.test.js
 go build ./...
+bash scripts/smoke_route_usage_summary.sh
+bash scripts/smoke_usage_summary.sh
 bash scripts/smoke-model-compare.sh
 bash scripts/smoke_model_comparison.sh
 bash scripts/smoke-model-favorites.sh
 bash scripts/smoke-provider-latency.sh
+bash scripts/smoke_provider_performance_view.sh
+python3 -B scripts/smoke_provider_usage.py
 bash scripts/smoke-request-preview.sh
 bash scripts/smoke_ci_route_recovery.sh
 bash scripts/smoke-request-templates.sh
+bash scripts/smoke_route_matrix.sh
 (
   set -e
   if ! python3 -Es -c 'import requests' 2>/dev/null; then
@@ -1486,27 +1493,53 @@ bash scripts/smoke-request-templates.sh
   fi
   bash scripts/smoke-request-curl.sh
 )
+ci_artifacts="$(mktemp -d "${TMPDIR:-/tmp}/llm-router-ci-check.XXXXXX")"
+export STREAMING_TRIAL_ARTIFACT_DIR="$ci_artifacts/streaming-trial-artifacts"
+export CONNECTION_CHECK_ARTIFACT_DIR="$ci_artifacts/connection-check-artifacts"
+export MODEL_COMPARE_ARTIFACT_DIR="$ci_artifacts/model-compare-artifacts"
+export TWO_MODEL_PLAYGROUND_ARTIFACT_DIR="$ci_artifacts/two-model-playground-artifacts"
+export REQUEST_TEMPLATE_ARTIFACT_DIR="$ci_artifacts/request-template-artifacts"
+export CURL_IMPORT_ARTIFACT_DIR="$ci_artifacts/curl-import-artifacts"
+export STREAM_PREVIEW_ARTIFACT_DIR="$ci_artifacts/stream-preview-artifacts"
+export ROUTE_JOURNEY_ARTIFACT_DIR="$ci_artifacts/routing-journey-artifacts"
+export HISTORY_DEBUG_ARTIFACT_DIR="$ci_artifacts/history-debug-artifacts"
+mkdir -p "$STREAMING_TRIAL_ARTIFACT_DIR" "$CONNECTION_CHECK_ARTIFACT_DIR" "$MODEL_COMPARE_ARTIFACT_DIR" "$TWO_MODEL_PLAYGROUND_ARTIFACT_DIR" "$REQUEST_TEMPLATE_ARTIFACT_DIR" "$CURL_IMPORT_ARTIFACT_DIR" "$STREAM_PREVIEW_ARTIFACT_DIR" "$ROUTE_JOURNEY_ARTIFACT_DIR" "$HISTORY_DEBUG_ARTIFACT_DIR"
+bash scripts/smoke_route_dry_run.sh
+bash scripts/smoke_route_preview.sh
+bash scripts/smoke_route_usage_report.sh
+bash scripts/smoke_endpoint_check.sh
+bash scripts/smoke_streaming_trial.sh
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/partial-stream.png"
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/completed-stream.png"
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/disconnected-stream.png"
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-partial.png"
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-completed.png"
+test -s "$STREAMING_TRIAL_ARTIFACT_DIR/validation.json"
+bash scripts/smoke_connection_check.sh
+test -s "$CONNECTION_CHECK_ARTIFACT_DIR/connection-check.png"
+test -s "$CONNECTION_CHECK_ARTIFACT_DIR/validation.json"
 python3 -B scripts/smoke_model_compare_browser.py
+python3 scripts/smoke_two_model_playground.py
 python3 -B scripts/smoke_request_template.py
 python3 scripts/smoke_curl_import.py
 python3 -B scripts/smoke_stream_preview.py
 bash scripts/smoke_copy_curl.sh
-export ROUTE_JOURNEY_ARTIFACT_DIR="$TMPDIR/routing-journey-artifacts"
 bash scripts/smoke_route_journey.sh
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
-export HISTORY_DEBUG_ARTIFACT_DIR="$TMPDIR/history-debug-artifacts"
 bash scripts/smoke_history_to_debug.sh
 test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
 test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
 test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
 test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
 bash scripts/smoke-request-replay.sh
+bash scripts/smoke_request_csv_export.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
 python3 scripts/smoke_model_health_summary.py
+bash scripts/smoke_model_health_view.sh
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
@@ -1514,36 +1547,15 @@ bash scripts/smoke-routing-presets.sh
 bash scripts/smoke-routing-playground.sh
 ```
 
-### 本轮 CI 与 Go 格式修复记录
+### 路由预览恢复冒烟
 
-此前 Go 格式检查失败日志定位到 `cmd/llm-router/route_preview.go` 的三处缩进错误：嵌套结构体字段标签及 `pinnedRoutePreviewHop` 的闭合花括号。提交 `029e98588b40b598278484cb772877875e91f495` 对该 Go 文件实施了实际 `gofmt` 修复，并已合入本分支历史；格式门禁和原有测试断言均保留，修复提交没有删除或修改断言。
-
-复核依据：将 `029e985` 父提交中的该文件交给 `gofmt`，输出的 Git blob 为 `61d037e131d819b0dce8412767e93e5a1e8fd7e6`，与 `029e985`、`d061c71` 和本分支中的文件完全一致；`git diff --exit-code -w 029e985^ 029e985 -- cmd/llm-router/route_preview.go` 也通过，确认没有非空白变更。当前格式门禁沿用上方工作流命令：`git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l`，本地输出为空，门禁通过；全部测试和断言保持不变。
-
-本轮本地复跑 `.github/workflows/ci.yml` 中全部 36 条 `run` 命令，36/36 退出码为 0；`gofmt -l` 输出为空，`go vet ./...`、`go test ./...`、`go build ./...`、JavaScript 检查和所有功能冒烟均通过。另以 `gitleaks detect --no-git --redact --no-banner` 扫描，结果为 `no leaks found`。本地顺序执行记录及逐条日志保存在临时证据目录，不写入仓库。
-
-对应 GitHub Actions 完整结果：CI run `49882918899` 的 `head_sha=c23c6d179b3e10670981fb79dd832258c953c89f`，事件为 `pull_request`，分支为 `ai/auto-20280131-router-ci-format-recovery`，运行结论 `success`。唯一的 `go` job 已完成，51/51 步骤成功，失败 0、跳过 0；其中格式检查、`go vet ./...`、`go test ./...`、JavaScript 与 Node 检查、`go build ./...`，以及全部请求、路由、浏览器和用量冒烟及产物上传步骤均成功。运行时间为 2026-12-16 19:19:33–19:22:59 UTC，完整记录：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49882918899>。
-
-复审提交的完整 CI 记录：`head_sha=2825a4b5081f093ed8bdb35d349b1441ed6889b1`，结论 `success`，运行地址：<https://github.com/zhyzx35607/llm-router-gateway/actions/runs/49863257026>。CI 格式门禁执行后 `gofmt -l` 输出为空；本地以同一工作流命令复核亦无未格式化文件。
-
-`smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
-
-本地验证网关接口的路由预览恢复流程时，可运行：
+`smoke_ci_route_recovery.sh` 以临时目录中的配置文件和数据文件启动真实网关进程，再启动本地计数上游。它检查命令行批量预览的命中与未匹配结果、仪表盘接口的策略路由及备用项、固定服务商预览，并核对过程没有产生调用记录或联系上游。该检查不需要外部模型服务或凭据。最近一次本地执行通过，结果包含 `upstream_requests=0`、`usage_records=0`。
 
 ```sh
 bash scripts/smoke_ci_route_recovery.sh
 ```
 
-该脚本在 `TMPDIR` 下创建隔离配置，启动真实网关和本地计数上游，通过 HTTP 请求检查路由策略、指定服务商和备用路由，并确认预览没有向上游发送请求；成功时无需外部模型服务或凭据。最近一次成功结果如下：
-
-```text
-profile_api_preview={"fallback": [{"model": "budget", "provider": "public", "upstream_model": "demo-budget-model"}], "matched_rule": "fast", "profile": "fast", "requested_model": "budget", "selected": {"model": "rapid", "provider": "private", "upstream_model": "demo-fast-model"}}
-provider_api_preview={"fallback": [], "matched_rule": "direct model alias", "requested_model": "budget", "selected": {"model": "budget", "provider": "public", "upstream_model": "demo-budget-model"}}
-upstream_requests=0
-route preview API confirmed profile routing, provider pinning, fallbacks, and zero upstream requests.
-```
-
-`smoke_usage_breakdown.sh` 不在 CI 检查清单中，是需要真实模型服务时才运行的手动验收：
+`smoke_usage_breakdown.sh` 使用真实模型服务手动验收用量明细页面，不属于 CI 检查：
 
 ```sh
 bash scripts/smoke_usage_breakdown.sh
