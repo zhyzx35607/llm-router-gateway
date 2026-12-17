@@ -16,7 +16,7 @@ func TestReadRecordsPreservesPersistentDuplicateIDMerging(t *testing.T) {
 		`{"id":"two","created_at":"2026-12-16T11:00:00Z","model":"other","status":"failed"}`,
 		`{"id":"one","created_at":"2026-12-16T10:00:00Z","model":"assistant","usage":{"total_tokens":15}}`,
 	}, "\n") + "\n"
-	if err := os.WriteFile(logPath, []byte(data), 0o400); err != nil {
+	if err := os.WriteFile(logPath, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := Open(pricesPath)
@@ -25,6 +25,9 @@ func TestReadRecordsPreservesPersistentDuplicateIDMerging(t *testing.T) {
 	}
 	want := store.Snapshot()
 	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(logPath, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	// An unrelated damaged price table must not prevent reading request usage.
