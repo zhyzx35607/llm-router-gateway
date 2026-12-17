@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/provider-latency.css">
     <link rel="stylesheet" href="/usage-trends.css">
     <link rel="stylesheet" href="/project-usage.css">
+    <link rel="stylesheet" href="/route-usage-summary.css">
     <script src="/curl-import.js" defer></script>
     <script src="/dashboard.js" defer></script>
     <script src="/request-templates.js" defer></script>
@@ -18,6 +19,7 @@
     <script src="/provider-latency.js" defer></script>
     <script src="/usage-trends.js" defer></script>
     <script src="/project-usage.js" defer></script>
+    <script src="/route-usage-summary.js" defer></script>
   </head>
   <body>
     <main class="shell">
@@ -50,6 +52,7 @@
           <a class="health-link" href="#key-usage">密钥用量</a>
           <a class="health-link" href="#usage-trends">调用趋势</a>
           <a class="health-link" href="#project-usage">项目用量</a>
+          <a class="health-link" href="#route-usage-summary">路由目标请求摘要</a>
           <a class="health-link" href="#requests">请求用量</a>
           <a class="health-link" href="/usage-calendar/">用量日历</a>
           <a class="health-link" href="/usage-breakdown/">用量与费用</a>
@@ -220,6 +223,26 @@
               <div class="usage-trends-plot" id="usage-trends-tokens" aria-label="令牌用量趋势图"></div>
               <div class="usage-trends-legend" id="usage-trends-tokens-legend" aria-label="模型图例"></div>
             </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="route-usage-summary panel" id="route-usage-summary" aria-labelledby="route-usage-summary-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">已保存请求统计</p>
+            <h2 id="route-usage-summary-heading">路由目标请求摘要</h2>
+            <p class="route-usage-summary-intro">仅展示当前配置目标，按记录顶层 provider + model 与配置的服务商名称 + 模型别名精确匹配。每条已保存请求计一次（含失败请求），不拆分故障切换尝试，也不访问上游。</p>
+          </div>
+          <button id="route-usage-summary-refresh" class="text-button" type="button">刷新摘要</button>
+        </div>
+        <p id="route-usage-summary-status" class="route-usage-summary-status" role="status" aria-live="polite">正在读取路由目标请求摘要…</p>
+        <div id="route-usage-summary-results" class="route-usage-summary-results" hidden>
+          <div class="route-usage-summary-table-wrap">
+            <table class="route-usage-summary-table">
+              <thead><tr><th scope="col">服务商</th><th scope="col">配置模型别名</th><th scope="col">上游模型</th><th scope="col">请求次数</th><th scope="col">最近调用时间（UTC）</th><th scope="col">记录状态</th></tr></thead>
+              <tbody id="route-usage-summary-rows"></tbody>
+            </table>
           </div>
         </div>
       </section>

@@ -349,6 +349,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.modelHealthSummary.ServeHTTP(w, r)
 	case r.URL.Path == "/dashboard/api/project-usage":
 		g.projectUsage.ServeHTTP(w, r)
+	case r.URL.Path == "/dashboard/api/route-usage-summary":
+		g.handleRouteUsageSummary(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/requests" && r.Method == http.MethodGet:
 		g.handleUsageCostRequests(w, r)
 	case r.URL.Path == "/dashboard/api/usage-costs/prices":
