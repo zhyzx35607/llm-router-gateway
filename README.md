@@ -299,6 +299,12 @@ go run ./cmd/llm-router route-preview \
 [3] 模型 "not-configured"：未匹配（[unknown_model] 未找到模型别名 "not-configured"。）
 ```
 
+命令输出为可复制的文本结果。可运行以下冒烟脚本，用临时本地配置验证 CLI 的命中、未命中结果，并确认预览不联系上游且不写入用量记录：
+
+```sh
+bash scripts/smoke_route_preview.sh
+```
+
 #### 路由策略对照
 
 在仪表盘首页的“路由预览”面板中提交请求信息并使用策略对照，可查看同一请求在各路由策略下的预览结果。单个策略没有匹配路由时，结果会标明“未匹配”并说明原因；配置中没有可比较的路由策略时，会提示没有可比较的策略。
@@ -1482,7 +1488,7 @@ bash scripts/smoke-routing-playground.sh
 
 `smoke-request-curl.sh` 使用 Python `requests`。浏览器冒烟共用 Playwright 和 Chromium；路由旅程与历史调试冒烟会写入 `TMPDIR` 下的验收产物目录，CI 还会确认关键截图非空。cURL 导入验收使用本地测试上游，检查导入时不发送请求、编辑后发送到当前网关，以及粘贴的认证信息不被沿用。历史带入调试脚本使用本地可控上游，并将浏览器、服务和上游验收证据写入临时目录或 `HISTORY_DEBUG_ARTIFACT_DIR` 指定的目录。`smoke-request-replay.sh` 从历史记录恢复真实请求、修改参数并重放，核对新请求记录。若上游的 `/models` 未提供可识别模型，请设置 `REPLAY_SMOKE_UPSTREAM_MODEL`。账单和调用趋势验收使用本地 OpenAI 兼容测试上游，检查用量汇总、耗时、令牌趋势和 CSV 导出，不代替真实模型验收。其他演示脚本位于 `scripts/` 目录。
 
-本地验证路由预览时，可运行：
+本地验证网关接口的路由预览恢复流程时，可运行：
 
 ```sh
 bash scripts/smoke_ci_route_recovery.sh

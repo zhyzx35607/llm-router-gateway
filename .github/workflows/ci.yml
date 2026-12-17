@@ -82,6 +82,8 @@ jobs:
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
           bash scripts/smoke_route_dry_run.sh
+      - name: 核验命令行路由预览
+        run: bash scripts/smoke_route_preview.sh
       - name: Smoke test route usage report
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
