@@ -69,7 +69,7 @@ pathlib.Path(sys.argv[1]).write_text(str(server.server_address[1]), encoding="ut
 server.serve_forever()
 PY
 
-python3 "$tmp_dir/counting_upstream.py" "$tmp_dir/upstream.port" >"$tmp_dir/upstream.log" 2>&1 &
+python3 -B "$tmp_dir/counting_upstream.py" "$tmp_dir/upstream.port" >"$tmp_dir/upstream.log" 2>&1 &
 upstream_pid=$!
 for _ in $(seq 1 100); do
   if [[ -s "$tmp_dir/upstream.port" ]]; then
@@ -105,6 +105,7 @@ cat > "$tmp_dir/config.yaml" <<EOF
 server:
   address: "127.0.0.1:$gateway_port"
 routing_profiles: profiles.json
+usage_costs: "$tmp_dir/usage-costs.json"
 providers:
   - name: public
     base_url: http://127.0.0.1:$upstream_port/v1
@@ -117,6 +118,22 @@ providers:
       - alias: rapid
         model: demo-fast-model
 EOF
+
+cat > "$tmp_dir/requests.json" <<'JSON'
+[
+  {"model":"budget","profile":"fast"},
+  {"model":"not-configured"}
+]
+JSON
+
+"$tmp_dir/llm-router" route-preview \
+  --config "$tmp_dir/config.yaml" \
+  --input-file "$tmp_dir/requests.json" > "$tmp_dir/preview.out"
+grep -Fq '批量路由预览：共 2 条请求（只读，不调用上游）' "$tmp_dir/preview.out"
+grep -Fq '[1] 模型 "budget"：命中服务商 "private"，模型 "rapid"（上游模型 "demo-fast-model"）' "$tmp_dir/preview.out"
+grep -Fq '匹配规则：路由策略 "fast"' "$tmp_dir/preview.out"
+grep -Fq '[2] 模型 "not-configured"：未匹配（[unknown_model] 未找到模型别名 "not-configured"。）' "$tmp_dir/preview.out"
+cat "$tmp_dir/preview.out"
 
 dashboard_url="http://127.0.0.1:$gateway_port"
 "$tmp_dir/llm-router" --config "$tmp_dir/config.yaml" >"$tmp_dir/gateway.log" 2>&1 &
@@ -186,11 +203,20 @@ assert result["fallback"] == [], result
 print("provider_api_preview=" + json.dumps(result, ensure_ascii=False, sort_keys=True))
 PY
 
+"$tmp_dir/llm-router" usage-report --config "$tmp_dir/config.yaml" > "$tmp_dir/usage-report.out"
+grep -Fq '所选日期范围内没有上游调用记录。' "$tmp_dir/usage-report.out"
+if [[ -s "$tmp_dir/usage-costs.jsonl" ]]; then
+  cat "$tmp_dir/usage-report.out" >&2
+  echo "route preview unexpectedly created usage records" >&2
+  exit 1
+fi
+
 upstream_requests="$(curl --silent --show-error --fail "http://127.0.0.1:$upstream_port/count")"
 if [[ "$upstream_requests" != "0" ]]; then
-  echo "route previews unexpectedly called the upstream ($upstream_requests requests)" >&2
+  echo "route preview unexpectedly called the upstream ($upstream_requests requests)" >&2
   exit 1
 fi
 
 printf 'upstream_requests=%s\n' "$upstream_requests"
-echo "route preview API confirmed profile routing, provider pinning, fallbacks, and zero upstream requests."
+printf 'usage_records=0\n'
+echo "route preview CLI confirmed matched and unmatched results without upstream calls or usage records."
