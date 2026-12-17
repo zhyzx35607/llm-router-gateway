@@ -24,6 +24,8 @@ const dateLayout = "2006-01-02"
 type Record struct {
 	CreatedAt    string `json:"created_at"`
 	Model        string `json:"model"`
+	Status       string `json:"status,omitempty"`
+	StatusCode   int    `json:"status_code,omitempty"`
 	LatencyMS    *int64 `json:"latency_ms,omitempty"`
 	InputTokens  *int64 `json:"input_tokens,omitempty"`
 	OutputTokens *int64 `json:"output_tokens,omitempty"`
@@ -35,6 +37,8 @@ type Daily struct {
 	Date             string   `json:"date"`
 	Model            string   `json:"model"`
 	Requests         int      `json:"requests"`
+	Failures         int      `json:"failures"`
+	FailureRate      float64  `json:"failure_rate"`
 	InputTokens      *int64   `json:"input_tokens"`
 	OutputTokens     *int64   `json:"output_tokens"`
 	TotalTokens      *int64   `json:"total_tokens"`
@@ -44,6 +48,8 @@ type Daily struct {
 // Summary contains totals across all models selected by the query.
 type Summary struct {
 	Requests         int      `json:"requests"`
+	Failures         int      `json:"failures"`
+	FailureRate      float64  `json:"failure_rate"`
 	InputTokens      *int64   `json:"input_tokens"`
 	OutputTokens     *int64   `json:"output_tokens"`
 	TotalTokens      *int64   `json:"total_tokens"`
@@ -52,12 +58,13 @@ type Summary struct {
 
 // Result is returned by the trend API.
 type Result struct {
-	From    string   `json:"from"`
-	To      string   `json:"to"`
-	Model   string   `json:"model"`
-	Models  []string `json:"models"`
-	Summary Summary  `json:"summary"`
-	Daily   []Daily  `json:"daily"`
+	From              string   `json:"from"`
+	To                string   `json:"to"`
+	Model             string   `json:"model"`
+	Models            []string `json:"models"`
+	AvailableRequests int      `json:"available_requests"`
+	Summary           Summary  `json:"summary"`
+	Daily             []Daily  `json:"daily"`
 }
 
 // Query groups records by UTC day and model. Missing latency samples are
@@ -81,6 +88,7 @@ func Query(records []Record, from, to, model string, now time.Time) (Result, err
 		if created.Before(start) || created.After(end.AddDate(0, 0, 1).Add(-time.Nanosecond)) {
 			continue
 		}
+		result.AvailableRequests++
 		models[record.Model] = struct{}{}
 		if model != "" && record.Model != model {
 			continue
@@ -150,7 +158,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func fromUsageRecords(records []usage_costs.Record) []Record {
 	result := make([]Record, len(records))
 	for i, record := range records {
-		result[i] = Record{CreatedAt: record.CreatedAt, Model: record.Model, LatencyMS: record.LatencyMS}
+		result[i] = Record{
+			CreatedAt: record.CreatedAt, Model: record.Model, Status: record.Status, StatusCode: record.StatusCode,
+			LatencyMS: record.LatencyMS,
+		}
 		if record.Usage != nil {
 			result[i].InputTokens = record.Usage.InputTokens
 			result[i].OutputTokens = record.Usage.OutputTokens
@@ -183,6 +194,7 @@ type aggregate struct {
 	date        string
 	model       string
 	requests    int
+	failures    int
 	input       int64
 	inputKnown  bool
 	output      int64
@@ -195,6 +207,9 @@ type aggregate struct {
 
 func (a *aggregate) add(record Record) {
 	a.requests++
+	if strings.EqualFold(strings.TrimSpace(record.Status), "failed") || record.StatusCode >= http.StatusBadRequest {
+		a.failures++
+	}
 	if record.InputTokens != nil {
 		a.input += *record.InputTokens
 		a.inputKnown = true
@@ -218,7 +233,8 @@ func (a *aggregate) add(record Record) {
 
 func (a *aggregate) daily() Daily {
 	return Daily{
-		Date: a.date, Model: a.model, Requests: a.requests,
+		Date: a.date, Model: a.model, Requests: a.requests, Failures: a.failures,
+		FailureRate: rate(a.failures, a.requests),
 		InputTokens: intPointer(a.input, a.inputKnown), OutputTokens: intPointer(a.output, a.outputKnown),
 		TotalTokens: intPointer(a.total, a.totalKnown), AverageLatencyMS: average(a.latencySum, a.latencyN),
 	}
@@ -226,10 +242,17 @@ func (a *aggregate) daily() Daily {
 
 func (a *aggregate) summary() Summary {
 	return Summary{
-		Requests:    a.requests,
+		Requests: a.requests, Failures: a.failures, FailureRate: rate(a.failures, a.requests),
 		InputTokens: intPointer(a.input, a.inputKnown), OutputTokens: intPointer(a.output, a.outputKnown),
 		TotalTokens: intPointer(a.total, a.totalKnown), AverageLatencyMS: average(a.latencySum, a.latencyN),
 	}
+}
+
+func rate(numerator, denominator int) float64 {
+	if denominator == 0 {
+		return 0
+	}
+	return float64(numerator) / float64(denominator)
 }
 
 func dateRange(from, to string, now time.Time) (time.Time, time.Time, error) {

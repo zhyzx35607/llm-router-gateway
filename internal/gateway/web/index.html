@@ -179,7 +179,7 @@
         <div class="panel-heading usage-trends-heading">
           <div>
             <p class="eyebrow">近期真实请求</p>
-            <h2 id="usage-trends-heading">调用、耗时与令牌趋势</h2>
+            <h2 id="usage-trends-heading">调用、错误、耗时与令牌趋势</h2>
             <p class="usage-trends-intro">根据网关请求记录汇总，可按日期范围和模型筛选。</p>
           </div>
           <a id="usage-trends-export" class="text-button usage-trends-export" href="/dashboard/api/usage-trends/export.csv">下载 CSV</a>
@@ -202,6 +202,8 @@
         <div class="usage-trends-results" id="usage-trends-results" hidden>
           <div class="usage-trends-metrics" aria-label="所选范围汇总">
             <article class="usage-trends-metric"><span>调用次数</span><strong id="usage-trends-requests">—</strong><small>包含已记录的成功与失败请求</small></article>
+            <article class="usage-trends-metric usage-trends-metric-error"><span>失败请求</span><strong id="usage-trends-failed">—</strong><small>网关记录为失败的请求</small></article>
+            <article class="usage-trends-metric usage-trends-metric-error"><span>错误率</span><strong id="usage-trends-error-rate">—</strong><small>失败请求占调用次数的比例</small></article>
             <article class="usage-trends-metric"><span>平均响应耗时</span><strong id="usage-trends-latency">—</strong><small>只统计有耗时记录的请求</small></article>
             <article class="usage-trends-metric"><span>输入令牌</span><strong id="usage-trends-input">—</strong><small>来自上游返回用量</small></article>
             <article class="usage-trends-metric"><span>输出令牌</span><strong id="usage-trends-output">—</strong><small>来自上游返回用量</small></article>
@@ -212,6 +214,11 @@
               <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-calls-title">调用次数</h3><p>按日与模型汇总</p></div><span>次 / 日</span></div>
               <div class="usage-trends-plot" id="usage-trends-calls" aria-label="调用次数趋势图"></div>
               <div class="usage-trends-legend" id="usage-trends-calls-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-errors-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-errors-title">错误率趋势</h3><p>每日错误率，悬停可查看失败请求数</p></div><span>% / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-errors" aria-label="错误率趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-errors-legend" aria-label="模型图例"></div>
             </section>
             <section class="usage-trends-chart" aria-labelledby="usage-trends-latency-title">
               <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-latency-title">响应耗时</h3><p>每日平均响应耗时</p></div><span>毫秒</span></div>

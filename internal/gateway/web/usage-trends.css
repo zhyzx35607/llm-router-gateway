@@ -15,11 +15,12 @@
 .usage-trends-status.error { color: #ef9785; }
 .usage-trends-status:empty { display: none; }
 .usage-trends-results[hidden] { display: none; }
-.usage-trends-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
+.usage-trends-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
 .usage-trends-metric { display: grid; gap: 8px; min-width: 0; padding: 13px 14px; border: 1px solid #252c33; border-radius: 6px; background: #0e1216; }
 .usage-trends-metric span { color: #87929c; font-size: 10px; }
 .usage-trends-metric strong { overflow: hidden; color: #e1e9dd; font: 500 20px var(--mono); letter-spacing: -.04em; text-overflow: ellipsis; white-space: nowrap; }
 .usage-trends-metric small { color: #68747e; font-size: 9px; }
+.usage-trends-metric-error strong { color: #e2a08f; }
 .usage-trends-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; margin-top: 12px; }
 .usage-trends-chart { min-width: 0; padding: 15px 15px 11px; border: 1px solid #252c33; border-radius: 6px; background: #0e1216; }
 .usage-trends-chart:last-child { grid-column: 1 / -1; }

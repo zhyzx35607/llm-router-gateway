@@ -22,6 +22,11 @@
     const ms = valueOrNull(value);
     return ms === null ? '—' : `${ms.toLocaleString('zh-CN', { maximumFractionDigits: 1 })} 毫秒`;
   };
+  const formatPercent = (value) => {
+    const rate = valueOrNull(value);
+    return rate === null ? '—' : `${(rate * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
+  };
+  const formatPercentNumber = (value) => `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
   const formatShort = (value) => {
     if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}M`;
     if (value >= 1_000) return `${(value / 1_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}k`;
@@ -177,7 +182,7 @@
     container.replaceChildren(svg);
   }
 
-  function renderLatencyChart(container, legend, rows, dates) {
+  function renderLatencyChart(container, legend, rows, dates, emptyRequestMessage) {
     const byModelDate = new Map();
     const modelSet = new Set();
     rows.forEach((row) => {
@@ -188,7 +193,7 @@
     });
     const models = [...modelSet].filter((model) => dates.some((date) => byModelDate.has(`${model}\u0000${date}`))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
     makeLegend(legend, models);
-    if (!models.length || !dates.length) { noChartData(container, '所选范围没有响应耗时记录'); return; }
+    if (!models.length || !dates.length) { noChartData(container, emptyRequestMessage || '所选范围没有响应耗时记录'); return; }
 
     const width = 940;
     const height = 190;
@@ -232,6 +237,69 @@
     container.replaceChildren(svg);
   }
 
+  function renderErrorChart(container, legend, rows, dates, emptyRequestMessage) {
+    const byModelDate = new Map();
+    const modelSet = new Set();
+    rows.forEach((row) => {
+      const errorRate = valueOrNull(row.failure_rate);
+      const model = modelName(row);
+      modelSet.add(model);
+      if (errorRate !== null) {
+        byModelDate.set(`${model}\u0000${row.date}`, {
+          errorRate,
+          failedRequests: valueOrNull(row.failures),
+        });
+      }
+    });
+    const models = [...modelSet].filter((model) => dates.some((date) => byModelDate.has(`${model}\u0000${date}`))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    makeLegend(legend, models);
+    if (!models.length || !dates.length) {
+      noChartData(container, emptyRequestMessage || '所选范围没有可用的错误率记录');
+      return;
+    }
+
+    const width = 940;
+    const height = 190;
+    const left = 48;
+    const right = 8;
+    const top = 9;
+    const baseline = 152;
+    const plotWidth = width - left - right;
+    const plotHeight = baseline - top;
+    const slotWidth = plotWidth / Math.max(1, dates.length - 1);
+    const maximum = Math.max(...[...byModelDate.values()].map((point) => point.errorRate * 100), 0);
+    const upper = maximum > 0 ? Math.ceil(maximum / 4) * 4 : 1;
+    const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': '每日错误率趋势' });
+    for (let tick = 0; tick <= 4; tick += 1) {
+      const tickY = baseline - (plotHeight * tick / 4);
+      svg.append(svgNode('line', { x1: left, y1: tickY, x2: width - right, y2: tickY, class: tick === 0 ? 'axis-line' : 'grid-line' }));
+      const text = svgNode('text', { x: left - 7, y: tickY + 3, 'text-anchor': 'end', class: 'axis-label' });
+      text.textContent = formatPercentNumber(upper * tick / 4);
+      svg.append(text);
+    }
+    const positionAt = (index) => dates.length <= 1 ? left + plotWidth / 2 : left + slotWidth * index;
+    models.forEach((model, modelIndex) => {
+      const color = palette[modelIndex % palette.length];
+      let path = '';
+      let segmentOpen = false;
+      dates.forEach((date, index) => {
+        const point = byModelDate.get(`${model}\u0000${date}`);
+        if (point === undefined) { segmentOpen = false; return; }
+        const px = positionAt(index);
+        const py = baseline - ((point.errorRate * 100) / upper * plotHeight);
+        path += `${segmentOpen ? ' L' : ' M'}${px.toFixed(2)} ${py.toFixed(2)}`;
+        segmentOpen = true;
+        const circle = svgNode('circle', { cx: px, cy: py, r: 2.6, fill: color, class: 'series-dot' });
+        const failedRequests = point.failedRequests === null ? '失败请求数未知' : `${formatCount(point.failedRequests)} 次失败请求`;
+        addTitle(circle, `${date} · ${model} · ${formatPercent(point.errorRate)} · ${failedRequests}`);
+        svg.append(circle);
+      });
+      if (path) svg.append(svgNode('path', { d: path, stroke: color, class: 'series-line' }));
+    });
+    makeDateAxis(svg, dates, positionAt, baseline, plotWidth);
+    container.replaceChildren(svg);
+  }
+
   function dateRange(from, to) {
     const result = [];
     const cursor = new Date(`${from}T00:00:00Z`);
@@ -253,13 +321,22 @@
     toInput.value = to;
     fillModels([...(data.models || []), ...rows.map(modelName), ...(selected ? [selected] : [])], selected);
     byID('usage-trends-requests').textContent = formatCount(summary.requests);
+    byID('usage-trends-failed').textContent = formatCount(summary.failures);
+    byID('usage-trends-error-rate').textContent = formatPercent(summary.failure_rate);
     byID('usage-trends-latency').textContent = formatLatency(summary.average_latency_ms);
     byID('usage-trends-input').textContent = valueOrNull(summary.input_tokens) === null ? '—' : formatCount(summary.input_tokens);
     byID('usage-trends-output').textContent = valueOrNull(summary.output_tokens) === null ? '—' : formatCount(summary.output_tokens);
 
     const dates = dateRange(from, to);
-    renderStackedChart(byID('usage-trends-calls'), byID('usage-trends-calls-legend'), rows, dates, (row) => valueOrNull(row.requests), '调用', '所选范围没有调用记录');
-    renderLatencyChart(byID('usage-trends-latency-chart'), byID('usage-trends-latency-legend'), rows, dates);
+    const availableRequests = valueOrNull(data.available_requests);
+    const requests = number(summary.requests);
+    const emptyRequestMessage = selected && availableRequests > 0
+      ? '所选日期范围内有请求记录，但没有与所选模型匹配的请求。'
+      : '所选日期范围内没有已记录的请求。';
+    const emptyChartMessage = requests ? '所选范围没有调用记录' : emptyRequestMessage;
+    renderStackedChart(byID('usage-trends-calls'), byID('usage-trends-calls-legend'), rows, dates, (row) => valueOrNull(row.requests), '调用', emptyChartMessage);
+    renderErrorChart(byID('usage-trends-errors'), byID('usage-trends-errors-legend'), rows, dates, requests ? null : emptyRequestMessage);
+    renderLatencyChart(byID('usage-trends-latency-chart'), byID('usage-trends-latency-legend'), rows, dates, requests ? null : emptyRequestMessage);
     renderStackedChart(byID('usage-trends-tokens'), byID('usage-trends-tokens-legend'), rows, dates, (row) => valueOrNull(row.total_tokens), '令牌', '所选范围没有令牌用量记录');
     updateExportLink();
   }
@@ -283,7 +360,13 @@
       render(data);
       results.hidden = false;
       const requests = number(data.summary?.requests);
-      status.textContent = requests ? `已读取 ${formatCount(requests)} 次调用。` : '所选范围暂无已记录的模型调用。';
+      const selected = data.model || modelInput.value;
+      const availableRequests = valueOrNull(data.available_requests);
+      status.textContent = requests
+        ? `已读取 ${formatCount(requests)} 次调用。`
+        : selected && availableRequests > 0
+          ? '所选日期范围内有请求记录，但没有与所选模型匹配的请求。'
+          : '所选日期范围内没有已记录的请求。';
     } catch (error) {
       if (currentLoad !== loadID) return;
       results.hidden = true;
