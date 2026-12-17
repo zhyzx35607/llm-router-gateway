@@ -113,6 +113,25 @@ go run ./cmd/llm-router usage-report --config examples/openai.yaml
 go run ./cmd/llm-router usage-report --config examples/openai.yaml --from 2025-03-01 --to 2025-03-07
 ```
 
+### 按模型查看请求用量摘要
+
+`request-usage-summary` 按网关模型别名汇总已保存请求，显示请求数、成功数、失败数、成功率、平均/最小/最大耗时及延迟样本数，以及输入、输出、总令牌和缓存输入令牌的可用合计与覆盖请求数。每条请求记录只计一次，不按故障切换中的上游尝试重复计数。状态为 `completed` 且 HTTP 状态码低于 400 时计为成功；缺少状态时以 HTTP 200–399 判断。
+
+`--from` 和 `--to` 使用 `YYYY-MM-DD`，按 UTC 包含首尾日期；均省略时默认最近 7 个 UTC 日期（含今天），仅指定 `--to` 时从该日期前 6 天起，仅指定 `--from` 时到今天，开始日期不得晚于结束日期。`--model` 精确筛选模型别名：
+
+```sh
+go run ./cmd/llm-router request-usage-summary --config examples/openai.yaml
+go run ./cmd/llm-router request-usage-summary --config examples/openai.yaml --from 2026-12-10 --to 2026-12-16 --model cloud
+```
+
+命令只读取 `usage_costs` 路径对应的 `.jsonl` 请求记录（将该路径扩展名替换为 `.jsonl`）；相对路径以配置目录为基准，未设置时默认读取配置文件同目录的 `usage-costs.jsonl`。无需价格表文件或运行中的网关，也不会请求上游服务。缺失或负值的延迟、令牌字段视为未知，各令牌字段独立累加，不互相推算；表格同时统计有效用量和用量未知的请求数。输出不含请求 ID、密钥 ID、服务商、请求或响应正文及凭据。
+
+使用隔离的本地记录验证日期边界、按模型汇总、空范围、脱敏与只读行为（需要 Go 和 Python 3）：
+
+```sh
+bash scripts/smoke_usage_summary.sh
+```
+
 ### 导出脱敏请求明细
 
 `request-csv --config <配置文件> [--from YYYY-MM-DD] [--to YYYY-MM-DD]` 将已保存的单次请求元数据以 CSV 写到标准输出，可用 `>` 保存为文件。日期按 UTC 筛选，包含首尾两天；两个日期均省略时默认最近 7 个 UTC 日期（含今天），仅指定 `--to` 时从该日期前 6 天起，仅指定 `--from` 时到今天（UTC），`--from` 不得晚于 `--to`：

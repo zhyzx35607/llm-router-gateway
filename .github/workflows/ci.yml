@@ -48,6 +48,7 @@ jobs:
       - run: go build ./...
       - name: 核验路由目标请求摘要
         run: bash scripts/smoke_route_usage_summary.sh
+      - run: bash scripts/smoke_usage_summary.sh
       - run: bash scripts/smoke-model-compare.sh
       - run: bash scripts/smoke_model_comparison.sh
       - run: bash scripts/smoke-model-favorites.sh
