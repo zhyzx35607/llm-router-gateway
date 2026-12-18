@@ -1,0 +1,201 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "local gateway build succeeds",
+      "passed": true,
+      "detail": "/data/factory-workspaces/auto-20261218-router-chat-manual-retry/docs/acceptance-artifacts/console-chat-retry/pre-change/llm-router"
+    },
+    {
+      "name": "console chat loads both local model aliases",
+      "passed": true,
+      "detail": "[\"console-chat-success\", \"console-chat-rejection\", \"console-chat-disconnect\"]"
+    },
+    {
+      "name": "partial assistant reply is visible before stream completion",
+      "passed": true,
+      "detail": "The answer is still arriving"
+    },
+    {
+      "name": "partial reply has no error state",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "success prompt appears in the transcript",
+      "passed": true,
+      "detail": "Show me the answer a little at a time."
+    },
+    {
+      "name": "assistant reply completes after the fixture releases the stream",
+      "passed": true,
+      "detail": "The answer is still arriving. It is now complete."
+    },
+    {
+      "name": "upstream HTTP 503 rejection is shown in the console chat",
+      "passed": true,
+      "detail": "网关或上游服务发生错误（HTTP 503）。请检查服务商状态及网关日志后重试。"
+    },
+    {
+      "name": "rejected prompt remains visible in the transcript",
+      "passed": true,
+      "detail": "This request should be rejected upstream."
+    },
+    {
+      "name": "interrupted stream retains partial assistant reply",
+      "passed": true,
+      "detail": "This reply is only partial"
+    },
+    {
+      "name": "interrupted stream shows an incomplete-response error",
+      "passed": true,
+      "detail": "流式响应结束但未收到 [DONE]，回答可能不完整。"
+    },
+    {
+      "name": "interrupted prompt remains visible in the transcript",
+      "passed": true,
+      "detail": "Show the partial answer if the connection drops."
+    },
+    {
+      "name": "browser sends exactly one streaming request per console chat scenario",
+      "passed": true,
+      "detail": "found 3 for 3 scenarios"
+    },
+    {
+      "name": "browser request for console-chat-success uses the selected model and stream",
+      "passed": true,
+      "detail": "{\"model\": \"console-chat-success\", \"messages\": [{\"role\": \"user\", \"content\": \"Show me the answer a little at a time.\"}], \"stream\": true}"
+    },
+    {
+      "name": "browser request for console-chat-success contains the expected user message",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"Show me the answer a little at a time.\"}]"
+    },
+    {
+      "name": "browser request for console-chat-success includes trial diagnostics",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "browser request for console-chat-rejection uses the selected model and stream",
+      "passed": true,
+      "detail": "{\"model\": \"console-chat-rejection\", \"messages\": [{\"role\": \"user\", \"content\": \"This request should be rejected upstream.\"}], \"stream\": true}"
+    },
+    {
+      "name": "browser request for console-chat-rejection contains the expected user message",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"This request should be rejected upstream.\"}]"
+    },
+    {
+      "name": "browser request for console-chat-rejection includes trial diagnostics",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "browser request for console-chat-disconnect uses the selected model and stream",
+      "passed": true,
+      "detail": "{\"model\": \"console-chat-disconnect\", \"messages\": [{\"role\": \"user\", \"content\": \"Show the partial answer if the connection drops.\"}], \"stream\": true}"
+    },
+    {
+      "name": "browser request for console-chat-disconnect contains the expected user message",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"Show the partial answer if the connection drops.\"}]"
+    },
+    {
+      "name": "browser request for console-chat-disconnect includes trial diagnostics",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "upstream receives exactly one request per console chat scenario",
+      "passed": true,
+      "detail": "found 3 for 3 scenarios"
+    },
+    {
+      "name": "upstream receives the mapped model fixture-chat-streaming",
+      "passed": true,
+      "detail": "fixture-chat-streaming"
+    },
+    {
+      "name": "upstream receives the expected message for fixture-chat-streaming",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"Show me the answer a little at a time.\"}]"
+    },
+    {
+      "name": "upstream request for fixture-chat-streaming is streaming and receives expected status",
+      "passed": true,
+      "detail": "{\"stream\": true, \"response_status\": 200}"
+    },
+    {
+      "name": "gateway authenticates upstream request for fixture-chat-streaming",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "upstream receives the mapped model fixture-chat-rejected",
+      "passed": true,
+      "detail": "fixture-chat-rejected"
+    },
+    {
+      "name": "upstream receives the expected message for fixture-chat-rejected",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"This request should be rejected upstream.\"}]"
+    },
+    {
+      "name": "upstream request for fixture-chat-rejected is streaming and receives expected status",
+      "passed": true,
+      "detail": "{\"stream\": true, \"response_status\": 503}"
+    },
+    {
+      "name": "gateway authenticates upstream request for fixture-chat-rejected",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "upstream receives the mapped model fixture-chat-disconnect",
+      "passed": true,
+      "detail": "fixture-chat-disconnect"
+    },
+    {
+      "name": "upstream receives the expected message for fixture-chat-disconnect",
+      "passed": true,
+      "detail": "[{\"role\": \"user\", \"content\": \"Show the partial answer if the connection drops.\"}]"
+    },
+    {
+      "name": "upstream request for fixture-chat-disconnect is streaming and receives expected status",
+      "passed": true,
+      "detail": "{\"stream\": true, \"response_status\": 200}"
+    },
+    {
+      "name": "gateway authenticates upstream request for fixture-chat-disconnect",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "browser observes the successful stream and upstream rejection statuses",
+      "passed": true,
+      "detail": "[200, 503, 200]"
+    },
+    {
+      "name": "browser console reports the expected upstream HTTP 503",
+      "passed": true,
+      "detail": "[\"Failed to load resource: the server responded with a status of 503 (Service Unavailable)\"]"
+    },
+    {
+      "name": "browser has no unexpected console errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "browser has no uncaught JavaScript errors",
+      "passed": true,
+      "detail": "[]"
+    }
+  ],
+  "gateway_url": "http://127.0.0.1:49657",
+  "config_path": "/data/factory-workspaces/auto-20261218-router-chat-manual-retry/docs/acceptance-artifacts/console-chat-retry/pre-change/gateway.yaml",
+  "build_output": "",
+  "process_exit_codes": {
+    "gateway": -15
+  }
+}

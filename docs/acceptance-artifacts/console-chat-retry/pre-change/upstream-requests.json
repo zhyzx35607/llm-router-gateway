@@ -1,0 +1,47 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-streaming",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Show me the answer a little at a time."
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "response_status": 200,
+    "number": 1
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-rejected",
+    "messages": [
+      {
+        "role": "user",
+        "content": "This request should be rejected upstream."
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "response_status": 503,
+    "number": 2
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-disconnect",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Show the partial answer if the connection drops."
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "response_status": 200,
+    "number": 3
+  }
+]
