@@ -301,6 +301,12 @@ def run_dashboard_smoke(context, base_url):
         "status": response.status,
     }) if response.status >= 500 else None)
     context["browser_requests"] = browser_requests
+    page.add_init_script("""
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText: async (text) => { window.__connectionCheckCopiedCurl = text; } },
+        });
+    """)
     page.goto(f"{base_url}/#connection-check", wait_until="domcontentloaded", timeout=30000)
     expect(page.locator("#connection-check")).to_be_visible()
 
@@ -314,6 +320,7 @@ def run_dashboard_smoke(context, base_url):
     verify(context, "dashboard model load returns HTTP 200", response.status == 200, response.status)
     expect(page.locator("#connection-check-model option")).to_have_count(len(SCENARIOS))
     expect(page.locator("#connection-check-status")).to_contain_text("已读取")
+    expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
 
     def verify_route_details(alias, history_start):
         details = page.locator("#connection-check-route-details")
@@ -390,12 +397,41 @@ def run_dashboard_smoke(context, base_url):
         if expected_status == 200:
             expect(status_text).to_have_text("回答完成。")
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
+            expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
         else:
             expect(status_text).to_contain_text(f"HTTP {expected_status}")
+            expect(page.locator("#connection-check-copy-curl")).to_be_visible()
         verify_route_details(alias, history_start)
         if alias == "connection-check-healthy":
             save_route_screenshot("success")
         elif alias == "connection-check-rate-limited":
+            request_count_before_copy = len(context["request_history"])
+            page.locator("#connection-check-copy-curl").click(timeout=10000)
+            expect(page.locator("#connection-check-copy-status")).to_contain_text("已复制")
+            copied_command = page.evaluate("window.__connectionCheckCopiedCurl")
+            expected_body = json.dumps({
+                "model": alias,
+                "messages": [{"role": "user", "content": "connection check"}],
+                "stream": True,
+            }, ensure_ascii=False, separators=(",", ":"))
+            verify(
+                context,
+                "failed dashboard chat copies a curl command for the submitted request",
+                isinstance(copied_command, str)
+                and f"{base_url}/v1/chat/completions" in copied_command
+                and "-N -sS" in copied_command
+                and "-H 'Accept: text/event-stream'" in copied_command
+                and "-H 'X-Gateway-Trial-Diagnostics: 1'" in copied_command
+                and '-H "Authorization: Bearer ${GATEWAY_API_KEY}"' in copied_command
+                and f"--data-binary '{expected_body}'" in copied_command,
+                copied_command,
+            )
+            verify(
+                context,
+                "copying failed chat curl does not resend the request",
+                len(context["request_history"]) == request_count_before_copy,
+                len(context["request_history"]),
+            )
             save_route_screenshot("failure")
 
     page.locator("#connection-check-model").select_option("connection-check-healthy")

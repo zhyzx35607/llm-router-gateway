@@ -149,6 +149,21 @@ jobs:
         with:
           name: console-chat-browser-smoke
           path: ${{ runner.temp }}/console-chat-artifacts/
+      - name: Smoke test copied cURL for failed console chat
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export CONSOLE_CHAT_CURL_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-curl-artifacts"
+          bash scripts/smoke_console_chat_curl.sh
+          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat.png"
+          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat-curl.png"
+          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: console-chat-curl-browser-smoke
+          path: ${{ runner.temp }}/console-chat-curl-artifacts/
       - name: Smoke test model comparison browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

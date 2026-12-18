@@ -184,6 +184,8 @@ const connectionCheckSendButton = document.querySelector('#connection-check-send
 const connectionCheckStatus = document.querySelector('#connection-check-status');
 const connectionCheckForm = document.querySelector('#connection-check-form');
 const connectionCheckMessage = document.querySelector('#connection-check-message');
+const connectionCheckCurlButton = document.querySelector('#connection-check-copy-curl');
+const connectionCheckCurlStatus = document.querySelector('#connection-check-copy-status');
 const connectionCheckRetryButton = document.querySelector('#connection-check-retry');
 const connectionCheckResult = document.querySelector('#connection-check-result');
 const connectionCheckPrompt = document.querySelector('#connection-check-prompt');
@@ -379,6 +381,7 @@ let requestCurlRunning = false;
 let connectionCheckModels = [];
 let connectionCheckModelsLoading = false;
 let connectionCheckBusy = false;
+let connectionCheckRequest = null;
 let modelHealthCheckBusy = false;
 let renderedTemplatePrompt = null;
 let promptTemplateRunVersion = 0;
@@ -1100,6 +1103,20 @@ function curlCommand(request, payloadFile = '', provider = '') {
     `-H ${quote(`Accept: ${accept}`)}`,
     ...(provider ? [`-H ${quote(`X-Router-Provider: ${provider}`)}`] : []),
     bodyArgument,
+  ].join(` ${continuation}\n  `);
+}
+
+function connectionCheckCurlCommand(request) {
+  const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+  const endpoint = `${window.location.origin}/v1/chat/completions`;
+  const continuation = String.fromCharCode(92);
+  return [
+    `curl -N -sS ${quote(endpoint)}`,
+    `-H ${quote('Content-Type: application/json')}`,
+    `-H ${quote('Accept: text/event-stream')}`,
+    `-H ${quote('X-Gateway-Trial-Diagnostics: 1')}`,
+    '-H "Authorization: Bearer ${GATEWAY_API_KEY}"',
+    `--data-binary ${quote(JSON.stringify(request))}`,
   ].join(` ${continuation}\n  `);
 }
 
@@ -2373,6 +2390,9 @@ function renderTrialRouteDetails(result) {
 
 function resetConnectionCheckResult() {
   connectionCheckResult.hidden = true;
+  connectionCheckCurlButton.hidden = true;
+  connectionCheckCurlStatus.textContent = '';
+  connectionCheckRequest = null;
   connectionCheckRetryButton.hidden = true;
   connectionCheckPrompt.textContent = '';
   connectionCheckResponse.textContent = '';
@@ -2382,6 +2402,16 @@ function resetConnectionCheckResult() {
   connectionCheckRouteDetails.hidden = true;
   connectionCheckRouteSummary.textContent = '';
   connectionCheckRouteAttempts.replaceChildren();
+}
+
+async function copyConnectionCheckCurl() {
+  if (!connectionCheckRequest) return;
+  const request = connectionCheckRequest;
+  const copied = await copyText(connectionCheckCurlCommand(request));
+  if (connectionCheckRequest !== request) return;
+  connectionCheckCurlStatus.textContent = copied
+    ? '已复制。GATEWAY_API_KEY 是网关客户端标识，不是上游服务商密钥。'
+    : '复制失败，请检查浏览器剪贴板权限。';
 }
 
 async function loadConnectionCheckModels() {
@@ -2462,6 +2492,12 @@ async function runConnectionCheck() {
   connectionCheckBusy = true;
   updateConnectionCheckControls();
   resetConnectionCheckResult();
+  const request = {
+    model,
+    messages: [{ role: 'user', content: message }],
+    stream: true,
+  };
+  connectionCheckRequest = request;
   connectionCheckPrompt.textContent = message;
   connectionCheckResult.hidden = false;
   setConnectionCheckStatus('正在等待模型响应…');
@@ -2480,11 +2516,7 @@ async function runConnectionCheck() {
         'X-Gateway-Trial-Diagnostics': '1',
       },
       signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: message }],
-        stream: true,
-      }),
+      body: JSON.stringify(request),
     });
     responseReceived = true;
     renderTrialRouteDetails(result);
@@ -2549,6 +2581,7 @@ async function runConnectionCheck() {
     window.clearTimeout(timeoutID);
     connectionCheckBusy = false;
     connectionCheckIncomplete.hidden = !failed;
+    connectionCheckCurlButton.hidden = !failed || !connectionCheckRequest;
     connectionCheckRetryButton.hidden = !failed;
     updateConnectionCheckControls();
   }
@@ -7150,6 +7183,7 @@ connectionCheckForm.addEventListener('submit', (event) => {
   runConnectionCheck();
 });
 connectionCheckRetryButton.addEventListener('click', runConnectionCheck);
+connectionCheckCurlButton.addEventListener('click', copyConnectionCheckCurl);
 connectionCheckMessage.addEventListener('input', updateConnectionCheckControls);
 connectionCheckModel.addEventListener('change', () => {
   resetConnectionCheckResult();
