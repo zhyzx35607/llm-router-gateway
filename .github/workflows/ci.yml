@@ -116,54 +116,54 @@ jobs:
         with:
           name: streaming-trial-browser-smoke
           path: ${{ runner.temp }}/streaming-trial-artifacts/
-      - name: Smoke test dashboard connection check
+      - name: Smoke test router head recovery
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
-          export CONNECTION_CHECK_ARTIFACT_DIR="$RUNNER_TEMP/connection-check-artifacts"
-          bash scripts/smoke_connection_check.sh
-          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/connection-check.png"
-          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/validation.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: connection-check-browser-smoke
-          path: ${{ runner.temp }}/connection-check-artifacts/
-      - name: Smoke test console chat streaming
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CONSOLE_CHAT_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-artifacts"
-          bash scripts/smoke_console_chat.sh
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/partial-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/completed-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/upstream-rejection.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-in-progress.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-completed.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/interrupted-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/validation.json"
+          export ROUTER_HEAD_RECOVERY_ARTIFACT_DIR="$RUNNER_TEMP/router-head-recovery-artifacts"
+          bash scripts/smoke_router_head_recovery.sh
+          test -s "$ROUTER_HEAD_RECOVERY_ARTIFACT_DIR/validation.json"
+          python3 - "$ROUTER_HEAD_RECOVERY_ARTIFACT_DIR/validation.json" "$(git rev-parse HEAD)" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          evidence = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if evidence.get("status") != "passed" or evidence.get("head_sha") != sys.argv[2]:
+              raise SystemExit("Router recovery smoke evidence does not match the passing HEAD")
+          checks = evidence.get("checks")
+          if not isinstance(checks, list) or len(checks) != 3:
+              raise SystemExit("Router recovery smoke evidence must contain all three checks")
+          if any(not isinstance(check, dict) or check.get("passed") is not True for check in checks):
+              raise SystemExit("Router recovery smoke evidence contains a failed check")
+          flows = evidence.get("flows")
+          expected_flows = {"console-chat", "connection-check", "console-chat-curl"}
+          if not isinstance(flows, list) or {flow.get("name") for flow in flows if isinstance(flow, dict)} != expected_flows:
+              raise SystemExit("Router recovery smoke evidence does not cover every required flow")
+          if any(flow.get("status") != "passed" or flow.get("check_count", 0) < 1 for flow in flows):
+              raise SystemExit("Router recovery smoke contains a flow without passing assertions")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: console-chat-browser-smoke
-          path: ${{ runner.temp }}/console-chat-artifacts/
-      - name: Smoke test copied cURL for failed console chat
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CONSOLE_CHAT_CURL_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-curl-artifacts"
-          bash scripts/smoke_console_chat_curl.sh
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat.png"
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat-curl.png"
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/validation.json"
+          path: ${{ runner.temp }}/router-head-recovery-artifacts/console-chat/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: connection-check-browser-smoke
+          path: ${{ runner.temp }}/router-head-recovery-artifacts/connection-check/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: console-chat-curl-browser-smoke
-          path: ${{ runner.temp }}/console-chat-curl-artifacts/
+          path: ${{ runner.temp }}/router-head-recovery-artifacts/console-chat-curl/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-head-recovery-validation
+          path: ${{ runner.temp }}/router-head-recovery-artifacts/validation.json
       - name: Smoke test model comparison browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

@@ -1650,6 +1650,15 @@ bash scripts/smoke_ci_route_recovery.sh
 bash scripts/smoke_gateway_startup.sh
 ```
 
+要对当前检出源码运行网关恢复实跑，可在仓库根目录运行：
+
+```sh
+ROUTER_HEAD_RECOVERY_ARTIFACT_DIR=docs/acceptance-artifacts/router-head-recovery \
+  bash scripts/smoke_router_head_recovery.sh
+```
+
+该脚本依次启动真实网关并运行控制台流式试聊、已配置模型连接自检，以及从控制台复制 cURL 后在终端执行的请求；三项均连接本地可控 HTTP 上游，不调用真实模型。试聊验收会核对网关实际转发的模型、消息与流式参数，并覆盖上游拒绝、手动重试和中断恢复。脱敏截图、请求记录、逐项验证和含完整 `head_sha` 的汇总记录分别保存在指定目录的 `console-chat/`、`connection-check/`、`console-chat-curl/` 子目录及根目录 `validation.json` 中；也可把 `ROUTER_HEAD_RECOVERY_ARTIFACT_DIR` 改为其他目录，或将目录作为脚本参数传入。连接自检和复制 cURL 验收已纳入同一冒烟入口，避免 CI 重复执行。与当前 HEAD 恢复检查相关的脱敏状态记录见 [CI 失败记录与恢复状态](docs/acceptance-artifacts/router-head-recovery/ci-failure.md)。官方 CI #249 的原始日志目前无法取得，因此首个有效测试错误和失败原因仍未确认；本地冒烟通过不等同于重放该次官方失败，也不代表已定位或修复其根因。取得有权限访问的原始日志或完整重跑输出后，才能继续针对首个错误分析。
+
 `smoke_usage_breakdown.sh` 使用真实模型服务手动验收用量明细页面，不属于 CI 检查：
 
 ```sh
