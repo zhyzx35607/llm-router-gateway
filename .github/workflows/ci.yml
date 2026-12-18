@@ -212,6 +212,18 @@ jobs:
         with:
           name: curl-import-browser-smoke
           path: ${{ runner.temp }}/curl-import-artifacts/
+      - name: Smoke test redacted cURL replay
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export REDACTED_CURL_REPLAY_ARTIFACT_DIR="$RUNNER_TEMP/redacted-curl-replay-artifacts"
+          python3 scripts/smoke_redacted_curl_replay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redacted-curl-replay-browser-smoke
+          path: ${{ runner.temp }}/redacted-curl-replay-artifacts/
       - name: Smoke test streaming playground
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

@@ -1,0 +1,191 @@
+{
+  "status": "passed",
+  "curl_exit_code": 0,
+  "checks": [
+    {
+      "name": "gateway_build",
+      "passed": true,
+      "detail": "local gateway binary built successfully"
+    },
+    {
+      "name": "gateway_ready",
+      "passed": true,
+      "detail": "local gateway responded to /v1/models"
+    },
+    {
+      "name": "formal_request_failed",
+      "passed": true,
+      "detail": "formal gateway request returned HTTP 503"
+    },
+    {
+      "name": "formal_request_id_header",
+      "passed": true,
+      "detail": "failed gateway response included X-LLM-Router-Request-ID"
+    },
+    {
+      "name": "history_expanded",
+      "passed": true,
+      "detail": "request-ID link opened the matching expanded history detail"
+    },
+    {
+      "name": "template_has_placeholder",
+      "passed": true,
+      "detail": "template contains one replaceable message placeholder"
+    },
+    {
+      "name": "template_fully_visible_in_browser",
+      "passed": true,
+      "detail": "browser textarea shows every generated cURL line without scrolling"
+    },
+    {
+      "name": "chinese_instructions_fully_visible_in_browser",
+      "passed": true,
+      "detail": "Chinese redaction and replay instructions wrap visibly without clipping"
+    },
+    {
+      "name": "template_excludes_original_message",
+      "passed": true,
+      "detail": "copied template excludes the original failed message"
+    },
+    {
+      "name": "template_excludes_credentials",
+      "passed": true,
+      "detail": "template contains no synthetic credentials"
+    },
+    {
+      "name": "template_excludes_query_secret",
+      "passed": true,
+      "detail": "template contains no query-string credentials"
+    },
+    {
+      "name": "template_excludes_cookie",
+      "passed": true,
+      "detail": "template contains no browser cookie"
+    },
+    {
+      "name": "template_matches_failed_request_metadata",
+      "passed": true,
+      "detail": "metadata=True curl=True stream_flag=True gateway=True key_placeholder=True"
+    },
+    {
+      "name": "clipboard_matches_template",
+      "passed": true,
+      "detail": "copy button places the generated template on the clipboard"
+    },
+    {
+      "name": "browser_has_no_console_errors",
+      "passed": true,
+      "detail": "console errors="
+    },
+    {
+      "name": "browser_has_no_page_errors",
+      "passed": true,
+      "detail": "browser emitted no uncaught page errors"
+    },
+    {
+      "name": "browser_has_no_unexpected_http_5xx",
+      "passed": true,
+      "detail": "browser received no unexpected HTTP 5xx responses"
+    },
+    {
+      "name": "placeholder_replaced_for_execution",
+      "passed": true,
+      "detail": "executed command substitutes a new message and excludes original input"
+    },
+    {
+      "name": "curl_succeeded",
+      "passed": true,
+      "detail": "executed cURL exited with code 0"
+    },
+    {
+      "name": "curl_http_success",
+      "passed": true,
+      "detail": "gateway replay returned HTTP 200"
+    },
+    {
+      "name": "curl_success_request_id_header",
+      "passed": true,
+      "detail": "successful cURL replay returned a queryable gateway request ID"
+    },
+    {
+      "name": "curl_received_complete_stream",
+      "passed": true,
+      "detail": "cURL received the complete SSE response"
+    },
+    {
+      "name": "curl_message_reached_upstream",
+      "passed": true,
+      "detail": "controlled upstream echoed the replacement message"
+    },
+    {
+      "name": "upstream_failure_then_replay",
+      "passed": true,
+      "detail": "fixture rejected the formal gateway request then served one authenticated cURL replay"
+    },
+    {
+      "name": "template_not_executed_by_browser",
+      "passed": true,
+      "detail": "browser only viewed and copied the template; cURL sent the replay"
+    },
+    {
+      "name": "successful_detail_hides_template",
+      "passed": true,
+      "detail": "successful request detail shows no failed-request cURL template"
+    },
+    {
+      "name": "success_detail_does_not_send_chat",
+      "passed": true,
+      "detail": "opening the successful request detail did not send a chat request"
+    },
+    {
+      "name": "retained_artifacts_sanitized",
+      "passed": true,
+      "detail": "retained artifacts contain neither original message, synthetic credentials, nor cookie"
+    }
+  ],
+  "gateway_build_exit_code": 0,
+  "initial_request_status": 503,
+  "initial_request_id_present": true,
+  "browser_evidence": {
+    "engine": "Playwright Chromium",
+    "headless": true,
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "screenshot": "redacted-curl-detail.png",
+    "screenshot_target": "expanded failed-request detail cURL panel"
+  },
+  "evidence": {
+    "failed_request": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "status": 503,
+      "model": "redacted-curl-replay-smoke",
+      "stream": true,
+      "message": "[消息正文已省略]",
+      "cookie": "[未包含]",
+      "authorization": "[未包含]"
+    },
+    "failed_response": {
+      "status": 503,
+      "body": "[响应正文已省略]"
+    },
+    "replay_request": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "model": "redacted-curl-replay-smoke",
+      "stream": true,
+      "message": "[合成重试正文已省略]",
+      "authorization": "[环境变量凭据已省略]",
+      "cookie": "[未包含]"
+    },
+    "replay_response": {
+      "status": 200,
+      "stream_complete": true,
+      "body": "[流式响应正文已省略]"
+    }
+  },
+  "gateway_exit_code": -15,
+  "script_exit_code": 0
+}

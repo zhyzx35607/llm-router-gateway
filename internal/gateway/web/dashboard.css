@@ -242,9 +242,16 @@ textarea::placeholder { color: #66717c; }
 .detail-button { width: 24px; height: 24px; padding: 0; color: #8e98a2; border: 1px solid transparent; border-radius: 4px; background: transparent; font-size: 14px; }
 .detail-button:hover { color: var(--accent); border-color: #39472e; }
 .request-detail-row td { padding: 0 0 13px !important; }
-.request-detail { padding: 11px 12px; border-left: 2px solid #8eaf61; border-radius: 0 4px 4px 0; background: #0c1014; }
+.request-detail { padding: 11px 12px; border-left: 2px solid #8eaf61; border-radius: 0 4px 4px 0; background: #0c1014; text-align: left; }
 .request-detail-label { margin-bottom: 6px; color: #78848e; font: 9px var(--mono); text-transform: uppercase; letter-spacing: .08em; }
 .request-detail-content { margin: 0; color: #cbd3d9; font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.request-detail-redacted-curl-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 13px; padding-top: 12px; border-top: 1px solid #252c33; }
+.request-detail-redacted-curl-panel > * { min-width: 0; }
+.request-detail-redacted-curl-note { width: 100%; max-width: 960px; margin: 0; color: #b3bdc5; font-size: 12px; line-height: 1.7; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.request-detail-redacted-curl-panel textarea { width: 100%; min-width: 0; min-height: 0; padding: 8px 9px; color: #d4dce1; border: 1px solid #303740; border-radius: 4px; outline: none; background: #0d1115; font: 12px/1.55 var(--mono); resize: vertical; white-space: pre; }
+.request-detail-redacted-curl-panel textarea:focus { border-color: #71885b; }
+.request-detail-redacted-curl-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.request-detail-redacted-curl-actions .request-replay-status { flex: 1 1 240px; }
 .request-replay-toolbar, .request-replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 13px; }
 .request-replay-status { margin: 0; color: #87929c; font-size: 10px; }
 .request-replay-status.error { color: #ef9785; }
