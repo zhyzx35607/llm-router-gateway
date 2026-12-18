@@ -421,17 +421,6 @@ def main():
                 browser.close()
             except Exception:
                 pass
-        page = context.get("page")
-        if page is not None:
-            try:
-                if not page.is_closed():
-                    page.locator("#connection-check").screenshot(
-                        path=str(artifact_dir / "final-page.png"),
-                        animations="disabled",
-                        timeout=30000,
-                    )
-            except Exception:
-                pass
         provider = context.get("provider")
         if provider is not None:
             provider.shutdown()
