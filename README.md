@@ -117,8 +117,10 @@ bash scripts/smoke_provider_connectivity.sh
 可用本地模拟上游验证成功、慢响应、上游拒绝访问、断连及未配置模型的 API 和控制台页面反馈。需要 Go 1.22 或更新版本、Python 3、`curl`、Python Playwright 及已安装的 Chromium 浏览器；无需真实凭据或外网服务：
 
 ```sh
-bash scripts/smoke_model_health_check.sh
+bash scripts/smoke_upstream_connectivity.sh
 ```
+
+该命令会启动本地网关和可控上游服务，在真实控制台中逐项检查已配置模型，并验证成功、失败、耗时展示及凭据脱敏；原有 `scripts/smoke_model_health_check.sh` 命令继续可用。
 
 ### 首次配置与连接自检
 
@@ -1616,7 +1618,7 @@ bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
 python3 scripts/smoke_model_health_summary.py
 bash scripts/smoke_model_health_view.sh
-bash scripts/smoke_model_health_check.sh
+bash scripts/smoke_upstream_connectivity.sh
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh

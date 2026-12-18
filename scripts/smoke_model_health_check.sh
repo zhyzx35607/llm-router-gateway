@@ -59,7 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         mode = state_path.read_text(encoding="utf-8").strip()
         auth_matches = self.headers.get("Authorization") == expected_key
-        advertised_models = ["smoke-upstream-model"] if mode in {"success", "slow"} and auth_matches else []
+        advertised_models = ["smoke-upstream-model", "smoke-secondary-upstream-model"] if mode in {"success", "slow"} and auth_matches else []
         self.record_request(mode, auth_matches, advertised_models)
         if self.path != "/v1/models":
             self.send_error(404)
@@ -77,7 +77,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if mode == "slow":
             time.sleep(1.1)
 
-        body = json.dumps({"data": [{"id": "smoke-upstream-model"}]}).encode("utf-8")
+        body = json.dumps({"data": [
+            {"id": "smoke-upstream-model"},
+            {"id": "smoke-secondary-upstream-model"},
+        ]}).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -132,6 +135,8 @@ providers:
     models:
       - alias: smoke-model
         model: smoke-upstream-model
+      - alias: smoke-secondary-model
+        model: smoke-secondary-upstream-model
 EOF
 
 env -i PATH="$PATH" HOME="$tmp_dir" TMPDIR="$tmp_dir" \
@@ -195,23 +200,25 @@ set_fixture_state() {
 
 check_configured_model() {
   local mode="$1"
-  local expected_status="$2"
-  local expected_message="$3"
-  local response_path="$tmp_dir/$mode.json"
+  local model="$2"
+  local upstream_model="$3"
+  local expected_status="$4"
+  local expected_message="$5"
+  local response_path="$tmp_dir/$model-$mode.json"
   local response_status
   set_fixture_state "$mode"
-  response_status="$(post_model_health_check smoke-model "$response_path")"
+  response_status="$(post_model_health_check "$model" "$response_path")"
   if [[ "$response_status" != "200" ]]; then
     echo "Model health check $mode case returned HTTP $response_status." >&2
     exit 1
   fi
-python3 - "$response_path" "$mode" "$expected_status" "$expected_message" <<'PY'
+python3 - "$response_path" "$mode" "$model" "$upstream_model" "$expected_status" "$expected_message" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-mode, expected_status, expected_message = sys.argv[2:]
+mode, expected_model, expected_upstream_model, expected_status, expected_message = sys.argv[2:]
 status = payload.get("status")
 if mode in {"success", "slow"}:
     assert status in {"healthy", "degraded"}, payload
@@ -226,9 +233,9 @@ if mode in {"success", "slow"}:
 else:
     assert status == expected_status, payload
     assert payload.get("message") == expected_message, payload
-assert payload.get("model") == "smoke-model", payload
+assert payload.get("model") == expected_model, payload
 assert payload.get("provider") == "model-health-smoke", payload
-assert payload.get("upstream_model") == "smoke-upstream-model", payload
+assert payload.get("upstream_model") == expected_upstream_model, payload
 assert type(payload.get("duration_ms")) is int and payload["duration_ms"] >= 0, payload
 if mode in {"success", "slow"}:
     assert (status == "degraded") == (payload["duration_ms"] >= 1000), payload
@@ -236,10 +243,11 @@ print(f'Model health check {mode}: status={status}, duration_ms={payload["durati
 PY
 }
 
-check_configured_model success healthy '模型已在服务商模型列表中，可访问。'
-check_configured_model slow degraded '模型可用，但服务商响应较慢。'
-check_configured_model rejected unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
-check_configured_model disconnect unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
+check_configured_model success smoke-model smoke-upstream-model healthy '模型已在服务商模型列表中，可访问。'
+check_configured_model success smoke-secondary-model smoke-secondary-upstream-model healthy '模型已在服务商模型列表中，可访问。'
+check_configured_model slow smoke-model smoke-upstream-model degraded '模型可用，但服务商响应较慢。'
+check_configured_model rejected smoke-model smoke-upstream-model unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
+check_configured_model disconnect smoke-model smoke-upstream-model unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
 
 before_unconfigured="$(wc -l < "$tmp_dir/provider-requests.jsonl")"
 unconfigured_status="$(post_model_health_check smoke-unconfigured "$tmp_dir/unconfigured.json")"
@@ -323,6 +331,11 @@ with sync_playwright() as playwright:
         timeout=30000,
     )
     model_select = page.locator("#model-health-check-model")
+    configured_models = model_select.locator("option").evaluate_all(
+        "options => options.map(option => option.value)"
+    )
+    assert "smoke-model" in configured_models, configured_models
+    assert "smoke-secondary-model" in configured_models, configured_models
     check_button = page.locator("#model-health-check-button")
     badge = page.locator("#model-health-check-result-badge")
     status = page.locator("#model-health-check-status")
@@ -398,6 +411,7 @@ with sync_playwright() as playwright:
 
     set_fixture_state("success")
     run_check("smoke-model", "healthy")
+    run_check("smoke-secondary-model", "healthy")
 
     set_fixture_state("slow")
     run_check("smoke-model", "degraded")
@@ -436,15 +450,15 @@ check_requests = [
     request for request in browser_requests
     if request["url"].endswith("/dashboard/api/model-health-check")
 ]
-assert len(check_requests) == 5, check_requests
+assert len(check_requests) == 6, check_requests
 assert [json.loads(request["post_data"]).get("model") for request in check_requests] == [
-    "smoke-model", "smoke-model", "smoke-model", "smoke-model", "smoke-unconfigured"
+    "smoke-model", "smoke-secondary-model", "smoke-model", "smoke-model", "smoke-model", "smoke-unconfigured"
 ], check_requests
-print("Dashboard browser flow passed for success, slow response, HTTP rejection, disconnect, unconfigured models, and model-list loading failure.")
+print("Dashboard browser flow passed for both configured models, slow response, HTTP rejection, disconnect, unconfigured models, and model-list loading failure.")
 PY
 
 MODEL_HEALTH_SMOKE_API_KEY="$smoke_api_key" python3 - \
-  "$tmp_dir/success.json" "$tmp_dir/slow.json" "$tmp_dir/rejected.json" "$tmp_dir/disconnect.json" "$tmp_dir/unconfigured.json" \
+  "$tmp_dir/smoke-model-success.json" "$tmp_dir/smoke-secondary-model-success.json" "$tmp_dir/smoke-model-slow.json" "$tmp_dir/smoke-model-rejected.json" "$tmp_dir/smoke-model-disconnect.json" "$tmp_dir/unconfigured.json" \
   "$tmp_dir/index.html" "$tmp_dir/dashboard.js" "$tmp_dir/provider.log" \
   "$tmp_dir/gateway.log" "$tmp_dir/provider-requests.jsonl" <<'PY'
 import json
@@ -460,15 +474,19 @@ for path in paths:
         assert secret not in content, f"A response, page, script, or log leaked the smoke API key ({path.name})"
 
 requests = [json.loads(line) for line in paths[-1].read_text(encoding="utf-8").splitlines()]
-assert len(requests) == 8, requests
+assert len(requests) == 10, requests
 assert all(request["method"] == "GET" and request["path"] == "/v1/models" for request in requests), requests
 assert all(request["auth_matches"] for request in requests), requests
-assert [request["mode"] for request in requests] == ["success", "slow", "rejected", "disconnect"] * 2, requests
+assert [request["mode"] for request in requests] == ["success", "success", "slow", "rejected", "disconnect"] * 2, requests
 assert [request["advertised_models"] for request in requests] == [
-    ["smoke-upstream-model"], ["smoke-upstream-model"], [], [],
-    ["smoke-upstream-model"], ["smoke-upstream-model"], [], [],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"], [], [],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"],
+    ["smoke-upstream-model", "smoke-secondary-upstream-model"], [], [],
 ], requests
-print("Local fixture observed eight authenticated GET /v1/models checks and skipped both unconfigured models.")
+print("Local fixture observed ten authenticated GET /v1/models checks across both configured models and skipped the unconfigured model.")
 PY
 
 echo "Model-health-check smoke passed using only the local fixture and no external credentials."
