@@ -317,7 +317,7 @@ def smoke(browser, gateway_url):
     large_row.get_by_role("button", name="带入调试").click()
     expect(large_row.locator(".request-replay-status.error")).to_contain_text("没有可恢复的输入快照")
     expect(large_row.locator(".request-replay-form")).to_have_count(0)
-    large_row.screenshot(path=artifacts / "history-debug-no-snapshot.png")
+    page.screenshot(path=artifacts / "history-debug-no-snapshot.png", full_page=True)
     with upstream_lock:
         calls_after_large_import = len(upstream_requests)
     assert calls_after_large_import == calls_after_large_seed, "无快照的历史记录不应触发上游调用"
