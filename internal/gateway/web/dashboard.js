@@ -361,6 +361,7 @@ let linkedRequestLookupStarted = false;
 let linkedRequestFocused = false;
 let requestHealthLoadSequence = 0;
 const requestReplayStates = new Map();
+const requestRedactedCurlStates = new Map();
 let requestTemplateReplayState = null;
 let providerHealth = null;
 let savedConversations = [];
@@ -3933,6 +3934,110 @@ function replayState(request) {
   return requestReplayStates.get(request.id);
 }
 
+function requestFailed(request) {
+  const statusCode = Number(request.status_code);
+  return request.status === 'failed'
+    || request.status === 'failure'
+    || (Number.isFinite(statusCode) && statusCode >= 400);
+}
+
+function requestRedactedCurlState(request) {
+  if (!requestRedactedCurlStates.has(request.id)) {
+    requestRedactedCurlStates.set(request.id, {
+      loading: false,
+      loaded: false,
+      command: '',
+      status: '正在读取可用的模板信息…',
+      error: false,
+    });
+  }
+  return requestRedactedCurlStates.get(request.id);
+}
+
+function redactedCurlCommand(model, stream) {
+  const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+  const endpoint = `${window.location.origin}/v1/chat/completions`;
+  const body = {
+    model,
+    messages: [{ role: 'user', content: '<REPLACE_WITH_MESSAGE>' }],
+    stream,
+  };
+  const continuation = String.fromCharCode(92);
+  const headers = [
+    `curl ${stream ? '-N ' : ''}-sS ${quote(endpoint)}`,
+    `-H ${quote('Content-Type: application/json')}`,
+    '-H "Authorization: Bearer ${GATEWAY_API_KEY}"',
+  ].join(` ${continuation}\n  `);
+  return `${headers} ${continuation}\n  --data-binary @- <<'JSON'\n${JSON.stringify(body, null, 2)}\nJSON`;
+}
+
+async function loadRequestRedactedCurl(id, state) {
+  if (state.loading || state.loaded) return;
+  state.loading = true;
+  state.status = '正在读取可用的模板信息…';
+  try {
+    const result = await fetch(`/api/requests/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+    if (!result.ok) throw new Error(`无法读取请求详情（${result.status}）`);
+    const payload = await result.json();
+    const replayRequest = payload?.replay_request;
+    if (!replayRequest || typeof replayRequest !== 'object' || Array.isArray(replayRequest)) {
+      throw new Error('记录中没有可用的请求元数据，无法生成模板。');
+    }
+    if (typeof replayRequest.model !== 'string' || !replayRequest.model.trim() || typeof replayRequest.stream !== 'boolean') {
+      throw new Error('记录缺少有效的模型别名或明确的 stream 布尔值，无法生成模板。');
+    }
+    state.command = redactedCurlCommand(replayRequest.model.trim(), replayRequest.stream);
+    state.status = '模板已生成；请替换消息占位符并确认网关凭据环境变量。';
+    state.error = false;
+  } catch (error) {
+    state.status = error.message || '无法生成脱敏 cURL 模板。';
+    state.error = true;
+  } finally {
+    state.loading = false;
+    state.loaded = true;
+    renderRequests(requestsCache);
+  }
+}
+
+function renderRequestRedactedCurl(request) {
+  const state = requestRedactedCurlState(request);
+  const section = element('section', 'request-detail-redacted-curl-panel');
+  section.append(element('div', 'request-detail-label', '失败请求脱敏 cURL 模板'));
+  section.append(element('p', 'request-detail-redacted-curl-note', '展开详情会读取已留存的请求元数据；模板仅提取模型别名和明确记录的 stream 参数，不包含历史消息、凭据、Cookie 或查询串密钥，也不会恢复其他未记录字段，因此不是完整重放。请将 <REPLACE_WITH_MESSAGE> 替换为 JSON 字符串转义后的消息内容（不含外层双引号），按需补齐其他字段，并在运行前设置 GATEWAY_API_KEY 环境变量；命令使用带引号的 JSON here-doc，单引号可直接输入。分享前请检查命令中没有真实凭据或敏感内容。'));
+  const command = element('textarea');
+  command.id = 'request-detail-redacted-curl';
+  command.rows = 5;
+  command.readOnly = true;
+  command.spellcheck = false;
+  command.value = state.command;
+  command.hidden = !state.command;
+  command.setAttribute('aria-label', '失败请求脱敏 cURL 模板');
+  section.append(command);
+  const actions = element('div', 'request-detail-redacted-curl-actions');
+  const copy = element('button', 'text-button', '复制脱敏 cURL');
+  copy.id = 'request-detail-redacted-curl-copy';
+  copy.type = 'button';
+  copy.disabled = !state.command;
+  const status = element('p', `request-replay-status${state.error ? ' error' : ''}`, state.status);
+  status.id = 'request-detail-redacted-curl-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  copy.addEventListener('click', async () => {
+    if (!state.command) return;
+    if (await copyText(state.command)) {
+      status.textContent = '已复制脱敏 cURL 模板。';
+      status.classList.remove('error');
+    } else {
+      status.textContent = '复制失败，请手动选择并复制模板。';
+      status.classList.add('error');
+    }
+  });
+  actions.append(copy, status);
+  section.append(actions);
+  if (!state.loaded) loadRequestRedactedCurl(request.id, state);
+  return section;
+}
+
 function loadTemplateReplay(payload) {
   if (requestTemplateReplayState) invalidateReplayCurl(requestTemplateReplayState);
   requestTemplateReplayState = payload ? createReplayState() : null;
@@ -4794,6 +4899,7 @@ function requestDetail(request) {
   if (request.fallback_reason) addFact('切换原因', request.fallback_reason, 'request-detail-reason');
   detail.append(routing);
   detail.append(createRouteJourney(request));
+  if (requestFailed(request)) detail.append(renderRequestRedactedCurl(request));
   const replay = replayState(request);
   detail.append(element('div', 'request-detail-label', '响应内容'));
   const content = typeof request.content === 'string' && request.content.length
@@ -4901,8 +5007,7 @@ function renderRequests(items) {
     row.append(element('td', 'request-cost', hasCompleteUsage ? formatCost(request.estimated_cost_usd) : '用量未知'));
     row.append(element('td', 'request-fallback', request.fallback === true || request.fallback_event === true ? '是' : '否'));
 
-    const statusCode = Number(request.status_code);
-    const status = request.status === 'failed' || request.status === 'failure' || (Number.isFinite(statusCode) && statusCode >= 400) ? 'failed' : 'completed';
+    const status = requestFailed(request) ? 'failed' : 'completed';
     const statusCell = element('td');
     statusCell.append(element('span', `status-pill${status === 'failed' ? ' failed' : ''}`, status === 'failed' ? '失败' : '已完成'));
     row.append(statusCell);
