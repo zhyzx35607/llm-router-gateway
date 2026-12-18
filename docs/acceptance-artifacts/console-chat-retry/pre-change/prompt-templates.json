@@ -1,0 +1,42 @@
+{
+  "templates": [
+    {
+      "id": "4e186723227b8a6ac05c3d6718554759",
+      "name": "Audience-aware rewrite",
+      "description": "Adapt source material to a specific audience and tone.",
+      "prompt": "Rewrite the source text for {{audience}} in a {{tone}} tone. Keep the important facts, use clear language, and return only the rewritten text.\n\nSource text:\n{{source_text}}",
+      "fields": [
+        "audience",
+        "tone",
+        "source_text"
+      ],
+      "created_at": "2026-12-18T05:24:28.211394978Z",
+      "updated_at": "2026-12-18T05:24:28.211394978Z"
+    },
+    {
+      "id": "dde523a5795ed98111ae0f8bf155bdcb",
+      "name": "Meeting notes to action plan",
+      "description": "Turn rough meeting notes into decisions and assigned next steps.",
+      "prompt": "Organize these meeting notes for {{team}}. Summarize the decisions, then list each action with an owner and due date when available. Mark missing details as unspecified.\n\nMeeting notes:\n{{meeting_notes}}",
+      "fields": [
+        "team",
+        "meeting_notes"
+      ],
+      "created_at": "2026-12-18T05:24:28.211394978Z",
+      "updated_at": "2026-12-18T05:24:28.211394978Z"
+    },
+    {
+      "id": "15a23e33f76da57fc249e8152d91ccfa",
+      "name": "Source-grounded summary",
+      "description": "Summarize source material for a reader with a defined goal.",
+      "prompt": "Summarize the source for {{reader}} who needs to {{goal}}. Use only claims supported by the text. Include the main points and any material caveats.\n\nSource text:\n{{source_text}}",
+      "fields": [
+        "reader",
+        "goal",
+        "source_text"
+      ],
+      "created_at": "2026-12-18T05:24:28.211394978Z",
+      "updated_at": "2026-12-18T05:24:28.211394978Z"
+    }
+  ]
+}
