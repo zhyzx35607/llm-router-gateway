@@ -378,9 +378,13 @@ def run_browser(
             CLIENT_KEY_ENV: client_key,
         }
         headers_path = Path(context["work_dir"]) / "curl-response-headers.txt"
-        instrumented_command = execute_command.rstrip() + (
-            f" \\\n  --dump-header {shlex.quote(str(headers_path))}"
+        curl_options, heredoc_separator, heredoc_body = execute_command.partition(heredoc_prefix)
+        if not heredoc_separator:
+            raise SmokeFailure("missing_curl_payload_heredoc")
+        instrumented_command = curl_options + (
+            f"--dump-header {shlex.quote(str(headers_path))}"
             " \\\n  --write-out '\\nSMOKE_HTTP_STATUS:%{http_code}'"
+            f" \\\n  {heredoc_prefix}{heredoc_body}"
         )
         stdout, _stderr, replay_request_id = run_curl(
             instrumented_command, run_environment, context["validation"]
