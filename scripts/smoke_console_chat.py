@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise incremental streaming and upstream rejection in console chat."""
+"""Exercise streaming, upstream rejection, and interrupted console chat."""
 
 import json
 import os
@@ -20,12 +20,16 @@ from urllib.request import urlopen
 PROVIDER = "console-chat-smoke"
 SUCCESS_ALIAS = "console-chat-success"
 REJECTION_ALIAS = "console-chat-rejection"
+DISCONNECT_ALIAS = "console-chat-disconnect"
 SUCCESS_UPSTREAM_MODEL = "fixture-chat-streaming"
 REJECTION_UPSTREAM_MODEL = "fixture-chat-rejected"
+DISCONNECT_UPSTREAM_MODEL = "fixture-chat-disconnect"
 SUCCESS_PROMPT = "Show me the answer a little at a time."
 REJECTION_PROMPT = "This request should be rejected upstream."
+DISCONNECT_PROMPT = "Show the partial answer if the connection drops."
 PARTIAL_RESPONSE = "The answer is still arriving"
 FINAL_RESPONSE = ". It is now complete."
+INTERRUPTED_RESPONSE = "This reply is only partial"
 UPSTREAM_API_KEY = "local-console-chat-smoke-key"
 
 
@@ -113,7 +117,7 @@ def make_provider_server(port, history, history_lock, gates):
                 body = {"raw_body": raw_body.decode("utf-8", errors="replace")}
 
             model = body.get("model") if isinstance(body, dict) else None
-            status = 200 if model == SUCCESS_UPSTREAM_MODEL else 503
+            status = 503 if model == REJECTION_UPSTREAM_MODEL else 200
             request = {
                 "method": self.command,
                 "path": self.path,
@@ -134,7 +138,7 @@ def make_provider_server(port, history, history_lock, gates):
                 self.respond(404, {"error": {"message": "fixture path not found"}})
                 return
 
-            if model == SUCCESS_UPSTREAM_MODEL:
+            if model in (SUCCESS_UPSTREAM_MODEL, DISCONNECT_UPSTREAM_MODEL):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
@@ -142,13 +146,15 @@ def make_provider_server(port, history, history_lock, gates):
                 self.end_headers()
                 self.close_connection = True
                 try:
-                    self.write_sse({"choices": [{"delta": {"content": PARTIAL_RESPONSE}}]})
-                    gates["first_chunk_sent"].set()
-                    if not gates["finish_success"].wait(timeout=30):
-                        raise TimeoutError("Timed out waiting for the browser to observe the partial reply")
-                    self.write_sse({"choices": [{"delta": {"content": FINAL_RESPONSE}}]})
-                    self.wfile.write(b"data: [DONE]\n\n")
-                    self.wfile.flush()
+                    partial_text = PARTIAL_RESPONSE if model == SUCCESS_UPSTREAM_MODEL else INTERRUPTED_RESPONSE
+                    self.write_sse({"choices": [{"delta": {"content": partial_text}}]})
+                    if model == SUCCESS_UPSTREAM_MODEL:
+                        gates["first_chunk_sent"].set()
+                        if not gates["finish_success"].wait(timeout=30):
+                            raise TimeoutError("Timed out waiting for the browser to observe the partial reply")
+                        self.write_sse({"choices": [{"delta": {"content": FINAL_RESPONSE}}]})
+                        self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     pass
                 return
@@ -246,11 +252,14 @@ def run_browser_scenarios(context, gateway_url, output_dir):
         "Array.from(document.querySelector('[data-testid=\\\"console-chat-model\\\"]').options)"
         f".some((option) => option.value === {json.dumps(SUCCESS_ALIAS)})"
         f" && Array.from(document.querySelector('[data-testid=\\\"console-chat-model\\\"]').options)"
-        f".some((option) => option.value === {json.dumps(REJECTION_ALIAS)})",
+        f".some((option) => option.value === {json.dumps(REJECTION_ALIAS)})"
+        f" && Array.from(document.querySelector('[data-testid=\\\"console-chat-model\\\"]').options)"
+        f".some((option) => option.value === {json.dumps(DISCONNECT_ALIAS)})",
         timeout=15000,
     )
     verify(context, "console chat loads both local model aliases",
-           set(model_select.locator("option").all_text_contents()) >= {SUCCESS_ALIAS, REJECTION_ALIAS},
+           set(model_select.locator("option").all_text_contents())
+           >= {SUCCESS_ALIAS, REJECTION_ALIAS, DISCONNECT_ALIAS},
            json.dumps(model_select.locator("option").all_text_contents(), ensure_ascii=False))
 
     prompt = page.locator('[data-testid="console-chat-input"]')
@@ -303,13 +312,44 @@ def run_browser_scenarios(context, gateway_url, output_dir):
            user_message.inner_text() == REJECTION_PROMPT, user_message.inner_text())
     transcript.screenshot(path=str(output_dir / "upstream-rejection.png"))
 
+    model_select.select_option(DISCONNECT_ALIAS)
+    prompt.fill(DISCONNECT_PROMPT)
+    send.click()
+    page.wait_for_function(
+        "(() => { const error = document.querySelector('[data-testid=\\\"console-chat-error\\\"]'); "
+        "const status = document.querySelector('#connection-check-status'); "
+        "const reply = document.querySelector('[data-testid=\\\"console-chat-message-assistant\\\"]'); "
+        "return !error.hidden && status.classList.contains('error') "
+        "&& status.textContent.includes('流式响应结束但未收到 [DONE]') "
+        f"&& reply.textContent === {json.dumps(INTERRUPTED_RESPONSE)}; }})()",
+        timeout=15000,
+    )
+    verify(context, "interrupted stream retains partial assistant reply",
+           assistant_message.inner_text() == INTERRUPTED_RESPONSE,
+           assistant_message.inner_text())
+    verify(context, "interrupted stream shows an incomplete-response error",
+           error_message.is_visible()
+           and "流式响应结束但未收到 [DONE]" in page.locator("#connection-check-status").inner_text(),
+           page.locator("#connection-check-status").inner_text())
+    verify(context, "interrupted prompt remains visible in the transcript",
+           user_message.inner_text() == DISCONNECT_PROMPT, user_message.inner_text())
+    transcript.screenshot(path=str(output_dir / "interrupted-stream.png"))
+
     browser_requests = [
         event for event in context["browser_events"]["requests"] if event["path"] == "/v1/chat/completions"
     ]
-    verify(context, "browser sends the streaming console chat request for each scenario",
-           len(browser_requests) == 2, f"found {len(browser_requests)}")
+    expected_browser_scenarios = (
+        (SUCCESS_ALIAS, SUCCESS_PROMPT),
+        (REJECTION_ALIAS, REJECTION_PROMPT),
+        (DISCONNECT_ALIAS, DISCONNECT_PROMPT),
+    )
+    verify(context, "browser sends exactly one streaming request per console chat scenario",
+           len(browser_requests) == len(expected_browser_scenarios),
+           f"found {len(browser_requests)} for {len(expected_browser_scenarios)} scenarios")
     for request, alias, message in zip(
-        browser_requests, (SUCCESS_ALIAS, REJECTION_ALIAS), (SUCCESS_PROMPT, REJECTION_PROMPT)
+        browser_requests,
+        (scenario[0] for scenario in expected_browser_scenarios),
+        (scenario[1] for scenario in expected_browser_scenarios),
     ):
         body = request["body"] or {}
         verify(context, f"browser request for {alias} uses the selected model and stream",
@@ -324,11 +364,13 @@ def run_browser_scenarios(context, gateway_url, output_dir):
 
     with context["history_lock"]:
         upstream_requests = list(context["upstream_requests"])
-    verify(context, "upstream receives one request per console chat scenario",
-           len(upstream_requests) == 2, f"found {len(upstream_requests)}")
+    verify(context, "upstream receives exactly one request per console chat scenario",
+           len(upstream_requests) == len(expected_browser_scenarios),
+           f"found {len(upstream_requests)} for {len(expected_browser_scenarios)} scenarios")
     expected_upstream = (
         (SUCCESS_UPSTREAM_MODEL, SUCCESS_PROMPT, 200),
         (REJECTION_UPSTREAM_MODEL, REJECTION_PROMPT, 503),
+        (DISCONNECT_UPSTREAM_MODEL, DISCONNECT_PROMPT, 200),
     )
     for request, (model, message, status) in zip(upstream_requests, expected_upstream):
         verify(context, f"upstream receives the mapped model {model}",
@@ -351,7 +393,7 @@ def run_browser_scenarios(context, gateway_url, output_dir):
         event for event in context["browser_events"]["responses"] if event["path"] == "/v1/chat/completions"
     ]
     verify(context, "browser observes the successful stream and upstream rejection statuses",
-           [event["status"] for event in chat_responses] == [200, 503],
+           [event["status"] for event in chat_responses] == [200, 503, 200],
            json.dumps([event["status"] for event in chat_responses]))
     expected_console_errors = [
         message for message in context["browser_events"]["console_errors"]
@@ -408,6 +450,8 @@ providers:
         model: {SUCCESS_UPSTREAM_MODEL}
       - alias: {REJECTION_ALIAS}
         model: {REJECTION_UPSTREAM_MODEL}
+      - alias: {DISCONNECT_ALIAS}
+        model: {DISCONNECT_UPSTREAM_MODEL}
 ''',
         encoding="utf-8",
     )

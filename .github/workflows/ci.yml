@@ -130,6 +130,23 @@ jobs:
         with:
           name: connection-check-browser-smoke
           path: ${{ runner.temp }}/connection-check-artifacts/
+      - name: Smoke test console chat streaming
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export CONSOLE_CHAT_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-artifacts"
+          bash scripts/smoke_console_chat.sh
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/partial-stream.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/completed-stream.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/upstream-rejection.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/interrupted-stream.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: console-chat-browser-smoke
+          path: ${{ runner.temp }}/console-chat-artifacts/
       - name: Smoke test model comparison browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
