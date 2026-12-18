@@ -888,6 +888,79 @@ func TestStreamingContentAndUsageAppearInRequestHistory(t *testing.T) {
 	if history.Requests[0].Usage == nil || history.Requests[0].Usage.TotalTokens != 6 {
 		t.Fatalf("stream usage = %+v", history.Requests[0].Usage)
 	}
+	if len(history.Requests[0].Attempts) != 1 || history.Requests[0].Attempts[0].Outcome != "completed" {
+		t.Fatalf("completed stream attempts = %+v", history.Requests[0].Attempts)
+	}
+}
+
+func TestStreamingUpstreamInterruptionPreservesPartialContentAsFailed(t *testing.T) {
+	const partialEvent = "data: {\"choices\":[{\"delta\":{\"content\":\"partial answer\"}}]}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, partialEvent)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+	defer server.Close()
+
+	chatRequest, err := http.NewRequest(http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatRequest.Header.Set("Content-Type", "application/json")
+	chatRequest.Header.Set("X-Gateway-Trial-Diagnostics", "1")
+	response, err := http.DefaultClient.Do(chatRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	response.Body.Close()
+	if readErr != nil {
+		t.Fatalf("read partial downstream stream: %v", readErr)
+	}
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || !strings.Contains(string(body), partialEvent) || strings.Contains(string(body), "data: [DONE]") {
+		t.Fatalf("partial stream response status=%d content type=%q body=%q", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+	if response.Header.Get("X-LLM-Router-Model") != "local" || response.Header.Get("X-LLM-Router-Provider") != "test-upstream" {
+		t.Fatalf("stream route headers model=%q provider=%q", response.Header.Get("X-LLM-Router-Model"), response.Header.Get("X-LLM-Router-Provider"))
+	}
+	encodedDiagnostics := response.Header.Get("X-Gateway-Trial-Route-Details")
+	decodedDiagnostics, err := base64.RawURLEncoding.DecodeString(encodedDiagnostics)
+	if err != nil {
+		t.Fatalf("decode interrupted stream diagnostics: %v", err)
+	}
+	var diagnostics []routeDiagnostic
+	if err := json.Unmarshal(decodedDiagnostics, &diagnostics); err != nil {
+		t.Fatalf("decode interrupted stream diagnostics JSON: %v", err)
+	}
+	if len(diagnostics) != 1 || diagnostics[0].Result != "streaming" {
+		t.Fatalf("interrupted stream diagnostics = %+v", diagnostics)
+	}
+
+	historyResponse, err := http.Get(server.URL + "/api/requests?range=all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer historyResponse.Body.Close()
+	var history struct {
+		Requests []RequestRecord `json:"requests"`
+	}
+	if err := json.NewDecoder(historyResponse.Body).Decode(&history); err != nil {
+		t.Fatal(err)
+	}
+	if historyResponse.StatusCode != http.StatusOK || len(history.Requests) != 1 {
+		t.Fatalf("request history status=%d requests=%+v", historyResponse.StatusCode, history.Requests)
+	}
+	request := history.Requests[0]
+	if request.Status != "failed" || request.Content != "partial answer" || len(request.Attempts) != 1 {
+		t.Fatalf("interrupted stream record = %+v", request)
+	}
+	if attempt := request.Attempts[0]; attempt.Outcome != "failed" || attempt.Reason != "上游响应读取失败" || attempt.StatusCode != http.StatusOK {
+		t.Fatalf("interrupted stream attempt = %+v", attempt)
+	}
 }
 
 func TestStreamingFirstContentLatencyAppearsInRequestHistory(t *testing.T) {

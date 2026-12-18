@@ -2721,6 +2721,7 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if stream && response.StatusCode < 300 {
+			attempt.Outcome = "streaming"
 			if !g.forwardStream(w, response, started, route) {
 				_ = response.Body.Close()
 				if r.Context().Err() != nil {
@@ -2783,6 +2784,8 @@ func (route requestRoute) finishResponse(finishedAt time.Time, readFailed bool) 
 	if readFailed {
 		attempt.Outcome = "failed"
 		attempt.Reason = "上游响应读取失败"
+	} else if attempt.Outcome == "streaming" {
+		attempt.Outcome = "completed"
 	}
 }
 
@@ -3055,8 +3058,11 @@ func setRouteDiagnostics(w http.ResponseWriter, route requestRoute) {
 	details := make([]routeDiagnostic, 0, len(route.Attempts))
 	for index, attempt := range route.Attempts {
 		result := "failure"
-		if attempt.Outcome == "completed" {
+		switch attempt.Outcome {
+		case "completed":
 			result = "success"
+		case "streaming":
+			result = "streaming"
 		}
 		duration := attempt.LatencyMS
 		if duration < 0 {

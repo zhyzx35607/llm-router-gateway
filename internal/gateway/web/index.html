@@ -78,32 +78,50 @@
         <div class="panel-heading connection-check-heading">
           <div>
             <p class="eyebrow">真实请求自检</p>
-            <h2 id="connection-check-heading">真实聊天试测</h2>
-            <p class="connection-check-intro">通过标准聊天接口向所选模型发送一条简短消息，验证完整聊天调用流程。</p>
+            <h2 id="connection-check-heading">真实聊天试聊</h2>
+            <p class="connection-check-intro">选择已配置模型，发送一条消息并实时查看模型逐步生成的回答。</p>
           </div>
         </div>
         <p class="connection-check-notice">注意：这会发送真实聊天请求，消耗令牌并可能产生费用。只想做轻量连通性检查时，请使用右侧“可用模型”中的检查功能。无需在此填写服务商 API 密钥。</p>
-        <div class="connection-check-controls">
-          <label class="connection-check-model" for="connection-check-model">
-            <span class="field-label">选择模型别名</span>
-            <select id="connection-check-model" name="model" disabled>
-              <option value="">请先读取模型列表</option>
-            </select>
-          </label>
-          <div class="connection-check-buttons">
-            <button id="connection-check-load" class="text-button" type="button">读取模型列表</button>
-            <button id="connection-check-send" class="send-button" type="button" disabled><span>发送真实测试请求</span><span aria-hidden="true">↗</span></button>
+        <form id="connection-check-form">
+          <div class="connection-check-controls">
+            <label class="connection-check-model" for="connection-check-model">
+              <span class="field-label">选择模型别名</span>
+            <select id="connection-check-model" name="model" data-testid="console-chat-model" disabled>
+                <option value="">请先读取模型列表</option>
+              </select>
+            </label>
+            <div class="connection-check-buttons">
+              <button id="connection-check-load" class="text-button" type="button">读取模型列表</button>
+            </div>
           </div>
-        </div>
-        <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
-        <section id="connection-check-result" class="connection-check-result" aria-label="测试响应" hidden>
-          <h3>模型响应</h3>
+          <label class="field-label connection-check-message-label" for="connection-check-message">发送消息</label>
+          <textarea id="connection-check-message" name="message" data-testid="console-chat-input" rows="3" required placeholder="输入一条消息，向所选模型发起真实请求。"></textarea>
+          <div class="connection-check-submit-row">
+            <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
+            <div class="connection-check-buttons">
+              <button id="connection-check-retry" class="text-button" data-testid="console-chat-retry" type="button" hidden disabled>重新发送</button>
+              <button id="connection-check-send" class="send-button" data-testid="console-chat-send" type="submit" disabled><span>发送消息</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+        </form>
+        <section id="connection-check-result" class="connection-check-result" data-testid="console-chat-transcript" aria-label="试聊内容" hidden>
+          <div class="connection-check-transcript">
+            <div class="connection-check-message">
+              <h3>你</h3>
+              <pre id="connection-check-prompt" data-testid="console-chat-message-user"></pre>
+            </div>
+            <div class="connection-check-message">
+              <h3>模型回答</h3>
+              <pre id="connection-check-response" data-testid="console-chat-message-assistant" aria-live="polite"></pre>
+            </div>
+          </div>
+          <p id="connection-check-error" class="connection-check-error" data-testid="console-chat-error" role="alert" hidden></p>
           <details id="connection-check-route-details" class="trial-route-details" hidden>
             <summary>查看本次请求的路由详情</summary>
             <p id="connection-check-route-summary" class="trial-route-summary"></p>
             <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
           </details>
-          <pre id="connection-check-response" hidden></pre>
         </section>
       </section>
 
