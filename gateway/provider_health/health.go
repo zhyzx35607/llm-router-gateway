@@ -5,6 +5,7 @@ package provider_health
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,11 +117,22 @@ func checkProvider(ctx context.Context, client *http.Client, provider Provider) 
 			if err == nil {
 				defer response.Body.Close()
 				if response.StatusCode < 200 || response.StatusCode >= 300 {
-					err = fmt.Errorf("GET /models returned %s", response.Status)
+					err = errors.New("服务商模型列表请求失败，请检查 API 地址、认证或服务状态。")
 				} else {
 					var models modelList
-					if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&models); decodeErr != nil {
-						err = fmt.Errorf("decode /models response: %w", decodeErr)
+					decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
+					decodeErr := decoder.Decode(&models)
+					if decodeErr == nil {
+						var trailing any
+						decodeErr = decoder.Decode(&trailing)
+						if decodeErr == nil {
+							decodeErr = errors.New("unexpected trailing JSON value")
+						} else if decodeErr == io.EOF {
+							decodeErr = nil
+						}
+					}
+					if decodeErr != nil {
+						err = errors.New("无法解析服务商模型列表，请确认 API 地址提供兼容的 JSON 响应。")
 					} else {
 						available := make(map[string]*Capabilities, len(models.Data))
 						for _, model := range models.Data {
@@ -154,12 +166,16 @@ func checkProvider(ctx context.Context, client *http.Client, provider Provider) 
 						}
 					}
 				}
+			} else {
+				err = errors.New("无法请求服务商模型列表，请检查 API 地址、认证或网络。")
 			}
+		} else {
+			err = errors.New("无法创建模型列表请求，请检查服务商 API 地址。")
 		}
 	}
-	result.LatencyMS = time.Since(started).Milliseconds()
 	result.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err != nil {
+		result.LatencyMS = time.Since(started).Milliseconds()
 		result.Error = err.Error()
 		for _, configured := range provider.Models {
 			result.Models = append(result.Models, ModelResult{
@@ -182,7 +198,7 @@ func configuredCapabilities(capabilities Capabilities) Capabilities {
 func modelsEndpoint(baseURL string) (string, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
-		return "", fmt.Errorf("provider base URL must be an HTTP(S) URL without credentials")
+		return "", errors.New("服务商 API 地址无效，请使用不含用户名或密码的 HTTP(S) 地址。")
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/models"
 	parsed.RawPath = ""

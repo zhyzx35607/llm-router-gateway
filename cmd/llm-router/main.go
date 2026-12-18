@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -101,8 +102,12 @@ func main() {
 		Handler:           gateway.New(cfg),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("模型路由网关正在监听 %s\n", cfg.Address)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	listener, err := net.Listen("tcp", cfg.Address)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("模型路由网关正在监听 %s\n", listener.Addr())
+	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

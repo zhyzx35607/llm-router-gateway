@@ -1883,7 +1883,9 @@ function showModelHealthCheckResult(model, outcome, durationMS) {
   modelHealthCheckResultModel.textContent = model;
   modelHealthCheckResultBadge.className = `model-health-check-badge ${outcome.status}`;
   modelHealthCheckResultBadge.textContent = outcome.label;
-  modelHealthCheckResultDuration.textContent = `${Math.max(0, Math.round(durationMS))} 毫秒`;
+  modelHealthCheckResultDuration.textContent = Number.isFinite(durationMS) && durationMS >= 0
+    ? `${Math.round(durationMS)} 毫秒`
+    : '未执行';
   modelHealthCheckResultMessage.textContent = outcome.message;
   modelHealthCheckResult.hidden = false;
 }
@@ -1952,16 +1954,15 @@ async function runModelHealthCheck() {
     }
 
     const outcome = modelHealthCheckOutcome(payload.status);
-    const durationMS = Number.isFinite(payload.duration_ms) && payload.duration_ms >= 0
-      ? payload.duration_ms
-      : performance.now() - startedAt;
+    const durationMS = outcome.status === 'unconfigured' ? undefined : payload.duration_ms;
     showModelHealthCheckResult(model, outcome, durationMS);
-    const statusMessage = outcome.status === 'healthy'
+    const completed = outcome.status === 'healthy' || outcome.status === 'degraded';
+    const statusMessage = completed
       ? '检查完成。'
       : outcome.status === 'unconfigured'
         ? '模型尚未配置，请查看下方建议。'
         : '检查未通过，请查看下方建议。';
-    setModelHealthCheckStatus(statusMessage, outcome.status !== 'healthy');
+    setModelHealthCheckStatus(statusMessage, !completed && outcome.status !== 'unconfigured');
   } catch {
     const timedOut = controller.signal.aborted;
     const outcome = {
@@ -3737,10 +3738,13 @@ async function loadModels() {
       renderFallbackSettings();
       setFallbackStatus(error.message || '读取故障切换设置失败。', true);
     });
-  } catch (error) {
+  } catch {
     configuredModels = [];
     chatModels = [];
-    renderModelHealthCheckModels();
+    modelHealthCheckModel.replaceChildren(new Option('模型列表加载失败', ''));
+    resetModelHealthCheckResult();
+    setModelHealthCheckStatus('模型列表加载失败。请检查网关连接后刷新页面重试。', true);
+    updateModelHealthCheckControls();
     renderRequestCurlModels();
     setRequestCurlStatus('无法读取模型列表，请检查网关后刷新页面。', true);
     renderPresetModelChoices();
@@ -3756,7 +3760,6 @@ async function loadModels() {
     modelList.replaceChildren(element('p', 'empty-state', '无法读取已配置的模型，请检查网关后刷新页面。'));
     modelCount.textContent = '—';
     setConnection('error', '网关不可用');
-    console.error('Could not load models:', error);
   }
 }
 

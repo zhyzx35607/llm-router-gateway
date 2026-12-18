@@ -87,7 +87,7 @@ func (g *Gateway) handleModelHealthCheck(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, modelHealthCheckResult{
 		Model: selected.Alias, Provider: selected.Provider.Name, UpstreamModel: selected.Model,
-		Status: status, Message: message, DurationMS: modelResult.LatencyMS,
+		Status: status, Message: message, DurationMS: &modelResult.LatencyMS,
 	})
 }
 
@@ -97,5 +97,5 @@ type modelHealthCheckResult struct {
 	UpstreamModel string `json:"upstream_model"`
 	Status        string `json:"status"`
 	Message       string `json:"message"`
-	DurationMS    int64  `json:"duration_ms"`
+	DurationMS    *int64 `json:"duration_ms,omitempty"`
 }

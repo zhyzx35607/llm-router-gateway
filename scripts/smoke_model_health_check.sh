@@ -27,7 +27,7 @@ trap 'exit 143' TERM
 
 cd "$repo_root"
 echo "Building model-health-check smoke binary..."
-GOCACHE="$tmp_dir/go-cache" go build -o "$tmp_dir/llm-router" ./cmd/llm-router
+go build -o "$tmp_dir/llm-router" ./cmd/llm-router
 
 cat > "$tmp_dir/provider.py" <<'PY'
 import http.server
@@ -36,6 +36,7 @@ import pathlib
 import socket
 import sys
 import threading
+import time
 
 state_path = pathlib.Path(sys.argv[1])
 port_path = pathlib.Path(sys.argv[2])
@@ -58,7 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         mode = state_path.read_text(encoding="utf-8").strip()
         auth_matches = self.headers.get("Authorization") == expected_key
-        advertised_models = ["smoke-upstream-model"] if mode == "success" and auth_matches else []
+        advertised_models = ["smoke-upstream-model"] if mode in {"success", "slow"} and auth_matches else []
         self.record_request(mode, auth_matches, advertised_models)
         if self.path != "/v1/models":
             self.send_error(404)
@@ -66,10 +67,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not auth_matches:
             self.send_error(401)
             return
+        if mode == "rejected":
+            self.send_error(403)
+            return
         if mode == "disconnect":
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
+        if mode == "slow":
+            time.sleep(1.1)
 
         body = json.dumps({"data": [{"id": "smoke-upstream-model"}]}).encode("utf-8")
         self.send_response(200)
@@ -115,11 +121,10 @@ if [[ ! -s "$tmp_dir/provider.port" ]]; then
 fi
 
 provider_port="$(<"$tmp_dir/provider.port")"
-gateway_port="$(python3 -c 'import socket; sock = socket.socket(); sock.bind(("127.0.0.1", 0)); print(sock.getsockname()[1]); sock.close()')"
 
 cat > "$tmp_dir/config.yaml" <<EOF
 server:
-  address: "127.0.0.1:$gateway_port"
+  address: "127.0.0.1:0"
 providers:
   - name: model-health-smoke
     base_url: http://127.0.0.1:$provider_port/v1
@@ -129,16 +134,19 @@ providers:
         model: smoke-upstream-model
 EOF
 
-gateway_url="http://127.0.0.1:$gateway_port"
 env -i PATH="$PATH" HOME="$tmp_dir" TMPDIR="$tmp_dir" \
   MODEL_HEALTH_SMOKE_API_KEY="$smoke_api_key" \
   "$tmp_dir/llm-router" --config "$tmp_dir/config.yaml" \
   > "$tmp_dir/gateway.log" 2>&1 &
 gateway_pid=$!
 
+gateway_url=""
 ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail --connect-timeout 1 --max-time 2 \
+  if [[ -z "$gateway_url" ]]; then
+    gateway_url="$(sed -n 's|^模型路由网关正在监听 \(127\.0\.0\.1:[1-9][0-9]*\)$|http://\1|p' "$tmp_dir/gateway.log")"
+  fi
+  if [[ -n "$gateway_url" ]] && curl --silent --fail --connect-timeout 1 --max-time 2 \
     "$gateway_url/" -o "$tmp_dir/index.html"; then
     ready=1
     break
@@ -185,46 +193,58 @@ set_fixture_state() {
   mv "$tmp_dir/provider-state.next" "$tmp_dir/provider-state"
 }
 
-set_fixture_state success
-success_status="$(post_model_health_check smoke-model "$tmp_dir/success.json")"
-if [[ "$success_status" != "200" ]]; then
-  echo "Model health check success case returned HTTP $success_status." >&2
-  exit 1
-fi
-python3 - "$tmp_dir/success.json" healthy <<'PY'
+check_configured_model() {
+  local mode="$1"
+  local expected_status="$2"
+  local expected_message="$3"
+  local response_path="$tmp_dir/$mode.json"
+  local response_status
+  set_fixture_state "$mode"
+  response_status="$(post_model_health_check smoke-model "$response_path")"
+  if [[ "$response_status" != "200" ]]; then
+    echo "Model health check $mode case returned HTTP $response_status." >&2
+    exit 1
+  fi
+python3 - "$response_path" "$mode" "$expected_status" "$expected_message" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert payload.get("status") == sys.argv[2], payload
-assert isinstance(payload.get("message"), str) and payload["message"].strip(), payload
-assert isinstance(payload.get("duration_ms"), int) and payload["duration_ms"] >= 0, payload
-print(f'Model health check success: status={payload["status"]}, duration_ms={payload["duration_ms"]}')
+mode, expected_status, expected_message = sys.argv[2:]
+status = payload.get("status")
+if mode in {"success", "slow"}:
+    assert status in {"healthy", "degraded"}, payload
+    if mode == "slow":
+        assert status == "degraded", payload
+        assert payload.get("duration_ms", 0) >= 1000, payload
+        assert payload.get("message") == "模型可用，但服务商响应较慢。", payload
+    elif status == "degraded":
+        assert payload.get("message") == "模型可用，但服务商响应较慢。", payload
+    else:
+        assert payload.get("message") == expected_message, payload
+else:
+    assert status == expected_status, payload
+    assert payload.get("message") == expected_message, payload
+assert payload.get("model") == "smoke-model", payload
+assert payload.get("provider") == "model-health-smoke", payload
+assert payload.get("upstream_model") == "smoke-upstream-model", payload
+assert type(payload.get("duration_ms")) is int and payload["duration_ms"] >= 0, payload
+if mode in {"success", "slow"}:
+    assert (status == "degraded") == (payload["duration_ms"] >= 1000), payload
+print(f'Model health check {mode}: status={status}, duration_ms={payload["duration_ms"]}')
 PY
+}
 
-set_fixture_state disconnect
-failure_status="$(post_model_health_check smoke-model "$tmp_dir/failure.json")"
-if [[ "$failure_status" != "200" ]]; then
-  echo "Model health check connection-failure case returned HTTP $failure_status." >&2
-  exit 1
-fi
-python3 - "$tmp_dir/failure.json" unavailable <<'PY'
-import json
-from pathlib import Path
-import sys
-
-payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert payload.get("status") == sys.argv[2], payload
-assert isinstance(payload.get("message"), str) and payload["message"].strip(), payload
-assert isinstance(payload.get("duration_ms"), int) and payload["duration_ms"] >= 0, payload
-print(f'Model health check connection failure: status={payload["status"]}, duration_ms={payload["duration_ms"]}')
-PY
+check_configured_model success healthy '模型已在服务商模型列表中，可访问。'
+check_configured_model slow degraded '模型可用，但服务商响应较慢。'
+check_configured_model rejected unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
+check_configured_model disconnect unavailable '无法检查服务商模型列表，请检查 API 地址、认证或网络。'
 
 before_unconfigured="$(wc -l < "$tmp_dir/provider-requests.jsonl")"
 unconfigured_status="$(post_model_health_check smoke-unconfigured "$tmp_dir/unconfigured.json")"
 if [[ "$unconfigured_status" != "200" ]]; then
-	echo "Unconfigured model returned HTTP $unconfigured_status; expected a health-check result." >&2
+  echo "Unconfigured model returned HTTP $unconfigured_status; expected a health-check result." >&2
   exit 1
 fi
 python3 - "$tmp_dir/unconfigured.json" <<'PY'
@@ -234,8 +254,9 @@ import sys
 
 payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert payload.get("status") == "unconfigured", payload
-assert "未找到已配置模型" in payload.get("message", ""), payload
-print("Unconfigured model: actionable Chinese status returned without contacting an upstream.")
+assert payload.get("message") == "未找到已配置模型，请检查模型别名并刷新模型列表。", payload
+assert "duration_ms" not in payload, payload
+print("Unconfigured model returned actionable Chinese guidance and omitted the check duration.")
 PY
 after_unconfigured="$(wc -l < "$tmp_dir/provider-requests.jsonl")"
 if [[ "$before_unconfigured" != "$after_unconfigured" ]]; then
@@ -305,9 +326,38 @@ with sync_playwright() as playwright:
     check_button = page.locator("#model-health-check-button")
     badge = page.locator("#model-health-check-result-badge")
     status = page.locator("#model-health-check-status")
+    result = page.locator("#model-health-check-result")
+    result_duration = page.locator("#model-health-check-result-duration")
     result_message = page.locator("#model-health-check-result-message")
 
-    def run_check(model, expected_status, expected_badge, expected_http):
+    outcomes = {
+        "healthy": {
+            "badge": "连通正常",
+            "api_message": "模型已在服务商模型列表中，可访问。",
+            "message": "服务商模型列表中发现此模型。轻量检查未调用聊天生成，完整生成情况仍需以实际请求为准。",
+            "status": "检查完成。",
+        },
+        "degraded": {
+            "badge": "响应较慢",
+            "api_message": "模型可用，但服务商响应较慢。",
+            "message": "服务商模型列表中发现此模型，但上游响应较慢。轻量检查未调用聊天生成；若问题持续，请检查服务商端点或稍后重试。",
+            "status": "检查完成。",
+        },
+        "unavailable": {
+            "badge": "暂不可用",
+            "api_message": "无法检查服务商模型列表，请检查 API 地址、认证或网络。",
+            "message": "上游暂未确认该模型可用，可能是服务商端点不可达、模型未发布或配置不匹配。请核对模型配置，或稍后重试。",
+            "status": "检查未通过，请查看下方建议。",
+        },
+        "unconfigured": {
+            "badge": "尚未配置",
+            "api_message": "未找到已配置模型，请检查模型别名并刷新模型列表。",
+            "message": "未找到已配置模型。请确认模型别名已启用，并刷新模型列表后重试。",
+            "status": "模型尚未配置，请查看下方建议。",
+        },
+    }
+
+    def run_check(model, expected_status):
         model_select.select_option(model)
         with page.expect_response(
             lambda response: response.url.endswith("/dashboard/api/model-health-check")
@@ -318,31 +368,62 @@ with sync_playwright() as playwright:
         response = response_info.value
         response_body = response.text()
         api_responses.append(response_body)
-        assert response.status == expected_http, (response.status, response_body)
-        if expected_http == 200:
-            payload = json.loads(response_body)
-            assert payload.get("status") == expected_status, payload
+        assert response.status == 200, (response.status, response_body)
+        payload = json.loads(response_body)
+        actual_status = payload.get("status")
+        if expected_status == "healthy":
+            assert actual_status in {"healthy", "degraded"}, payload
+        else:
+            assert actual_status == expected_status, payload
+        expected = outcomes[actual_status]
+        assert payload.get("message") == expected["api_message"], payload
+        if actual_status in {"healthy", "degraded"}:
+            assert type(payload.get("duration_ms")) is int and payload["duration_ms"] >= 0, payload
+            assert (actual_status == "degraded") == (payload["duration_ms"] >= 1000), payload
         page.wait_for_function(
             "expected => document.querySelector('#model-health-check-result-badge').textContent === expected",
-            arg=expected_badge,
+            arg=expected["badge"],
             timeout=30000,
         )
+        assert result.is_visible(), "Model health check result is hidden"
+        assert status.inner_text() == expected["status"], status.inner_text()
+        assert result_message.inner_text() == expected["message"], result_message.inner_text()
+        if actual_status == "unconfigured":
+            assert "duration_ms" not in payload, payload
+            assert result_duration.inner_text() == "未执行", result_duration.inner_text()
+        else:
+            assert type(payload.get("duration_ms")) is int and payload["duration_ms"] >= 0, payload
+            assert result_duration.inner_text() == f'{payload["duration_ms"]} 毫秒', result_duration.inner_text()
         page_texts.append(page.locator("body").inner_text())
-        return response_body
 
     set_fixture_state("success")
-    run_check("smoke-model", "healthy", "连通正常", 200)
-    assert "检查完成" in status.inner_text(), status.inner_text()
+    run_check("smoke-model", "healthy")
+
+    set_fixture_state("slow")
+    run_check("smoke-model", "degraded")
+
+    set_fixture_state("rejected")
+    run_check("smoke-model", "unavailable")
 
     set_fixture_state("disconnect")
-    run_check("smoke-model", "unavailable", "暂不可用", 200)
-    assert "检查未通过" in status.inner_text(), status.inner_text()
+    run_check("smoke-model", "unavailable")
 
     before_unconfigured = len(Path(requests_path).read_text(encoding="utf-8").splitlines())
-    run_check("smoke-unconfigured", "unconfigured", "尚未配置", 200)
-    assert "未找到已配置模型" in result_message.inner_text(), result_message.inner_text()
+    run_check("smoke-unconfigured", "unconfigured")
     after_unconfigured = len(Path(requests_path).read_text(encoding="utf-8").splitlines())
     assert before_unconfigured == after_unconfigured, (before_unconfigured, after_unconfigured)
+
+    page.route("**/v1/models", lambda route: route.fulfill(
+        status=200, content_type="application/json", body="{invalid-json",
+    ))
+    page.locator("#refresh-models").click()
+    page.wait_for_function(
+        "document.querySelector('#model-health-check-status').textContent === '模型列表加载失败。请检查网关连接后刷新页面重试。'",
+        timeout=30000,
+    )
+    assert model_select.inner_text() == "模型列表加载失败", model_select.inner_text()
+    assert model_select.is_disabled() and check_button.is_disabled(), "Failed model loading left health check controls enabled"
+    assert result.is_hidden(), "Failed model loading retained an old health check result"
     page_texts.append(page.locator("body").inner_text())
     browser.close()
 
@@ -355,15 +436,15 @@ check_requests = [
     request for request in browser_requests
     if request["url"].endswith("/dashboard/api/model-health-check")
 ]
-assert len(check_requests) == 3, check_requests
+assert len(check_requests) == 5, check_requests
 assert [json.loads(request["post_data"]).get("model") for request in check_requests] == [
-    "smoke-model", "smoke-model", "smoke-unconfigured"
+    "smoke-model", "smoke-model", "smoke-model", "smoke-model", "smoke-unconfigured"
 ], check_requests
-print("Dashboard browser flow passed: healthy, unavailable, and unconfigured outcomes; no console/page/HTTP errors or credential leaks.")
+print("Dashboard browser flow passed for success, slow response, HTTP rejection, disconnect, unconfigured models, and model-list loading failure.")
 PY
 
 MODEL_HEALTH_SMOKE_API_KEY="$smoke_api_key" python3 - \
-  "$tmp_dir/success.json" "$tmp_dir/failure.json" "$tmp_dir/unconfigured.json" \
+  "$tmp_dir/success.json" "$tmp_dir/slow.json" "$tmp_dir/rejected.json" "$tmp_dir/disconnect.json" "$tmp_dir/unconfigured.json" \
   "$tmp_dir/index.html" "$tmp_dir/dashboard.js" "$tmp_dir/provider.log" \
   "$tmp_dir/gateway.log" "$tmp_dir/provider-requests.jsonl" <<'PY'
 import json
@@ -379,15 +460,15 @@ for path in paths:
         assert secret not in content, f"A response, page, script, or log leaked the smoke API key ({path.name})"
 
 requests = [json.loads(line) for line in paths[-1].read_text(encoding="utf-8").splitlines()]
-assert len(requests) == 4, requests
+assert len(requests) == 8, requests
 assert all(request["method"] == "GET" and request["path"] == "/v1/models" for request in requests), requests
 assert all(request["auth_matches"] for request in requests), requests
-assert [request["mode"] for request in requests] == ["success", "disconnect", "success", "disconnect"], requests
-assert requests[0]["advertised_models"] == ["smoke-upstream-model"], requests
-assert requests[1]["advertised_models"] == [], requests
-assert requests[2]["advertised_models"] == ["smoke-upstream-model"], requests
-assert requests[3]["advertised_models"] == [], requests
-print("Local fixture observed four authenticated GET /v1/models checks; both unconfigured checks made none.")
+assert [request["mode"] for request in requests] == ["success", "slow", "rejected", "disconnect"] * 2, requests
+assert [request["advertised_models"] for request in requests] == [
+    ["smoke-upstream-model"], ["smoke-upstream-model"], [], [],
+    ["smoke-upstream-model"], ["smoke-upstream-model"], [], [],
+], requests
+print("Local fixture observed eight authenticated GET /v1/models checks and skipped both unconfigured models.")
 PY
 
 echo "Model-health-check smoke passed using only the local fixture and no external credentials."

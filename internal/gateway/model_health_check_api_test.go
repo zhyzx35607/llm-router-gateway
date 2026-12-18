@@ -54,7 +54,7 @@ func TestModelHealthCheckAPIChecksOnlySelectedModelAndProvider(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 	if result.Model != "chosen" || result.Provider != "selected" || result.UpstreamModel != "selected-upstream-model" ||
-		result.Status != "healthy" || result.Message != "模型已在服务商模型列表中，可访问。" || result.DurationMS < 0 {
+		result.Status != "healthy" || result.Message != "模型已在服务商模型列表中，可访问。" || result.DurationMS == nil || *result.DurationMS < 0 {
 		t.Fatalf("result = %+v", result)
 	}
 	if selectedRequests.Load() != 1 || otherRequests.Load() != 0 {
@@ -91,6 +91,9 @@ func TestModelHealthCheckAPIMissingModelAndUpstreamFailureAreSafe(t *testing.T) 
 	if missingResponse.Code != http.StatusOK || missing.Status != "unavailable" || missing.Message != "服务商模型列表中未发现该模型。" {
 		t.Fatalf("missing-model response = %d, %+v", missingResponse.Code, missing)
 	}
+	if missing.DurationMS == nil || *missing.DurationMS < 0 {
+		t.Fatalf("missing-model response has no valid duration: %s", missingResponse.Body.String())
+	}
 
 	mode.Store(1)
 	failureResponse := performModelHealthCheck(t, handler, http.MethodPost, `{"model":"configured"}`)
@@ -100,6 +103,9 @@ func TestModelHealthCheckAPIMissingModelAndUpstreamFailureAreSafe(t *testing.T) 
 	}
 	if failureResponse.Code != http.StatusOK || failure.Status != "unavailable" || failure.Message != "无法检查服务商模型列表，请检查 API 地址、认证或网络。" {
 		t.Fatalf("upstream-failure response = %d, %+v", failureResponse.Code, failure)
+	}
+	if failure.DurationMS == nil || *failure.DurationMS < 0 {
+		t.Fatalf("upstream-failure response has no valid duration: %s", failureResponse.Body.String())
 	}
 	if strings.Contains(failureResponse.Body.String(), apiKey) || strings.Contains(failureResponse.Body.String(), "upstream private failure") {
 		t.Fatalf("upstream-failure response leaked sensitive data: %s", failureResponse.Body.String())
@@ -126,6 +132,13 @@ func TestModelHealthCheckAPIReportsUnknownAndRejectsInvalidRequests(t *testing.T
 	}
 	if unknownResponse.Code != http.StatusOK || unknown.Status != "unconfigured" || unknown.Message != "未找到已配置模型，请检查模型别名并刷新模型列表。" {
 		t.Fatalf("unknown-model response = %d, %+v", unknownResponse.Code, unknown)
+	}
+	var unknownPayload map[string]json.RawMessage
+	if err := json.Unmarshal(unknownResponse.Body.Bytes(), &unknownPayload); err != nil {
+		t.Fatalf("decode unknown-model payload: %v", err)
+	}
+	if _, exists := unknownPayload["duration_ms"]; exists {
+		t.Fatalf("unknown-model response includes a duration: %s", unknownResponse.Body.String())
 	}
 
 	for _, test := range []struct {
@@ -154,6 +167,21 @@ func TestModelHealthCheckAPIReportsUnknownAndRejectsInvalidRequests(t *testing.T
 	}
 	if got := upstreamRequests.Load(); got != 0 {
 		t.Fatalf("rejected requests reached upstream %d times", got)
+	}
+}
+
+func TestModelHealthCheckResultPreservesZeroDuration(t *testing.T) {
+	durationMS := int64(0)
+	payload, err := json.Marshal(modelHealthCheckResult{DurationMS: &durationMS})
+	if err != nil {
+		t.Fatalf("encode result: %v", err)
+	}
+	var result modelHealthCheckResult
+	if err := json.Unmarshal(payload, &result); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	if result.DurationMS == nil || *result.DurationMS != 0 {
+		t.Fatalf("zero duration was not preserved: %s", payload)
 	}
 }
 

@@ -72,13 +72,13 @@ bash scripts/smoke_provider_connectivity.sh
 
 ### 控制台模型连通性检查
 
-启动网关并打开主仪表盘，在右侧“可用模型”区域选择已配置的模型别名，然后点击“检查连通性”。页面会通过 `POST /dashboard/api/model-health-check` 请求网关检查所选模型；结果显示连通状态、检查耗时和中文建议。未配置或无法唯一匹配的模型会提示检查模型别名和配置，不会联系上游。
+启动网关并打开主仪表盘，在右侧“可用模型”区域选择已配置的模型别名，然后点击“检查连通性”。页面会通过 `POST /dashboard/api/model-health-check` 请求网关检查所选模型，结果显示目录检查状态、检查耗时和中文建议。未配置或无法唯一匹配的模型会直接提示检查模型别名和配置。未配置模型的耗时显示“未执行”。
 
-检查只会由网关向该模型所属服务商的 `base_url` 下 `/models` 发送一次 `GET` 请求，并确认上游返回的模型列表中是否包含对应模型 ID；不会发送聊天提示词或调用模型生成。服务商可能按自己的策略对模型目录请求计费。检查成功不代表聊天生成权限、额度或推理服务一定可用；需要验证完整对话流程时，请使用上方“连接自检”中的真实聊天试测。
+检查只会由网关向该模型所属服务商的 `base_url` 下 `/models` 发送一次 `GET` 请求，并确认上游返回的模型列表中是否包含对应模型 ID；不会发送聊天提示词或调用模型生成。单次上游请求超时为 5 秒，模型存在且响应耗时达到 1 秒时显示“响应较慢”。服务商可能按自己的策略对模型目录请求计费。检查成功不代表聊天生成权限、额度或推理服务一定可用；需要验证完整对话流程时，请使用上方“连接自检”中的真实聊天试测。
 
 服务商 API Key 仅由网关用于服务端上游认证，不会发送到浏览器，也不会出现在检查响应或页面提示中。上游连接失败、认证失败或模型未列出时，控制台只显示通用中文排查建议，不呈现上游原始错误内容。
 
-可用本地模拟上游验证成功、断连及未配置模型的 API 和控制台页面反馈。需要 Go 1.22 或更新版本、Python 3、`curl`、Python Playwright 及已安装的 Chromium 浏览器；无需真实凭据或外网服务：
+可用本地模拟上游验证成功、慢响应、上游拒绝访问、断连及未配置模型的 API 和控制台页面反馈。需要 Go 1.22 或更新版本、Python 3、`curl`、Python Playwright 及已安装的 Chromium 浏览器；无需真实凭据或外网服务：
 
 ```sh
 bash scripts/smoke_model_health_check.sh
@@ -1564,6 +1564,7 @@ bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
 python3 scripts/smoke_model_health_summary.py
 bash scripts/smoke_model_health_view.sh
+bash scripts/smoke_model_health_check.sh
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh
