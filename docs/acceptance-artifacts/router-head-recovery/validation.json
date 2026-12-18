@@ -1,0 +1,61 @@
+{
+  "status": "passed",
+  "head_sha": "82918c44ce43969085c6629657edb6f70746441e",
+  "exit_status": 0,
+  "failed_flow": null,
+  "flows": [
+    {
+      "name": "console-chat",
+      "status": "passed",
+      "check_count": 50,
+      "evidence": [
+        "partial-stream.png",
+        "completed-stream.png",
+        "upstream-rejection.png",
+        "manual-retry-in-progress.png",
+        "manual-retry-completed.png",
+        "interrupted-stream.png",
+        "final-page.png",
+        "browser-events.json",
+        "upstream-requests.json"
+      ]
+    },
+    {
+      "name": "connection-check",
+      "status": "passed",
+      "check_count": 31,
+      "evidence": [
+        "connection-check.png",
+        "browser-requests.json",
+        "upstream-requests.json"
+      ]
+    },
+    {
+      "name": "console-chat-curl",
+      "status": "passed",
+      "check_count": 20,
+      "evidence": [
+        "failed-chat.png",
+        "failed-chat-curl.png",
+        "failed-chat-curl.sh"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "console-chat validation and evidence",
+      "passed": true,
+      "detail": "status=passed; assertions=50; evidence=9/9"
+    },
+    {
+      "name": "connection-check validation and evidence",
+      "passed": true,
+      "detail": "status=passed; assertions=31; evidence=3/3"
+    },
+    {
+      "name": "console-chat-curl validation and evidence",
+      "passed": true,
+      "detail": "status=passed; assertions=20; evidence=3/3"
+    }
+  ]
+}

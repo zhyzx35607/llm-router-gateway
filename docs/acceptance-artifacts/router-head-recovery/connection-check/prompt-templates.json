@@ -1,0 +1,42 @@
+{
+  "templates": [
+    {
+      "id": "c6e019f443499d60b9ad95278d0ccda6",
+      "name": "Audience-aware rewrite",
+      "description": "Adapt source material to a specific audience and tone.",
+      "prompt": "Rewrite the source text for {{audience}} in a {{tone}} tone. Keep the important facts, use clear language, and return only the rewritten text.\n\nSource text:\n{{source_text}}",
+      "fields": [
+        "audience",
+        "tone",
+        "source_text"
+      ],
+      "created_at": "2026-12-18T19:21:36.52768532Z",
+      "updated_at": "2026-12-18T19:21:36.52768532Z"
+    },
+    {
+      "id": "9dc1a0ae97eb0bf76c5177fe7683748a",
+      "name": "Meeting notes to action plan",
+      "description": "Turn rough meeting notes into decisions and assigned next steps.",
+      "prompt": "Organize these meeting notes for {{team}}. Summarize the decisions, then list each action with an owner and due date when available. Mark missing details as unspecified.\n\nMeeting notes:\n{{meeting_notes}}",
+      "fields": [
+        "team",
+        "meeting_notes"
+      ],
+      "created_at": "2026-12-18T19:21:36.52768532Z",
+      "updated_at": "2026-12-18T19:21:36.52768532Z"
+    },
+    {
+      "id": "820c6805b8c2ff1f6c61bfe173f91035",
+      "name": "Source-grounded summary",
+      "description": "Summarize source material for a reader with a defined goal.",
+      "prompt": "Summarize the source for {{reader}} who needs to {{goal}}. Use only claims supported by the text. Include the main points and any material caveats.\n\nSource text:\n{{source_text}}",
+      "fields": [
+        "reader",
+        "goal",
+        "source_text"
+      ],
+      "created_at": "2026-12-18T19:21:36.52768532Z",
+      "updated_at": "2026-12-18T19:21:36.52768532Z"
+    }
+  ]
+}

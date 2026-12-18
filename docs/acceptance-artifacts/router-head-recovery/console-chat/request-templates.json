@@ -1,0 +1,22 @@
+{
+  "templates": [
+    {
+      "id": "62459be6c154dff560fce30b14e3b84a",
+      "name": "简短对话",
+      "description": "适用于单轮对话的简洁请求。",
+      "request": {
+        "max_tokens": 256,
+        "messages": [
+          {
+            "content": "请用一段简洁的话回答。",
+            "role": "user"
+          }
+        ],
+        "model": "console-chat-success",
+        "temperature": 0.3
+      },
+      "created_at": "2026-12-18T19:21:23.986644162Z",
+      "updated_at": "2026-12-18T19:21:23.986644162Z"
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-unauthorized",
+    "status": 401,
+    "auth_present": true,
+    "auth_matches": false
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-rate-limited",
+    "status": 429,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-healthy",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-fallback",
+    "status": 503,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-healthy",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-unauthorized",
+    "status": 401,
+    "auth_present": true,
+    "auth_matches": false
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-rate-limited",
+    "status": 429,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-timeout",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-healthy",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-fallback",
+    "status": 503,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-healthy",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-healthy",
+    "status": 200,
+    "auth_present": true,
+    "auth_matches": true
+  }
+]

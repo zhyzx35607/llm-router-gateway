@@ -1,0 +1,314 @@
+[
+  {
+    "method": "GET",
+    "path": "/"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard.css"
+  },
+  {
+    "method": "GET",
+    "path": "/model-compare.css"
+  },
+  {
+    "method": "GET",
+    "path": "/provider-latency.css"
+  },
+  {
+    "method": "GET",
+    "path": "/usage-trends.css"
+  },
+  {
+    "method": "GET",
+    "path": "/project-usage.css"
+  },
+  {
+    "method": "GET",
+    "path": "/route-usage-summary.css"
+  },
+  {
+    "method": "GET",
+    "path": "/curl-import.js"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard.js"
+  },
+  {
+    "method": "GET",
+    "path": "/request-templates.js"
+  },
+  {
+    "method": "GET",
+    "path": "/model-compare.js"
+  },
+  {
+    "method": "GET",
+    "path": "/provider-latency.js"
+  },
+  {
+    "method": "GET",
+    "path": "/usage-trends.js"
+  },
+  {
+    "method": "GET",
+    "path": "/project-usage.js"
+  },
+  {
+    "method": "GET",
+    "path": "/route-usage-summary.js"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-presets/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-compare/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-compare/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-favorites"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-aliases"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/prompt-templates"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/prompt-batches"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/chats"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/route-preview"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-presets"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-health-summary"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-costs"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-costs"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-costs/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/route-preview"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/key-usage/keys"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/key-usage"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/provider-health"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/request-templates"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-compare/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/provider-latency/models"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-trends"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/project-usage"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/route-usage-summary"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/model-fallbacks"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/models"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/api/usage-insights"
+  },
+  {
+    "method": "GET",
+    "path": "/api/requests"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions"
+  }
+]

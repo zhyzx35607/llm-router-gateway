@@ -1,0 +1,106 @@
+{
+  "status": "passed",
+  "gateway_url": "http://127.0.0.1:38111",
+  "checks": [
+    {
+      "name": "local gateway build succeeds",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "browser sends one exact streaming request",
+      "passed": true,
+      "detail": "[{\"model\": \"console-chat-curl-smoke\", \"messages\": [{\"role\": \"user\", \"content\": \"请原样回显：中文；单引号 '；双引号 \\\"；反斜杠 \\\\；${value}；反引号 `；& 与 <标签>。\\n下一行继续复现。\"}], \"stream\": true}]"
+    },
+    {
+      "name": "fixture rejects the browser request with HTTP 503",
+      "passed": true,
+      "detail": "[{\"path\": \"/v1/chat/completions\", \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请原样回显：中文；单引号 '；双引号 \\\"；反斜杠 \\\\；${value}；反引号 `；& 与 <标签>。\\n下一行继续复现。\"}], \"model\": \"fixture-console-chat-curl\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"auth_matches_expected\": true, \"status\": 503}]"
+    },
+    {
+      "name": "gateway authenticates the fixture request without exposing its key",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "browser observes the failed chat response",
+      "passed": true,
+      "detail": "[503]"
+    },
+    {
+      "name": "failed-state cURL command is copied to the browser clipboard",
+      "passed": true,
+      "detail": "clipboard contains a cURL command for the gateway chat endpoint"
+    },
+    {
+      "name": "opening cURL does not retry the failed chat",
+      "passed": true,
+      "detail": "[503]"
+    },
+    {
+      "name": "cURL generation does not call the provider",
+      "passed": true,
+      "detail": "provider requests: 1"
+    },
+    {
+      "name": "cURL command targets only this gateway chat endpoint",
+      "passed": true,
+      "detail": "command URL validated"
+    },
+    {
+      "name": "cURL command keeps streaming enabled and uses a client-key placeholder",
+      "passed": true,
+      "detail": "stream flag and environment placeholder validated"
+    },
+    {
+      "name": "generated command does not embed synthetic credentials",
+      "passed": true,
+      "detail": "no synthetic credentials in cURL text"
+    },
+    {
+      "name": "copied command preserves the original Unicode and shell-special message",
+      "passed": true,
+      "detail": "{\"model\": \"console-chat-curl-smoke\", \"messages\": [{\"role\": \"user\", \"content\": \"请原样回显：中文；单引号 '；双引号 \\\"；反斜杠 \\\\；${value}；反引号 `；& 与 <标签>。\\n下一行继续复现。\"}], \"stream\": true}"
+    },
+    {
+      "name": "copied cURL executes successfully",
+      "passed": true,
+      "detail": "exit 0; stderr="
+    },
+    {
+      "name": "cURL output does not expose synthetic credentials",
+      "passed": true,
+      "detail": "no synthetic credentials in cURL output"
+    },
+    {
+      "name": "cURL execution sends exactly one matching upstream request",
+      "passed": true,
+      "detail": "[{\"path\": \"/v1/chat/completions\", \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请原样回显：中文；单引号 '；双引号 \\\"；反斜杠 \\\\；${value}；反引号 `；& 与 <标签>。\\n下一行继续复现。\"}], \"model\": \"fixture-console-chat-curl\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"auth_matches_expected\": true, \"status\": 503}, {\"path\": \"/v1/chat/completions\", \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请原样回显：中文；单引号 '；双引号 \\\"；反斜杠 \\\\；${value}；反引号 `；& 与 <标签>。\\n下一行继续复现。\"}], \"model\": \"fixture-console-chat-curl\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"auth_matches_expected\": true, \"status\": 200}]"
+    },
+    {
+      "name": "both upstream requests preserve the exact message and authentication boundary",
+      "passed": true,
+      "detail": "message and upstream auth validated"
+    },
+    {
+      "name": "cURL output contains a complete SSE response",
+      "passed": true,
+      "detail": "final SSE event is [DONE]"
+    },
+    {
+      "name": "cURL response echoes the exact Unicode and quoted message",
+      "passed": true,
+      "detail": "response message matches the original prompt"
+    },
+    {
+      "name": "browser and executed cURL produce only the expected chat calls",
+      "passed": true,
+      "detail": "browser chat responses=[503]"
+    },
+    {
+      "name": "browser reports no unexpected runtime errors",
+      "passed": true,
+      "detail": "[]"
+    }
+  ]
+}

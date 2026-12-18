@@ -1,0 +1,22 @@
+{
+  "templates": [
+    {
+      "id": "8dd15486c1cf9d584dda984b696b4c25",
+      "name": "简短对话",
+      "description": "适用于单轮对话的简洁请求。",
+      "request": {
+        "max_tokens": 256,
+        "messages": [
+          {
+            "content": "请用一段简洁的话回答。",
+            "role": "user"
+          }
+        ],
+        "model": "connection-check-unauthorized",
+        "temperature": 0.3
+      },
+      "created_at": "2026-12-18T19:21:36.528026219Z",
+      "updated_at": "2026-12-18T19:21:36.528026219Z"
+    }
+  ]
+}

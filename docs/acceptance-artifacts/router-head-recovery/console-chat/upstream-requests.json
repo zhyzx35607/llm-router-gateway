@@ -1,0 +1,66 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-streaming",
+    "messages": [
+      {
+        "role": "user",
+        "content": "[redacted]"
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "number": 1,
+    "model_attempt": 1,
+    "response_status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-rejected",
+    "messages": [
+      {
+        "role": "user",
+        "content": "[redacted]"
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "number": 2,
+    "model_attempt": 1,
+    "response_status": 503
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-rejected",
+    "messages": [
+      {
+        "role": "user",
+        "content": "[redacted]"
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "number": 3,
+    "model_attempt": 2,
+    "response_status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "model": "fixture-chat-disconnect",
+    "messages": [
+      {
+        "role": "user",
+        "content": "[redacted]"
+      }
+    ],
+    "stream": true,
+    "upstream_auth_matches_expected": true,
+    "number": 4,
+    "model_attempt": 1,
+    "response_status": 200
+  }
+]
