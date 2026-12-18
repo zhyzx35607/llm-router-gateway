@@ -4006,7 +4006,7 @@ function renderRequestRedactedCurl(request) {
   section.append(element('p', 'request-detail-redacted-curl-note', '展开详情会读取已留存的请求元数据；模板仅提取模型别名和明确记录的 stream 参数，不包含历史消息、凭据、Cookie 或查询串密钥，也不会恢复其他未记录字段，因此不是完整重放。请将 <REPLACE_WITH_MESSAGE> 替换为 JSON 字符串转义后的消息内容（不含外层双引号），按需补齐其他字段，并在运行前设置 GATEWAY_API_KEY 环境变量；命令使用带引号的 JSON here-doc，单引号可直接输入。分享前请检查命令中没有真实凭据或敏感内容。'));
   const command = element('textarea');
   command.id = 'request-detail-redacted-curl';
-  command.rows = 5;
+  command.rows = Math.max(5, state.command.split('\n').length);
   command.readOnly = true;
   command.spellcheck = false;
   command.value = state.command;

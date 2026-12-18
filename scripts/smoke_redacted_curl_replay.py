@@ -30,7 +30,7 @@ ORIGINAL_MARKER = "REDACTED_CURL_REPLAY_ORIGINAL_MESSAGE_MARKER"
 EXECUTION_MESSAGE = "redacted cURL replay's message\nreached the controlled upstream"
 COOKIE_MARKER = "REDACTED_CURL_REPLAY_COOKIE_MARKER"
 QUERY_MARKER = "REDACTED_CURL_REPLAY_QUERY_MARKER"
-RETAINED_FILES = {"validation.json", "redacted-curl-panel.png"}
+RETAINED_FILES = {"validation.json", "redacted-curl-detail.png"}
 
 
 class SmokeFailure(RuntimeError):
@@ -311,6 +311,25 @@ def run_browser(
                   "request-ID link opened the matching expanded history detail")
         add_check(context["validation"], "template_has_placeholder", command.count("<REPLACE_WITH_MESSAGE>") == 1,
                   "template contains one replaceable message placeholder")
+        template_layout = command_field.evaluate(
+            "element => ({rows: element.rows, lineCount: element.value.split('\\n').length, "
+            "clientHeight: element.clientHeight, scrollHeight: element.scrollHeight})"
+        )
+        add_check(context["validation"], "template_fully_visible_in_browser",
+                  template_layout["rows"] == template_layout["lineCount"]
+                  and template_layout["scrollHeight"] <= template_layout["clientHeight"],
+                  "browser textarea shows every generated cURL line without scrolling")
+        note = page.locator(".request-detail-redacted-curl-note")
+        note_layout = note.evaluate(
+            "element => ({textAlign: getComputedStyle(element).textAlign, clientWidth: element.clientWidth, "
+            "scrollWidth: element.scrollWidth, clientHeight: element.clientHeight, scrollHeight: element.scrollHeight})"
+        )
+        add_check(context["validation"], "chinese_instructions_fully_visible_in_browser",
+                  note_layout["textAlign"] == "left"
+                  and note_layout["clientWidth"] > 0
+                  and note_layout["scrollWidth"] <= note_layout["clientWidth"]
+                  and note_layout["scrollHeight"] <= note_layout["clientHeight"],
+                  "Chinese redaction and replay instructions wrap visibly without clipping")
         add_check(context["validation"], "template_excludes_original_message", ORIGINAL_MARKER not in command,
                   "copied template excludes the original failed message")
         add_check(context["validation"], "template_excludes_credentials",
@@ -361,10 +380,17 @@ def run_browser(
 
         panel = page.locator(".request-detail-redacted-curl-panel")
         panel.screenshot(
-            path=str(context["artifact_dir"] / "redacted-curl-panel.png"),
+            path=str(context["artifact_dir"] / "redacted-curl-detail.png"),
             animations="disabled",
             timeout=30000,
         )
+        context["validation"]["browser_evidence"] = {
+            "engine": "Playwright Chromium",
+            "headless": True,
+            "viewport": {"width": 1440, "height": 1000},
+            "screenshot": "redacted-curl-detail.png",
+            "screenshot_target": "expanded failed-request detail cURL panel",
+        }
 
         execute_command = copied_command.replace("<REPLACE_WITH_MESSAGE>", json.dumps(EXECUTION_MESSAGE)[1:-1])
         add_check(context["validation"], "placeholder_replaced_for_execution",
