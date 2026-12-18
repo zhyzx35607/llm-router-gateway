@@ -30,7 +30,15 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 “真实聊天试聊”会发送聊天请求并消耗令牌。如果使用连接真实模型服务的配置，服务商可能会据此收费；演示页不需要填写服务商 API 密钥。
 
-要自动验证控制台试聊的流式回答与错误反馈，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
+上游返回 HTTP 拒绝时，页面会保留本轮问题并显示错误；流中断时会保留问题和已收到的部分回答，并标记本轮未完成。手动重试会使用当前选中的模型和原问题发起一条新请求，不会续传或恢复上一次请求；连接真实模型服务时，重试也可能消耗令牌并产生费用。
+
+单独验证控制台手动重试：
+
+```sh
+bash scripts/smoke_console_chat_retry.sh
+```
+
+要自动验证控制台试聊的流式回答、上游错误反馈和手动重试，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
 
 ```sh
 bash scripts/smoke_console_chat.sh

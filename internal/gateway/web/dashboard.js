@@ -188,6 +188,7 @@ const connectionCheckRetryButton = document.querySelector('#connection-check-ret
 const connectionCheckResult = document.querySelector('#connection-check-result');
 const connectionCheckPrompt = document.querySelector('#connection-check-prompt');
 const connectionCheckResponse = document.querySelector('#connection-check-response');
+const connectionCheckIncomplete = document.querySelector('#connection-check-incomplete');
 const connectionCheckError = document.querySelector('#connection-check-error');
 const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
 const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
@@ -2375,6 +2376,7 @@ function resetConnectionCheckResult() {
   connectionCheckRetryButton.hidden = true;
   connectionCheckPrompt.textContent = '';
   connectionCheckResponse.textContent = '';
+  connectionCheckIncomplete.hidden = true;
   connectionCheckError.hidden = true;
   connectionCheckError.textContent = '';
   connectionCheckRouteDetails.hidden = true;
@@ -2462,13 +2464,13 @@ async function runConnectionCheck() {
   resetConnectionCheckResult();
   connectionCheckPrompt.textContent = message;
   connectionCheckResult.hidden = false;
-  connectionCheckRetryButton.hidden = false;
   setConnectionCheckStatus('正在等待模型响应…');
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
   let receivedDone = false;
   let receivedText = false;
   let responseReceived = false;
+  let failed = false;
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
@@ -2487,6 +2489,7 @@ async function runConnectionCheck() {
     responseReceived = true;
     renderTrialRouteDetails(result);
     if (!result.ok) {
+      failed = true;
       setConnectionCheckStatus(connectionCheckChatFailure(result.status), true);
       connectionCheckError.textContent = connectionCheckChatFailure(result.status);
       connectionCheckError.hidden = false;
@@ -2530,12 +2533,14 @@ async function runConnectionCheck() {
     if (receivedDone) {
       setConnectionCheckStatus(receivedText ? '回答完成。' : '回答完成，模型未返回文本内容。');
     } else {
+      failed = true;
       const errorMessage = '流式响应结束但未收到 [DONE]，回答可能不完整。';
       setConnectionCheckStatus(errorMessage, true);
       connectionCheckError.textContent = errorMessage;
       connectionCheckError.hidden = false;
     }
   } catch (error) {
+    failed = true;
     const errorMessage = connectionCheckStreamFailure(error, controller, responseReceived, receivedText);
     setConnectionCheckStatus(errorMessage, true);
     connectionCheckError.textContent = errorMessage;
@@ -2543,6 +2548,8 @@ async function runConnectionCheck() {
   } finally {
     window.clearTimeout(timeoutID);
     connectionCheckBusy = false;
+    connectionCheckIncomplete.hidden = !failed;
+    connectionCheckRetryButton.hidden = !failed;
     updateConnectionCheckControls();
   }
 }

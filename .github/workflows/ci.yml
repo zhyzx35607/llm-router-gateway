@@ -140,6 +140,8 @@ jobs:
           test -s "$CONSOLE_CHAT_ARTIFACT_DIR/partial-stream.png"
           test -s "$CONSOLE_CHAT_ARTIFACT_DIR/completed-stream.png"
           test -s "$CONSOLE_CHAT_ARTIFACT_DIR/upstream-rejection.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-in-progress.png"
+          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-completed.png"
           test -s "$CONSOLE_CHAT_ARTIFACT_DIR/interrupted-stream.png"
           test -s "$CONSOLE_CHAT_ARTIFACT_DIR/validation.json"
       - uses: actions/upload-artifact@v4
