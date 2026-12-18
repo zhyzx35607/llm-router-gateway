@@ -56,7 +56,11 @@ go run ./cmd/llm-router endpoint-check --config examples/openai.yaml --provider 
 
 每个目标固定 5 秒超时；任一目标检查失败时，CLI 以非零状态退出。重新运行 CLI 会重新读取 YAML 配置和当前环境变量。
 
-仪表盘的“路由目标检查”面板（`/#endpoint-check`）也可检查单个或全部目标，查看检查结果和耗时。修改 YAML 或凭据环境变量后，需使用更新后的环境重启网关，再点击“重新检查”；网络恢复后可直接重新检查。检查通过向各目标发送轻量的 `GET /models` 请求，不运行模型推理、不消耗模型令牌；网络连接失败和配置问题会分别报告。此项检查不同于下方“连接自检”中的聊天测试，后者会调用真实模型。
+启动网关后，可从主仪表盘顶部的“路由目标检查”入口，或直接打开 `/#endpoint-check`，选择全部目标或单个已配置服务商，再点击“检查连通性”。页面调用 `POST /dashboard/api/endpoint-check`；省略 `provider` 时检查全部目标，指定 `provider` 时只检查对应目标。检查会向各服务商配置的 `base_url` 下的 `/models` 发送 `GET` 请求，验证端点是否可访问及其接口是否接受请求，不会运行模型推理或提交真实对话请求。
+
+每个目标独立设置 5 秒请求超时；检查全部目标时并行探测。结果卡片显示状态、HTTP 状态码（无响应时显示“未收到响应”）、耗时和提示信息。网络故障或超时显示“暂时不可达”，无效地址、认证失败、接口不存在等配置或访问问题会显示“配置错误”，可按提示检查网络、`base_url`、API Key 和权限。若未配置可检查的服务商，面板会提示“没有发现可检查的已配置服务商”且无法开始检查。修改 YAML 或凭据环境变量后，需使用更新后的环境重启网关，再点击“重新检查”；网络恢复后也可直接重新检查。
+
+服务商 API Key 由网关从配置中读取，并仅在需要时用于服务端的 `/models` 请求；浏览器请求只提交服务商名称，检查结果不会返回或显示密钥。该检查不等同于下方“连接自检”中的聊天测试；它不验证聊天生成权限、额度或推理服务是否可用。若要确认真实对话请求，请在“连接自检”中单独发送测试请求，该操作会调用真实模型并可能消耗令牌或产生费用。
 
 可用本地模拟服务验证端点检查流程，需要 Go、Python 3、`curl`、Python Playwright 及其 Chromium 浏览器：
 
@@ -65,6 +69,20 @@ bash scripts/smoke_provider_connectivity.sh
 ```
 
 该冒烟脚本不需要真实服务商凭据，也不调用真实模型。完整的命令行、网页操作及故障排查说明见[上游端点检查快速指南](docs/endpoint-check-quickstart.md)。
+
+### 控制台模型连通性检查
+
+启动网关并打开主仪表盘，在右侧“可用模型”区域选择已配置的模型别名，然后点击“检查连通性”。页面会通过 `POST /dashboard/api/model-health-check` 请求网关检查所选模型，结果显示目录检查状态、检查耗时和中文建议。未配置或无法唯一匹配的模型会直接提示检查模型别名和配置。未配置模型的耗时显示“未执行”。
+
+检查只会由网关向该模型所属服务商的 `base_url` 下 `/models` 发送一次 `GET` 请求，并确认上游返回的模型列表中是否包含对应模型 ID；不会发送聊天提示词或调用模型生成。单次上游请求超时为 5 秒，模型存在且响应耗时达到 1 秒时显示“响应较慢”。服务商可能按自己的策略对模型目录请求计费。检查成功不代表聊天生成权限、额度或推理服务一定可用；需要验证完整对话流程时，请使用上方“连接自检”中的真实聊天试测。
+
+服务商 API Key 仅由网关用于服务端上游认证，不会发送到浏览器，也不会出现在检查响应或页面提示中。上游连接失败、认证失败或模型未列出时，控制台只显示通用中文排查建议，不呈现上游原始错误内容。
+
+可用本地模拟上游验证成功、慢响应、上游拒绝访问、断连及未配置模型的 API 和控制台页面反馈。需要 Go 1.22 或更新版本、Python 3、`curl`、Python Playwright 及已安装的 Chromium 浏览器；无需真实凭据或外网服务：
+
+```sh
+bash scripts/smoke_model_health_check.sh
+```
 
 ### 首次配置与连接自检
 
@@ -1546,6 +1564,7 @@ bash scripts/smoke_usage_trends.sh
 bash scripts/smoke_usage_insights.sh
 python3 scripts/smoke_model_health_summary.py
 bash scripts/smoke_model_health_view.sh
+bash scripts/smoke_model_health_check.sh
 bash scripts/smoke-speech-generation.sh
 bash scripts/smoke-model-fallback.sh
 bash scripts/smoke_key_usage.sh

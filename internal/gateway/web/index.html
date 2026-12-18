@@ -31,7 +31,7 @@
         <div class="topbar-tools">
           <a class="health-link" href="#model-compare">模型对照</a>
           <a class="health-link" href="#provider-latency">速度对比</a>
-          <a class="health-link" href="#connection-check">连接自检</a>
+          <a class="health-link" href="#connection-check">真实聊天试测</a>
           <a class="health-link" href="/model-playground/">模型试用</a>
           <a class="health-link" href="#chat-workspace">对话</a>
           <a class="health-link" href="#request-curl">代码示例</a>
@@ -77,12 +77,12 @@
       <section class="connection-check panel" id="connection-check" aria-labelledby="connection-check-heading" lang="zh-CN">
         <div class="panel-heading connection-check-heading">
           <div>
-            <p class="eyebrow">连接自检</p>
-            <h2 id="connection-check-heading">检查模型连通性</h2>
-            <p class="connection-check-intro">读取网关当前提供的模型别名，并通过标准聊天接口发送一条简短测试消息。</p>
+            <p class="eyebrow">真实请求自检</p>
+            <h2 id="connection-check-heading">真实聊天试测</h2>
+            <p class="connection-check-intro">通过标准聊天接口向所选模型发送一条简短消息，验证完整聊天调用流程。</p>
           </div>
         </div>
-        <p class="connection-check-notice">注意：发送测试会调用真实模型，消耗令牌并可能产生费用。无需在此填写服务商 API 密钥。</p>
+        <p class="connection-check-notice">注意：这会发送真实聊天请求，消耗令牌并可能产生费用。只想做轻量连通性检查时，请使用右侧“可用模型”中的检查功能。无需在此填写服务商 API 密钥。</p>
         <div class="connection-check-controls">
           <label class="connection-check-model" for="connection-check-model">
             <span class="field-label">选择模型别名</span>
@@ -92,7 +92,7 @@
           </label>
           <div class="connection-check-buttons">
             <button id="connection-check-load" class="text-button" type="button">读取模型列表</button>
-            <button id="connection-check-send" class="send-button" type="button" disabled><span>发送测试请求</span><span aria-hidden="true">↗</span></button>
+            <button id="connection-check-send" class="send-button" type="button" disabled><span>发送真实测试请求</span><span aria-hidden="true">↗</span></button>
           </div>
         </div>
         <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
@@ -802,6 +802,31 @@
               </div>
             </div>
             <div id="model-list" class="model-list"><p class="empty-state">正在加载已配置的模型别名…</p></div>
+            <section class="model-health-check" aria-labelledby="model-health-check-heading">
+              <div class="model-health-check-heading">
+                <h3 id="model-health-check-heading">轻量上游连通性检查</h3>
+                <p>仅查询上游模型列表，不发送聊天提示词；是否计费取决于服务商策略。</p>
+              </div>
+              <label class="model-health-check-model" for="model-health-check-model">
+                <span class="field-label">选择模型别名</span>
+                <select id="model-health-check-model" name="model" disabled>
+                  <option value="">正在加载模型…</option>
+                </select>
+              </label>
+              <button id="model-health-check-button" class="send-button model-health-check-button" type="button" disabled><span>检查连通性</span><span aria-hidden="true">↗</span></button>
+              <p id="model-health-check-status" class="model-health-check-status" role="status" aria-live="polite">正在读取可用模型…</p>
+              <section id="model-health-check-result" class="model-health-check-result" aria-label="模型连通性检查结果" hidden>
+                <div class="model-health-check-result-heading">
+                  <strong id="model-health-check-result-model"></strong>
+                  <span id="model-health-check-result-badge" class="model-health-check-badge"></span>
+                </div>
+                <dl class="model-health-check-details">
+                  <dt>检查耗时</dt>
+                  <dd id="model-health-check-result-duration"></dd>
+                </dl>
+                <p id="model-health-check-result-message" class="model-health-check-result-message"></p>
+              </section>
+            </section>
           </section>
 
           <section class="panel favorites-panel" aria-labelledby="model-favorites-heading">

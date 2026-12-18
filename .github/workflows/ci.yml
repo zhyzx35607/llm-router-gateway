@@ -241,6 +241,12 @@ jobs:
       - run: bash scripts/smoke_usage_insights.sh
       - run: python3 scripts/smoke_model_health_summary.py
       - run: bash scripts/smoke_model_health_view.sh
+      - name: Smoke test dashboard model health check
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          bash scripts/smoke_model_health_check.sh
       - run: bash scripts/smoke-speech-generation.sh
       - run: bash scripts/smoke-model-fallback.sh
       - run: bash scripts/smoke_key_usage.sh
