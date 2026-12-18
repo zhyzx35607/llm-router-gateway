@@ -1020,6 +1020,7 @@ textarea::placeholder { color: #66717c; }
 .connection-check-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .connection-check-buttons button:disabled { opacity: .55; cursor: not-allowed; }
 .connection-check-buttons .send-button { height: 39px; }
+.connection-check-copy-status { color: #87929c; font-size: 9px; line-height: 1.5; }
 .connection-check-message-label { display: block; margin-top: 17px; }
 #connection-check-message { display: block; min-height: 76px; margin-top: 7px; font-size: 12px; }
 .connection-check-submit-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px 14px; margin-top: 9px; }

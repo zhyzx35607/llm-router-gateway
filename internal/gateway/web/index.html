@@ -100,8 +100,10 @@
           <div class="connection-check-submit-row">
             <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
             <div class="connection-check-buttons">
+              <button id="connection-check-copy-curl" class="text-button" data-testid="console-chat-copy-curl" type="button" hidden>复制请求 cURL</button>
               <button id="connection-check-retry" class="text-button" data-testid="console-chat-retry" type="button" hidden disabled>重新发送</button>
               <button id="connection-check-send" class="send-button" data-testid="console-chat-send" type="submit" disabled><span>发送消息</span><span aria-hidden="true">↗</span></button>
+              <span id="connection-check-copy-status" class="connection-check-copy-status" role="status" aria-live="polite"></span>
             </div>
           </div>
         </form>

@@ -625,6 +625,22 @@ bash scripts/smoke_streaming_trial.sh
 export GATEWAY_API_KEY='local-demo'
 ```
 
+若“真实聊天试聊”失败，页面会保留本次问题，并在失败提示旁显示“复制请求 cURL”。点击后，页面只将命令复制到剪贴板，不会重试或再次请求模型。命令使用当前网关的 `/v1/chat/completions` 地址，并保留本次实际模型、问题和流式选项；它不包含网关客户端标识、上游服务商密钥或其他私有配置。
+
+在终端设置网关客户端标识，然后粘贴并执行刚复制的命令：
+
+```sh
+export GATEWAY_API_KEY='local-demo'
+curl -N -sS 'http://127.0.0.1:8080/v1/chat/completions' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  -H 'X-Gateway-Trial-Diagnostics: 1' \
+  -H "Authorization: Bearer ${GATEWAY_API_KEY}" \
+  --data-binary '{"model":"budget","messages":[{"role":"user","content":"请用中文解释路由失败。"}],"stream":true}'
+```
+
+示例中的地址、模型和问题仅作说明；应执行剪贴板中对应本次失败请求的完整命令。`GATEWAY_API_KEY` 仅用于区分网关客户端和统计用量，不是上游服务商密钥；请勿将上游密钥粘贴到页面或命令中。执行复制的命令会再次向网关发送请求、重新访问当前配置的上游，可能消耗令牌或产生费用；若希望复现当时的故障，请尽快执行，因为路由配置和上游状态可能已变化。
+
 cURL 示例需要安装 `curl`，Python 示例依赖 `requests`，JavaScript 示例需在支持 `fetch` 的 Node.js 中运行。启用流式响应后，cURL 会实时显示原始事件流，Python 和 JavaScript 会逐段输出回答文本。
 
 ### 按项目查看用量
