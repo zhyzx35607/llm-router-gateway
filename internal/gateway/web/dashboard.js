@@ -182,8 +182,13 @@ const connectionCheckModel = document.querySelector('#connection-check-model');
 const connectionCheckLoadButton = document.querySelector('#connection-check-load');
 const connectionCheckSendButton = document.querySelector('#connection-check-send');
 const connectionCheckStatus = document.querySelector('#connection-check-status');
+const connectionCheckForm = document.querySelector('#connection-check-form');
+const connectionCheckMessage = document.querySelector('#connection-check-message');
+const connectionCheckRetryButton = document.querySelector('#connection-check-retry');
 const connectionCheckResult = document.querySelector('#connection-check-result');
+const connectionCheckPrompt = document.querySelector('#connection-check-prompt');
 const connectionCheckResponse = document.querySelector('#connection-check-response');
+const connectionCheckError = document.querySelector('#connection-check-error');
 const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
 const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
 const connectionCheckRouteAttempts = document.querySelector('#connection-check-route-attempts');
@@ -2217,6 +2222,10 @@ function updateConnectionCheckControls() {
   connectionCheckModel.disabled = connectionCheckModelsLoading || connectionCheckBusy || connectionCheckModels.length === 0;
   connectionCheckLoadButton.disabled = connectionCheckModelsLoading || connectionCheckBusy;
   connectionCheckSendButton.disabled = connectionCheckModelsLoading || connectionCheckBusy
+    || !connectionCheckModels.includes(connectionCheckModel.value)
+    || !connectionCheckMessage.value.trim();
+  connectionCheckMessage.disabled = connectionCheckBusy;
+  connectionCheckRetryButton.disabled = connectionCheckBusy || !connectionCheckMessage.value.trim()
     || !connectionCheckModels.includes(connectionCheckModel.value);
 }
 
@@ -2237,15 +2246,41 @@ function connectionCheckModelsFailure(status) {
 }
 
 function connectionCheckChatFailure(status) {
-  if (status === 400) return '网关或上游拒绝了测试请求（HTTP 400）。请确认所选模型支持聊天补全。';
+  if (status === 400) return '网关或上游拒绝了试聊请求（HTTP 400）。请确认所选模型支持聊天补全。';
   if (status === 401 || status === 403) {
-    return `测试请求被拒绝（HTTP ${status}）。请检查网关访问权限和服务商配置，不要在页面中填写服务商密钥。`;
+    return `试聊请求被拒绝（HTTP ${status}）。请检查网关访问权限和服务商配置，不要在页面中填写服务商密钥。`;
   }
   if (status === 404) return '找不到聊天接口或所选模型（HTTP 404）。请检查模型是否已启用，或改选其他模型。';
-  if (status === 408 || status === 504) return `测试请求超时（HTTP ${status}）。请检查服务商状态后重试。`;
-  if (status === 429) return '测试请求受到限流或额度限制（HTTP 429）。请检查网关或服务商额度后再试。';
+  if (status === 408 || status === 504) return `试聊请求超时（HTTP ${status}）。请检查服务商状态后重新发送。`;
+  if (status === 429) return '试聊请求受到限流或额度限制（HTTP 429）。请检查网关或服务商额度后再试。';
   if (status >= 500) return `网关或上游服务发生错误（HTTP ${status}）。请检查服务商状态及网关日志后重试。`;
-  return `测试请求失败（HTTP ${status}）。请检查网关状态和模型配置后重试。`;
+  return `试聊请求失败（HTTP ${status}）。请检查网关状态和模型配置后重新发送。`;
+}
+
+function connectionCheckStreamFailure(error, controller, responseReceived, receivedText) {
+  if (controller.signal.aborted) {
+    return receivedText
+      ? '试聊请求超时（65 秒），已保留已收到的回答。请检查服务商状态后重新发送。'
+      : '试聊请求超时（65 秒）。请检查服务商状态后重新发送。';
+  }
+  if (error.name === 'SyntaxError' || error.message === '网关返回的流式响应格式无效。') {
+    return '网关返回的流式响应格式无效。请检查网关或上游服务后重新发送。';
+  }
+  if (error instanceof TypeError) {
+    if (responseReceived) {
+      return receivedText
+        ? '读取模型响应流时连接中断，已保留已收到的回答。请检查网络后重新发送。'
+        : '读取模型响应流时连接中断。请检查网络后重新发送。';
+    }
+    return '无法连接到网关聊天接口。请确认网关正在运行，并检查当前页面的网络连接后重新发送。';
+  }
+  if (error.message === '模型没有返回流式响应。') {
+    return '网关没有返回模型响应数据流。请检查网关或上游服务后重新发送。';
+  }
+  if (error.message === '模型生成过程中返回错误。') {
+    return '模型在生成回答时返回错误。请检查服务商状态及网关日志后重新发送。';
+  }
+  return '试聊过程中发生错误。请检查网关或上游服务后重新发送。';
 }
 
 function readTrialRouteDetails(result) {
@@ -2337,8 +2372,11 @@ function renderTrialRouteDetails(result) {
 
 function resetConnectionCheckResult() {
   connectionCheckResult.hidden = true;
-  connectionCheckResponse.hidden = true;
+  connectionCheckRetryButton.hidden = true;
+  connectionCheckPrompt.textContent = '';
   connectionCheckResponse.textContent = '';
+  connectionCheckError.hidden = true;
+  connectionCheckError.textContent = '';
   connectionCheckRouteDetails.hidden = true;
   connectionCheckRouteSummary.textContent = '';
   connectionCheckRouteAttempts.replaceChildren();
@@ -2391,7 +2429,7 @@ async function loadConnectionCheckModels() {
     }
     for (const model of connectionCheckModels) connectionCheckModel.add(new Option(model, model));
     if (connectionCheckModels.includes(previousModel)) connectionCheckModel.value = previousModel;
-    setConnectionCheckStatus(`已读取 ${connectionCheckModels.length} 个模型别名；选择模型后可发送一次真实测试请求。`);
+    setConnectionCheckStatus(`已读取 ${connectionCheckModels.length} 个模型别名；选择模型并输入消息后可开始真实试聊。`);
   } catch {
     connectionCheckModels = [];
     connectionCheckModel.replaceChildren(new Option('无法读取模型列表', ''));
@@ -2409,58 +2447,99 @@ async function loadConnectionCheckModels() {
 async function runConnectionCheck() {
   if (connectionCheckBusy || connectionCheckModelsLoading) return;
   const model = connectionCheckModel.value;
+  const message = connectionCheckMessage.value.trim();
   if (!connectionCheckModels.includes(model)) {
     setConnectionCheckStatus('请先读取模型列表并选择一个可用模型。', true);
+    return;
+  }
+  if (!message) {
+    setConnectionCheckStatus('请输入一条消息后再发送。', true);
+    connectionCheckMessage.focus();
     return;
   }
   connectionCheckBusy = true;
   updateConnectionCheckControls();
   resetConnectionCheckResult();
-  setConnectionCheckStatus('正在通过网关发送一次非流式测试请求…');
+  connectionCheckPrompt.textContent = message;
+  connectionCheckResult.hidden = false;
+  connectionCheckRetryButton.hidden = false;
+  setConnectionCheckStatus('正在等待模型响应…');
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
+  let receivedDone = false;
+  let receivedText = false;
+  let responseReceived = false;
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json',
+        Accept: 'text/event-stream',
         'X-Gateway-Trial-Diagnostics': '1',
       },
       signal: controller.signal,
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: '请用简体中文简短确认你已收到这条连通性测试消息。' }],
-        max_tokens: 48,
-        stream: false,
+        messages: [{ role: 'user', content: message }],
+        stream: true,
       }),
     });
+    responseReceived = true;
     renderTrialRouteDetails(result);
     if (!result.ok) {
       setConnectionCheckStatus(connectionCheckChatFailure(result.status), true);
+      connectionCheckError.textContent = connectionCheckChatFailure(result.status);
+      connectionCheckError.hidden = false;
       return;
     }
-    let payload;
-    try {
-      payload = await result.json();
-    } catch {
-      setConnectionCheckStatus('网关返回的测试响应不是有效 JSON。请检查网关或上游服务后重试。', true);
-      return;
+    if (!result.headers.get('Content-Type')?.toLowerCase().includes('text/event-stream')) {
+      throw new Error('网关返回的流式响应格式无效。');
     }
-    if (!payload || typeof payload !== 'object' || payload.error) {
-      setConnectionCheckStatus('网关未能完成模型测试。请检查服务商状态和模型配置后重试。', true);
-      return;
+    if (!result.body) throw new Error('模型没有返回流式响应。');
+    const reader = result.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const consumeEvent = (rawEvent) => {
+      const event = parseSSEEvent(rawEvent);
+      if (!event) return;
+      if (event.done) {
+        receivedDone = true;
+        return;
+      }
+      const chunk = event.chunk;
+      if (chunk?.error) throw new Error('模型生成过程中返回错误。');
+      const delta = responseContent(chunk.choices?.[0]?.delta?.content);
+      if (delta) {
+        connectionCheckResponse.append(document.createTextNode(delta));
+        receivedText = true;
+      }
+    };
+    while (!receivedDone) {
+      const { value, done } = await reader.read();
+      buffer = (buffer + decoder.decode(value || new Uint8Array(), { stream: !done })).replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const rawEvent = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        consumeEvent(rawEvent);
+        if (receivedDone) break;
+      }
+      if (done) break;
     }
-    const content = responseContent(payload.choices?.[0]?.message?.content);
-    connectionCheckResponse.textContent = content || '（请求已成功，但模型未返回文本内容。）';
-    connectionCheckResponse.hidden = false;
-    connectionCheckResult.hidden = false;
-    setConnectionCheckStatus('模型请求成功，已收到响应。');
-  } catch {
-    const message = controller.signal.aborted
-      ? '测试请求超时（65 秒）。请检查服务商状态后重试。'
-      : '无法连接到网关聊天接口。请确认网关正在运行，并检查当前页面的网络连接后重试。';
-    setConnectionCheckStatus(message, true);
+    if (!receivedDone && buffer.trim()) consumeEvent(buffer);
+    if (receivedDone) {
+      setConnectionCheckStatus(receivedText ? '回答完成。' : '回答完成，模型未返回文本内容。');
+    } else {
+      const errorMessage = '流式响应结束但未收到 [DONE]，回答可能不完整。';
+      setConnectionCheckStatus(errorMessage, true);
+      connectionCheckError.textContent = errorMessage;
+      connectionCheckError.hidden = false;
+    }
+  } catch (error) {
+    const errorMessage = connectionCheckStreamFailure(error, controller, responseReceived, receivedText);
+    setConnectionCheckStatus(errorMessage, true);
+    connectionCheckError.textContent = errorMessage;
+    connectionCheckError.hidden = false;
   } finally {
     window.clearTimeout(timeoutID);
     connectionCheckBusy = false;
@@ -7059,7 +7138,17 @@ copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
 requestCurlForm.addEventListener('submit', generateRequestCurlExamples);
 requestCurlForm.addEventListener('input', invalidateRequestCurlExample);
 connectionCheckLoadButton.addEventListener('click', loadConnectionCheckModels);
-connectionCheckSendButton.addEventListener('click', runConnectionCheck);
+connectionCheckForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  runConnectionCheck();
+});
+connectionCheckRetryButton.addEventListener('click', runConnectionCheck);
+connectionCheckMessage.addEventListener('input', updateConnectionCheckControls);
+connectionCheckModel.addEventListener('change', () => {
+  resetConnectionCheckResult();
+  setConnectionCheckStatus('选择模型并输入消息后即可开始试聊。');
+  updateConnectionCheckControls();
+});
 modelHealthCheckModel.addEventListener('change', () => {
   resetModelHealthCheckResult();
   setModelHealthCheckStatus('选择模型后可进行轻量上游连通性检查。');

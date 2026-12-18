@@ -159,7 +159,10 @@ def make_provider_server(port, request_history, history_lock, expected_api_key):
                 })
             if scenario and scenario.get("delay_seconds"):
                 time.sleep(scenario["delay_seconds"])
-            self.respond(status, response)
+            if status == 200 and isinstance(payload, dict) and payload.get("stream") is True:
+                self.respond_stream()
+            else:
+                self.respond(status, response)
 
         def do_GET(self):
             with history_lock:
@@ -181,6 +184,26 @@ def make_provider_server(port, request_history, history_lock, expected_api_key):
             self.end_headers()
             try:
                 self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def respond_stream(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            chunks = ("Local fixture ", "connection check succeeded.")
+            try:
+                for content in chunks:
+                    chunk = {
+                        "id": "fixture-completion",
+                        "object": "chat.completion.chunk",
+                        "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
+                    }
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
@@ -315,7 +338,7 @@ def run_dashboard_smoke(context, base_url):
         expected_rows = [
             {
                 "heading": f"第 {index} 次 · {upstream_aliases.get(request['model'], request['model'])}",
-                "outcome": f"结果：{'成功' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
+                "outcome": f"结果：{'streaming' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
             }
             for index, request in enumerate(fixture_attempts, start=1)
         ]
@@ -337,12 +360,14 @@ def run_dashboard_smoke(context, base_url):
             path=str(context["output_dir"] / f"connection-check-{name}.png")
         )
 
+    message = page.locator("#connection-check-message")
     for alias, scenario in SCENARIOS.items():
         page.locator("#connection-check-model").select_option(alias)
+        message.fill("connection check")
         if scenario.get("delay_seconds"):
             page.locator("#connection-check-send").click(timeout=10000)
             expect(page.locator("#connection-check-status")).to_contain_text(
-                "测试请求超时",
+                "试聊请求超时",
                 timeout=(UI_REQUEST_TIMEOUT_SECONDS + 10) * 1000,
             )
             continue
@@ -363,7 +388,7 @@ def run_dashboard_smoke(context, base_url):
         )
         status_text = page.locator("#connection-check-status")
         if expected_status == 200:
-            expect(status_text).to_contain_text("模型请求成功")
+            expect(status_text).to_have_text("回答完成。")
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
         else:
             expect(status_text).to_contain_text(f"HTTP {expected_status}")
@@ -374,6 +399,7 @@ def run_dashboard_smoke(context, base_url):
             save_route_screenshot("failure")
 
     page.locator("#connection-check-model").select_option("connection-check-healthy")
+    message.fill("connection check")
     history_start = len(context["request_history"])
     with page.expect_response(
         lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
@@ -382,7 +408,7 @@ def run_dashboard_smoke(context, base_url):
     ) as pending_chat:
         page.locator("#connection-check-send").click(timeout=10000)
     verify(context, "dashboard final success response", pending_chat.value.status == 200, pending_chat.value.status)
-    expect(page.locator("#connection-check-status")).to_contain_text("模型请求成功")
+    expect(page.locator("#connection-check-status")).to_have_text("回答完成。")
     verify_route_details("connection-check-healthy-final", history_start)
     verify(
         context,
