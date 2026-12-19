@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhyzx35607/llm-router-gateway/gateway/audio_transcription"
 	"github.com/zhyzx35607/llm-router-gateway/gateway/chat_sessions"
@@ -383,6 +384,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleProviderLatencyModels(w, r)
 	case r.URL.Path == "/dashboard/api/provider-latency/run":
 		g.handleProviderLatencyRun(w, r)
+	case r.URL.Path == "/dashboard/api/provider-live-probe/models":
+		g.handleProviderLiveProbeModels(w, r)
+	case r.URL.Path == "/dashboard/api/provider-live-probe":
+		g.handleProviderLiveProbe(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health" && r.Method == http.MethodGet:
 		g.handleProviderHealth(w, r)
 	case r.URL.Path == "/dashboard/api/provider-health/check" && r.Method == http.MethodPost:
@@ -1302,6 +1307,514 @@ func (g *Gateway) handleProviderLatencyRun(w http.ResponseWriter, r *http.Reques
 		g.addRecord(g.newRecord(route, status, statusCode, nil, result.Content, time.Duration(result.TotalMS)*time.Millisecond))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+type providerLiveProbeModel struct {
+	Alias string `json:"alias"`
+	Model string `json:"model"`
+}
+
+type providerLiveProbeProvider struct {
+	Name   string                   `json:"name"`
+	Models []providerLiveProbeModel `json:"models"`
+}
+
+type providerLiveProbeRequest struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Message  string `json:"message"`
+	Stream   bool   `json:"stream"`
+}
+
+type providerLiveProbeResult struct {
+	Content    string `json:"content"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
+	StatusCode int    `json:"status_code"`
+	Error      string `json:"error,omitempty"`
+}
+
+type providerLiveProbeStreamEvent struct {
+	Delta      string `json:"delta,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Done       bool   `json:"done,omitempty"`
+	ElapsedMS  int64  `json:"elapsed_ms,omitempty"`
+	StatusCode int    `json:"status_code,omitempty"`
+}
+
+func (g *Gateway) handleProviderLiveProbeModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	providers := make([]providerLiveProbeProvider, 0)
+	providerIndexes := make(map[string]int)
+	for _, model := range g.modelList {
+		index, exists := providerIndexes[model.Provider.Name]
+		if !exists {
+			index = len(providers)
+			providerIndexes[model.Provider.Name] = index
+			providers = append(providers, providerLiveProbeProvider{
+				Name: model.Provider.Name, Models: make([]providerLiveProbeModel, 0),
+			})
+		}
+		providers[index].Models = append(providers[index].Models, providerLiveProbeModel{
+			Alias: model.Alias, Model: model.Model,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"providers": providers})
+}
+
+func (g *Gateway) handleProviderLiveProbe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	const maxRequestBytes = 64 << 10
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var input providerLiveProbeRequest
+	if err := decoder.Decode(&input); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body is too large"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if strings.TrimSpace(input.Provider) == "" || strings.TrimSpace(input.Model) == "" || strings.TrimSpace(input.Message) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider, model, and message are required"})
+		return
+	}
+
+	selected, err := g.providerLiveProbeModel(input.Provider, input.Model)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	g.runProviderLiveProbe(w, r, *selected, input)
+}
+
+func (g *Gateway) providerLiveProbeModel(providerName, requestedModel string) (*Model, error) {
+	for index := range g.modelList {
+		model := &g.modelList[index]
+		if model.Provider.Name == providerName && model.Alias == requestedModel {
+			return model, nil
+		}
+	}
+	var selected *Model
+	for index := range g.modelList {
+		model := &g.modelList[index]
+		if model.Provider.Name != providerName || model.Model != requestedModel {
+			continue
+		}
+		if selected != nil {
+			return nil, errors.New("model is ambiguous for this provider; use its alias")
+		}
+		selected = model
+	}
+	if selected == nil {
+		return nil, errors.New("provider and model are not configured")
+	}
+	return selected, nil
+}
+
+func (g *Gateway) runProviderLiveProbe(w http.ResponseWriter, r *http.Request, model Model, input providerLiveProbeRequest) {
+	const (
+		maxProbeDuration     = 2 * time.Minute
+		defaultProbeDuration = 60 * time.Second
+		maxResponseBytes     = 8 << 20
+	)
+	timeout := g.modelCompareTimeout
+	if timeout <= 0 {
+		timeout = defaultProbeDuration
+	}
+	if timeout > maxProbeDuration {
+		timeout = maxProbeDuration
+	}
+	started := time.Now()
+	finish := func(statusCode int, content, message string) providerLiveProbeResult {
+		return providerLiveProbeResult{
+			Content: content, ElapsedMS: time.Since(started).Milliseconds(), StatusCode: statusCode, Error: message,
+		}
+	}
+	writeFailure := func(statusCode int, message string) {
+		if input.Stream {
+			writeProviderLiveProbeSSE(w, providerLiveProbeStreamEvent{
+				Error: message, Done: true, ElapsedMS: time.Since(started).Milliseconds(), StatusCode: statusCode,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, finish(statusCode, "", message))
+	}
+
+	upstreamURL, err := completionURL(model.Provider.BaseURL)
+	if err != nil {
+		writeFailure(http.StatusBadGateway, "invalid upstream URL")
+		return
+	}
+	requestBody, err := json.Marshal(map[string]any{
+		"model":    model.Model,
+		"messages": []map[string]string{{"role": "user", "content": input.Message}},
+		"stream":   input.Stream,
+	})
+	if err != nil {
+		writeFailure(http.StatusInternalServerError, "could not prepare upstream request")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(requestBody))
+	if err != nil {
+		writeFailure(http.StatusBadGateway, "could not create upstream request")
+		return
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	if input.Stream {
+		request.Header.Set("Accept", "text/event-stream, application/json")
+	}
+	if model.Provider.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+model.Provider.APIKey)
+	}
+	response, err := g.client.Do(request)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		statusCode, message := http.StatusBadGateway, "upstream request failed"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			statusCode, message = http.StatusGatewayTimeout, "upstream request timed out"
+		} else if err.Error() != "" {
+			message = redactProviderLiveProbeSecret(err.Error(), model.Provider.APIKey)
+		}
+		writeFailure(statusCode, message)
+		return
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+		message := providerLiveProbeUpstreamError(response.StatusCode, body, model.Provider.APIKey)
+		if readErr != nil {
+			message = "upstream returned an error and its response could not be read"
+		}
+		if int64(len(body)) > maxResponseBytes {
+			message = "upstream returned an error response that is too large"
+		}
+		writeFailure(response.StatusCode, message)
+		return
+	}
+
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]))
+	if input.Stream {
+		if contentType == "text/event-stream" {
+			g.streamProviderLiveProbe(w, r, ctx, response.Body, started, response.StatusCode, model.Provider.APIKey, maxResponseBytes)
+			return
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+		if readErr != nil {
+			statusCode, message := providerLiveProbeReadFailure(ctx, readErr)
+			writeFailure(statusCode, message)
+			return
+		}
+		if int64(len(body)) > maxResponseBytes {
+			writeFailure(response.StatusCode, "upstream response is too large")
+			return
+		}
+		content, valid := parseProviderComparisonJSON(body)
+		if !valid {
+			if message := providerLiveProbeResponseError(body, model.Provider.APIKey); message != "" {
+				writeFailure(response.StatusCode, message)
+			} else {
+				writeFailure(response.StatusCode, "upstream returned an invalid completion response")
+			}
+			return
+		}
+		if content != "" {
+			writeProviderLiveProbeSSE(w, providerLiveProbeStreamEvent{Delta: redactProviderLiveProbeSecret(content, model.Provider.APIKey)})
+		}
+		writeProviderLiveProbeSSE(w, providerLiveProbeStreamEvent{
+			Done: true, ElapsedMS: time.Since(started).Milliseconds(), StatusCode: response.StatusCode,
+		})
+		return
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if readErr != nil {
+		statusCode, message := providerLiveProbeReadFailure(ctx, readErr)
+		writeFailure(statusCode, message)
+		return
+	}
+	if int64(len(body)) > maxResponseBytes {
+		writeJSON(w, http.StatusOK, finish(response.StatusCode, "", "upstream response is too large"))
+		return
+	}
+	content, valid := parseProviderComparisonJSON(body)
+	if !valid {
+		message := providerLiveProbeResponseError(body, model.Provider.APIKey)
+		if message == "" {
+			message = "upstream returned an invalid completion response"
+		}
+		writeJSON(w, http.StatusOK, finish(response.StatusCode, "", message))
+		return
+	}
+	writeJSON(w, http.StatusOK, finish(response.StatusCode, redactProviderLiveProbeSecret(content, model.Provider.APIKey), ""))
+}
+
+func (g *Gateway) streamProviderLiveProbe(w http.ResponseWriter, r *http.Request, ctx context.Context, body io.Reader, started time.Time, upstreamStatus int, secret string, maxResponseBytes int) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	writeTerminal := func(statusCode int, message string) {
+		writeProviderLiveProbeSSE(w, providerLiveProbeStreamEvent{
+			Error: message, Done: true, ElapsedMS: time.Since(started).Milliseconds(), StatusCode: statusCode,
+		})
+	}
+	flusher, canFlush := w.(http.Flusher)
+	emit := func(event providerLiveProbeStreamEvent) {
+		writeProviderLiveProbeSSE(w, event)
+		if canFlush {
+			flusher.Flush()
+		}
+	}
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	var responseBytes int
+	var eventData []string
+	var sawValidChunk bool
+	var eventError string
+	var done bool
+	secretRedactor := newProviderLiveProbeSecretRedactor(secret)
+	emitDelta := func(delta string) {
+		if redacted := secretRedactor.Write(delta); redacted != "" {
+			emit(providerLiveProbeStreamEvent{Delta: redacted})
+		}
+	}
+	flushEvent := func() {
+		if len(eventData) == 0 {
+			return
+		}
+		data := []byte(strings.Join(eventData, "\n"))
+		eventData = eventData[:0]
+		if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+			done = true
+			return
+		}
+		if upstreamError := providerLiveProbeResponseError(data, secret); upstreamError != "" {
+			eventError = upstreamError
+			return
+		}
+		delta, _, _, valid := parseModelCompareChunk(data)
+		if !valid {
+			return
+		}
+		sawValidChunk = true
+		if delta != "" {
+			emitDelta(delta)
+		}
+	}
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		responseBytes += len(line) + 1
+		if responseBytes > maxResponseBytes {
+			eventError = "upstream response is too large"
+			break
+		}
+		trimmed := strings.TrimSuffix(string(line), "\r")
+		if trimmed == "" {
+			flushEvent()
+			if done || eventError != "" {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "data:") {
+			value := strings.TrimPrefix(trimmed, "data:")
+			eventData = append(eventData, strings.TrimPrefix(value, " "))
+		}
+	}
+	if !done && eventError == "" {
+		flushEvent()
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	if remaining := secretRedactor.Finish(); remaining != "" {
+		emit(providerLiveProbeStreamEvent{Delta: remaining})
+	}
+	if eventError != "" {
+		writeTerminal(upstreamStatus, eventError)
+		return
+	}
+	if scanErr := scanner.Err(); scanErr != nil {
+		statusCode, message := providerLiveProbeReadFailure(ctx, scanErr)
+		writeTerminal(statusCode, message)
+		return
+	}
+	if !sawValidChunk {
+		writeTerminal(upstreamStatus, "upstream returned an invalid streaming response")
+		return
+	}
+	writeTerminal(upstreamStatus, "")
+}
+
+func writeProviderLiveProbeSSE(w http.ResponseWriter, event providerLiveProbeStreamEvent) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func providerLiveProbeReadFailure(ctx context.Context, err error) (int, string) {
+	if (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) || errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusGatewayTimeout, "upstream request timed out"
+	}
+	return http.StatusBadGateway, "could not read upstream response"
+}
+
+func providerLiveProbeResponseError(body []byte, secret string) string {
+	var response struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &response) != nil || len(response.Error) == 0 || string(response.Error) == "null" {
+		return ""
+	}
+	var detail string
+	if json.Unmarshal(response.Error, &detail) == nil {
+		return redactProviderLiveProbeSecret(detail, secret)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(response.Error, &fields) == nil {
+		for _, fieldName := range []string{"message", "detail", "code", "type"} {
+			var value string
+			if json.Unmarshal(fields[fieldName], &value) == nil && strings.TrimSpace(value) != "" {
+				if detail != "" {
+					detail += ": "
+				}
+				detail += value
+			}
+		}
+	}
+	if detail == "" {
+		detail = string(body)
+	}
+	return redactProviderLiveProbeSecret(detail, secret)
+}
+
+func providerLiveProbeUpstreamError(statusCode int, body []byte, secret string) string {
+	detail := providerLiveProbeResponseError(body, secret)
+	if detail == "" {
+		detail = redactProviderLiveProbeSecret(strings.TrimSpace(string(body)), secret)
+	}
+	if detail == "" {
+		return fmt.Sprintf("upstream returned HTTP %d", statusCode)
+	}
+	if len(detail) > 4096 {
+		detail = detail[:4096]
+	}
+	return fmt.Sprintf("upstream returned HTTP %d: %s", statusCode, detail)
+}
+
+func redactProviderLiveProbeSecret(value, secret string) string {
+	for _, candidate := range providerLiveProbeSecretCandidates(secret) {
+		value = strings.ReplaceAll(value, candidate, "[redacted]")
+	}
+	return value
+}
+
+type providerLiveProbeSecretRedactor struct {
+	candidates []string
+	pending    string
+}
+
+func newProviderLiveProbeSecretRedactor(secret string) *providerLiveProbeSecretRedactor {
+	return &providerLiveProbeSecretRedactor{candidates: providerLiveProbeSecretCandidates(secret)}
+}
+
+func providerLiveProbeSecretCandidates(secret string) []string {
+	if secret == "" {
+		return nil
+	}
+	candidates := make([]string, 0, 3)
+	for _, candidate := range []string{secret, url.QueryEscape(secret), url.PathEscape(secret)} {
+		if candidate == "" {
+			continue
+		}
+		duplicate := false
+		for _, existing := range candidates {
+			if candidate == existing {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			candidates = append(candidates, candidate)
+		}
+	}
+	return candidates
+}
+
+func (redactor *providerLiveProbeSecretRedactor) Write(value string) string {
+	if len(redactor.candidates) == 0 {
+		return value
+	}
+	redactor.pending += value
+	var output strings.Builder
+	for redactor.pending != "" {
+		matched := ""
+		for _, candidate := range redactor.candidates {
+			if len(candidate) > len(matched) && strings.HasPrefix(redactor.pending, candidate) {
+				matched = candidate
+			}
+		}
+		if matched != "" {
+			output.WriteString("[redacted]")
+			redactor.pending = redactor.pending[len(matched):]
+			continue
+		}
+		partial := false
+		for _, candidate := range redactor.candidates {
+			if len(redactor.pending) < len(candidate) && strings.HasPrefix(candidate, redactor.pending) {
+				partial = true
+				break
+			}
+		}
+		if partial {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(redactor.pending)
+		output.WriteString(redactor.pending[:size])
+		redactor.pending = redactor.pending[size:]
+	}
+	return output.String()
+}
+
+func (redactor *providerLiveProbeSecretRedactor) Finish() string {
+	if redactor.pending == "" {
+		return ""
+	}
+	redactor.pending = ""
+	return "[redacted]"
 }
 
 type routePreviewComparisonResult struct {

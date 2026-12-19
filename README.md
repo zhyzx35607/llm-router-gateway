@@ -130,6 +130,35 @@ bash scripts/smoke_upstream_connectivity.sh
 
 “服务商状态”面板（`/#provider-health`）是另一项可选诊断，并非连接自检的后台步骤。只有手动点击“立即检查”时，它才会使用配置的上游密钥请求各个 `base_url` 下的 `/models`，比对上游目录与已配置的模型；单次探测超时为 5 秒。该目录探测不验证聊天生成权限、额度或推理服务是否可用。
 
+### 真实服务商浏览器探针
+
+手动验收真实上游需要 Go 1.22 或更新版本、服务商配置和有权限的 API Key。以 OpenAI 示例为例，在仓库根目录启动网关：
+
+```sh
+export OPENAI_API_KEY='你的 API 密钥'
+go run ./cmd/llm-router --config examples/openai.yaml
+```
+
+在浏览器打开[服务商实时探测](http://127.0.0.1:8080/#provider-live-probe)，点击“读取服务商模型”，选择具体服务商和模型，输入测试消息并点击“发送探测”。请求只在手动点击后发送，会直接检查所选上游，不会自动探测或改变正常请求路由；它不验证路由策略或故障切换。真实调用可能消耗令牌、额度并产生费用。页面不需要也不应填写服务商密钥，密钥只由网关在服务端读取；仅在本机或受控网络中运行网关，不要将未受保护的管理页面暴露到公网。
+
+本地浏览器冒烟需要 Go 1.22 或更新版本、Python 3、Python Playwright 和 Chromium；若尚未安装 Playwright，可在临时虚拟环境安装：
+
+```sh
+probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/provider-live-probe-playwright.XXXXXX")"
+python3 -m venv "$probe_dir/venv"
+. "$probe_dir/venv/bin/activate"
+python3 -m pip install playwright
+python3 -m playwright install chromium
+```
+
+在仓库根目录直接运行以下命令即可验证浏览器探针，无需先启动网关、无需真实服务商凭据：
+
+```sh
+python3 scripts/smoke_provider_live_probe.py
+```
+
+该脚本使用本地 fixture 和临时网关，不访问真实服务商，也不会产生真实模型费用。截图、日志及验收记录默认保存在 `$TMPDIR` 下的临时产物目录（未设置时使用系统默认临时目录）；运行输出会显示实际目录路径。
+
 ### 安全与故障排查
 
 仓库示例中的 `server.address: ":8080"` 会监听所有网络接口。仅本机使用时，建议改为 `127.0.0.1:8080`；如需远程访问，应限制网络入口并放在有访问控制的反向代理后。网关的客户端 API 密钥目前仅用于区分调用方和统计用量，并不验证身份；不要把网关直接暴露到不可信网络。上游密钥应通过环境变量注入，不要提交到配置文件或代码仓库。
