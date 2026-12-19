@@ -1,0 +1,22 @@
+[
+  {
+    "elapsed_seconds": 0.299279,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}}]}"
+  },
+  {
+    "elapsed_seconds": 0.575657,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Local fixtur\"}}]}"
+  },
+  {
+    "elapsed_seconds": 0.769986,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"e echo:\\nstream: 中文第一行\\n第二行：'单引号' 和 \\\"双引号\\\"；反斜杠 \\\\、变量 ${value}、反引号 `、& 与 <tag>\"}, \"finish_reason\": \"stop\"}]}"
+  },
+  {
+    "elapsed_seconds": 0.970828,
+    "data": "{\"choices\": [], \"usage\": {\"prompt_tokens\": 7, \"completion_tokens\": 5, \"total_tokens\": 12}}"
+  },
+  {
+    "elapsed_seconds": 1.173794,
+    "data": "[DONE]"
+  }
+]

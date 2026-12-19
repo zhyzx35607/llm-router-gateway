@@ -1,0 +1,706 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 82f5495..9bbb240 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -78,6 +78,26 @@ jobs:
+             python3 -m pip install playwright
+             python3 -m playwright install --with-deps chromium
+           fi
++      - name: 核验控制台复制的客户端调用示例
++        run: |
++          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
++            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
++          fi
++          export CLIENT_QUICKSTART_ARTIFACT_DIR="$RUNNER_TEMP/client-quickstart-artifacts"
++          python3 scripts/smoke_client_quickstart.py
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/run.log"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/gateway.log"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/screenshot.png"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/validation.json"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/upstream-requests.json"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/browser-events.json"
++          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/stream-timeline.json"
++      - name: 保存客户端接入实跑记录
++        uses: actions/upload-artifact@v4
++        if: always()
++        with:
++          name: client-quickstart-browser-smoke
++          path: ${{ runner.temp }}/client-quickstart-artifacts/
+       - name: Smoke test provider live probe browser flow
+         run: |
+           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+diff --git a/README.md b/README.md
+index b9c14f6..40264ed 100644
+--- a/README.md
++++ b/README.md
+@@ -10,6 +10,27 @@
+ 
+ ## 快速开始
+ 
++### OpenAI 兼容客户端首次接入
++
++1. 将 `examples/openai.yaml` 中的 `server.address` 设为 `127.0.0.1:8080`，使未认证的示例网关仅监听本机；然后在仓库根目录的终端设置上游服务商密钥并启动网关。配置通过 `${OPENAI_API_KEY}` 引用该环境变量，示例网关别名为 `cloud`：
++
++   ```sh
++   export OPENAI_API_KEY='你的服务商 API 密钥'
++   go run ./cmd/llm-router --config examples/openai.yaml
++   ```
++
++2. 客户端的 Base URL 填网关地址 `http://127.0.0.1:8080/v1`，不要填上游地址；配置中的 `providers[].base_url`（示例为 `https://api.openai.com/v1`）才是网关访问上游服务商的地址。Base URL 保留一次 `/v1` 即可，避免客户端再拼接时形成重复的 `/v1/v1`。
++
++3. 打开[仪表盘代码示例](http://127.0.0.1:8080/#request-curl)，选择模型别名 `cloud`、填写消息并按需切换“流式”，点击“生成示例”，切到 cURL 后点击“复制代码”。执行复制的命令前，在终端设置 `export GATEWAY_API_KEY='local-demo'`；它只用于区分客户端和统计用量，不是鉴权凭据，也不是上游服务商密钥。真实请求会调用上游并可能产生费用。
++
++自动验收此接入流程需要 Go 1.22 或更新版本、Python 3、Bash、支持 `--fail-with-body` 的 cURL、Python Playwright 及已安装的 Chromium。请预先下载 Go 模块依赖（`go mod download`）并安装浏览器依赖；脚本构建时禁用 Go 模块联网下载。在仓库根目录运行：
++
++```sh
++python3 scripts/smoke_client_quickstart.py
++```
++
++脚本使用临时配置和本机动态端口，启动真实网关与本地合成 OpenAI 兼容上游，在浏览器生成并复制 cURL 后原样执行，验证普通响应、SSE、模型别名映射和上游错误。它不访问真实服务商、不验证真实模型能力，也不产生真实模型费用。日志、截图和验证结果默认保存在打印出的临时目录；可用 `--artifact-dir 路径` 或 `CLIENT_QUICKSTART_ARTIFACT_DIR` 指定保留目录。
++
+ ### 开发者快速试聊与本地验证
+ 
+ 首次启动本地演示需要 Go 1.22 或更新版本和 Python 3。首次运行 Go 命令时可能需要联网下载依赖；请确认本机 9011 和 8080 端口可用。演示使用仓库自带的本地 OpenAI 兼容服务，不需要服务商密钥，也不会连接真实模型。
+@@ -1271,6 +1292,8 @@ providers:
+ 
+ ## 按 API 客户端查看用量
+ 
++客户端通过 OpenAI 兼容接口接入的配置与调用步骤见[路由客户端快速开始](docs/router-client-quickstart.md)。
++
+ 调用网关的 `/v1/chat/completions` 接口时，可在 `Authorization: Bearer <客户端密钥>` 或 `X-API-Key` 请求头中携带客户端 API 密钥。为每个集成使用不同且固定的密钥，便可分别统计用量。网关不验证客户端密钥，仅用它区分调用方；它与 `providers[].api_key` 中配置的上游服务商密钥无关。
+ 
+ 用量记录只保存密钥的 SHA-256 标识。页面和 CSV 使用“密钥 · 哈希值前 8 位”作为匿名标签，不显示密钥原文。未携带密钥的请求归入“未提供密钥”，无法关联到密钥的旧记录归入“历史记录（密钥未知）”。
+diff --git a/docs/router-client-quickstart.md b/docs/router-client-quickstart.md
+new file mode 100644
+index 0000000..a5ba383
+--- /dev/null
++++ b/docs/router-client-quickstart.md
+@@ -0,0 +1,88 @@
++# 网关客户端快速入门
++
++本指南演示如何在本机启动网关，并让 OpenAI 兼容客户端通过网关访问上游模型。客户端连接的是网关地址；网关再使用配置中的上游地址和服务商密钥转发请求。
++
++## 1. 配置并启动网关
++
++示例配置 `examples/openai.yaml` 将客户端可选的模型别名 `cloud` 映射到上游模型 `gpt-4o-mini`。先在启动网关的终端中设置上游服务商密钥：
++
++```sh
++export OPENAI_API_KEY='your-provider-key'
++```
++
++为避免未认证的网关暴露到网络，将 `examples/openai.yaml` 中的监听地址设为仅本机可访问：
++
++```yaml
++server:
++  address: "127.0.0.1:8080"
++```
++
++然后在仓库根目录启动网关：
++
++```sh
++go run ./cmd/llm-router --config examples/openai.yaml
++```
++
++`OPENAI_API_KEY` 是网关访问上游服务商的凭据，只需提供给运行网关的环境，绝不要发送给客户端。示例默认不验证客户端密钥；如需从其他设备访问，请先通过网络访问控制和具备认证的代理保护网关。
++
++## 2. 连接客户端
++
++将 OpenAI 兼容客户端的 Base URL 设为 `http://127.0.0.1:8080/v1`。`127.0.0.1:8080` 是网关的本机监听地址，`/v1` 是 API 路径前缀；聊天接口会在其后追加 `/chat/completions`，完整地址为 `http://127.0.0.1:8080/v1/chat/completions`。Base URL 中保留一次 `/v1`，不要重复添加，也不要把上游地址填在这里。
++
++示例配置中的 `providers[].base_url`（本例为 `https://api.openai.com/v1`）是网关访问服务商时使用的上游 API 前缀，与客户端 Base URL 不同。网关会在该前缀后追加 `/chat/completions`，再把客户端请求转发给上游。
++
++客户端请求的 `model` 使用网关公开的模型别名，而不是上游模型 ID。本例中填 `cloud`；网关会将它映射到上游的 `gpt-4o-mini`。可通过以下命令查看已配置的别名：
++
++```sh
++curl --fail-with-body http://127.0.0.1:8080/v1/models
++```
++
++`GATEWAY_API_KEY` 可选，仅作为统计用的客户端标识，不是认证凭据；网关不会验证传入的 `Authorization` 或 `X-API-Key`。如需区分不同集成，可设置不同的非敏感值并放入 Bearer 请求头：
++
++```sh
++export GATEWAY_API_KEY='local-chat-client'
++curl --fail-with-body http://127.0.0.1:8080/v1/chat/completions \
++  -H 'Content-Type: application/json' \
++  -H "Authorization: Bearer ${GATEWAY_API_KEY}" \
++  -d '{"model":"cloud","messages":[{"role":"user","content":"Reply with OK"}]}'
++```
++
++不要将上游 `OPENAI_API_KEY` 放进客户端配置或请求头。若不需要区分客户端，可省略 `GATEWAY_API_KEY` 和 `Authorization` 请求头。
++
++## 3. 在控制台生成并复制 cURL
++
++1. 打开 `http://127.0.0.1:8080/#request-curl`，在“生成调用代码”中选择模型别名 `cloud`，填写用户消息。
++2. 不勾选“启用流式响应”，点击“生成示例”，选择“cURL”页签，再点击“复制代码”，即可取得普通请求命令。
++3. 勾选“启用流式响应”后重新点击“生成示例”，再复制 cURL，即可取得流式请求命令；生成的命令包含 `-N` 和 `"stream":true`。
++4. 执行复制的命令前，在终端设置 `export GATEWAY_API_KEY='local-chat-client'`。此变量仍只是客户端统计标识；生成示例要求设置它，不代表网关要求认证。
++
++生成和复制代码不会调用上游；点击“试运行”或执行复制的命令才会发送真实请求，并可能产生服务商费用。示例使用当前控制台的网关地址，不会让客户端直接连接 `providers[].base_url`。
++
++## 可选：配置便于记忆的模型名
++
++在网关 YAML 配置所在目录创建 `model-aliases.json`，也可通过 YAML 的 `model_aliases` 显式指定文件路径：
++
++```json
++{
++  "aliases": [
++    {
++      "name": "assistant",
++      "provider": "openai",
++      "model_alias": "cloud",
++      "enabled": true
++    }
++  ]
++}
++```
++
++`provider` 和 `model_alias` 必须引用配置中已有的服务商及其模型别名，`name` 不能与已有的模型别名冲突。只有启用的名称才能用于聊天请求；上例可将请求的 `model` 设为 `assistant`。注意，`/v1/models` 列出的是配置中的模型别名，而不是这些便于记忆的名称。
++
++## 本地验证
++
++如需使用合成本地上游而非真实服务商密钥进行检查，在仓库根目录运行：
++
++```sh
++python3 scripts/smoke_client_quickstart.py
++```
++
++该验证只覆盖本地网关与合成上游，不连接真实服务商，不代表外部服务商或真实模型调用已验收。
+diff --git a/gateway/request_curl/generate.go b/gateway/request_curl/generate.go
+index ea702de..14fe789 100644
+--- a/gateway/request_curl/generate.go
++++ b/gateway/request_curl/generate.go
+@@ -258,6 +258,7 @@ func curlExample(endpoint, body string, stream bool) string {
+ 	}
+ 	return ": \"${" + authorizationEnvironmentVariable + ":?" + missingKeyMessage + "}\"\n" +
+ 		"curl " + curlFlags + " \\\n" +
++		"  --fail-with-body \\\n" +
+ 		"  --url " + shellQuote(endpoint) + " \\\n" +
+ 		"  --header \"Authorization: Bearer ${" + authorizationEnvironmentVariable + "}\" \\\n" +
+ 		"  --header 'Content-Type: application/json' \\\n" +
+diff --git a/gateway/request_curl/generate_test.go b/gateway/request_curl/generate_test.go
+index da740ab..ed2f057 100644
+--- a/gateway/request_curl/generate_test.go
++++ b/gateway/request_curl/generate_test.go
+@@ -35,6 +35,9 @@ func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
+ 	if !strings.Contains(examples.Curl, "curl -N --request POST") {
+ 		t.Errorf("streaming cURL example is missing -N:\n%s", examples.Curl)
+ 	}
++	if !strings.Contains(examples.Curl, "--fail-with-body") {
++		t.Errorf("cURL example does not return failure for HTTP error responses:\n%s", examples.Curl)
++	}
+ 	for _, expected := range []string{"stream=True", "response.iter_lines()", "if not data:", "[DONE]", "if not choices:"} {
+ 		if !strings.Contains(examples.Python, expected) {
+ 			t.Errorf("streaming Python example is missing %q", expected)
+diff --git a/internal/gateway/request_curl_api_test.go b/internal/gateway/request_curl_api_test.go
+index fa08bd3..fb0d5ff 100644
+--- a/internal/gateway/request_curl_api_test.go
++++ b/internal/gateway/request_curl_api_test.go
+@@ -34,6 +34,13 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T)
+ 	if examples.Curl == "" || examples.Python == "" || examples.JavaScript == "" {
+ 		t.Fatalf("expected all generated examples, got %+v", examples)
+ 	}
++	for exampleName, example := range map[string]string{
++		"cURL": examples.Curl, "Python": examples.Python, "JavaScript": examples.JavaScript,
++	} {
++		if !strings.Contains(example, "https://gateway.example/v1/chat/completions") {
++			t.Errorf("%s example does not use the incoming origin:\n%s", exampleName, example)
++		}
++	}
+ 	for _, expected := range []string{
+ 		"https://gateway.example/v1/chat/completions",
+ 		"GATEWAY_API_KEY", `"model":"local"`, `"temperature":0`,
+@@ -46,6 +53,9 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T)
+ 			t.Errorf("generated examples do not contain %q:\n%s", expected, allExamples)
+ 		}
+ 	}
++	if strings.Contains(recorder.Body.String(), "upstream.invalid") {
++		t.Fatal("generated examples exposed the configured provider URL")
++	}
+ 	if strings.Contains(recorder.Body.String(), providerSecret) {
+ 		t.Fatal("generated examples exposed the configured provider API key")
+ 	}
+diff --git a/internal/gateway/web/dashboard.css b/internal/gateway/web/dashboard.css
+index e3cacf8..99516d1 100644
+--- a/internal/gateway/web/dashboard.css
++++ b/internal/gateway/web/dashboard.css
+@@ -215,8 +215,11 @@ textarea::placeholder { color: #66717c; }
+ .info-panel h2 { font-size: 14px; }
+ .info-panel p { margin: 8px 0 15px; color: #909aa4; font-size: 11px; line-height: 1.6; }
+ .info-panel code { color: #cad6c0; font: 10px var(--mono); }
+-.code-sample { padding-top: 10px; border-top: 1px solid #283029; font: 10px var(--mono); color: #c6cec2; }
++.code-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid #283029; color: #c6cec2; }
++.code-sample code { min-width: 0; overflow-wrap: anywhere; }
+ .code-muted { color: #77837c; }
++.client-base-url-status { margin: 8px 0 0 !important; color: #9cb87b !important; }
++.client-base-url-status.error { color: #ef9785 !important; }
+ .activity { margin-top: 16px; padding: 22px 24px 0; }
+ .activity-heading { align-items: center; }
+ .activity-tools { display: flex; align-items: center; gap: 16px; }
+diff --git a/internal/gateway/web/dashboard.js b/internal/gateway/web/dashboard.js
+index d04cc4a..d1ae191 100644
+--- a/internal/gateway/web/dashboard.js
++++ b/internal/gateway/web/dashboard.js
+@@ -121,6 +121,10 @@ const modelAliasCancelButton = document.querySelector('#model-alias-cancel');
+ const modelAliasList = document.querySelector('#model-alias-list');
+ const modelAliasCount = document.querySelector('#model-alias-count');
+ const modelAliasMessage = document.querySelector('#model-alias-message');
++const clientBaseURL = document.querySelector('#client-base-url');
++const clientBaseURLCopyButton = document.querySelector('#client-base-url-copy');
++const clientBaseURLStatus = document.querySelector('#client-base-url-status');
++const clientBaseURLValue = `${window.location.origin}/v1`;
+ const presetForm = document.querySelector('#preset-form');
+ const presetNameInput = document.querySelector('#preset-name');
+ const presetProviderSelect = document.querySelector('#preset-provider');
+@@ -415,6 +419,8 @@ let audioSpeechURL = '';
+ let audioSpeechBusy = false;
+ const healthFilters = { status: 'all', capability: 'all' };
+ 
++clientBaseURL.textContent = clientBaseURLValue;
++
+ function element(tag, className, text) {
+   const node = document.createElement(tag);
+   if (className) node.className = className;
+@@ -3183,6 +3189,7 @@ function renderModelAliases(aliases) {
+     routing.append(element('code', 'alias-target-value alias-upstream-value', target?.upstream_model || '未找到目标模型'));
+ 
+     const actions = element('div', 'alias-actions');
++    actions.append(presetButton('复制别名', 'text-button', () => copyModelAlias(alias)));
+     actions.append(presetButton('编辑', 'text-button', () => editModelAlias(alias)));
+     actions.append(presetButton(alias.enabled ? '停用' : '启用', 'text-button', () => toggleModelAlias(alias)));
+     actions.append(presetButton('删除', 'text-button alias-delete', () => deleteModelAlias(alias)));
+@@ -3191,6 +3198,13 @@ function renderModelAliases(aliases) {
+   }
+ }
+ 
++async function copyModelAlias(alias) {
++  const copied = await copyText(alias.name);
++  setModelAliasMessage(copied
++    ? `别名“${alias.name}”已复制。`
++    : '无法复制模型别名，请检查浏览器剪贴板权限。', !copied);
++}
++
+ async function loadModelAliases() {
+   try {
+     const result = await fetch('/dashboard/api/model-aliases', { headers: { Accept: 'application/json' } });
+@@ -7546,6 +7560,13 @@ modelListFavoritesFilter.addEventListener('click', () => {
+ favoriteQuestionForm.addEventListener('submit', sendFavoriteQuestion);
+ modelAliasForm.addEventListener('submit', saveModelAlias);
+ modelAliasCancelButton.addEventListener('click', resetModelAliasForm);
++clientBaseURLCopyButton.addEventListener('click', async () => {
++  const copied = await copyText(clientBaseURLValue);
++  clientBaseURLStatus.textContent = copied
++    ? '已复制网关地址。'
++    : '无法复制网关地址，请检查浏览器剪贴板权限。';
++  clientBaseURLStatus.classList.toggle('error', !copied);
++});
+ presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
+ presetForm.addEventListener('submit', savePreset);
+ presetCancelButton.addEventListener('click', resetPresetForm);
+diff --git a/internal/gateway/web/index.html b/internal/gateway/web/index.html
+index 72db2da..37bfe08 100644
+--- a/internal/gateway/web/index.html
++++ b/internal/gateway/web/index.html
+@@ -185,7 +185,8 @@
+           <div>
+             <p class="eyebrow">API 请求示例</p>
+             <h2 id="request-curl-heading">生成调用代码</h2>
+-            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。</p>
++            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。网关不会校验此标识，它不是访问控制凭据。</p>
++            <p class="request-curl-intro">示例使用当前控制台的客户端网关地址，并自动请求 <code>/v1/chat/completions</code>；不要在地址中重复添加 <code>/v1</code>。这与上游服务商地址（配置中的 <code>providers[].base_url</code>）不同。</p>
+           </div>
+         </div>
+ 
+@@ -196,7 +197,7 @@
+               <select id="request-curl-model" name="model" required disabled>
+                 <option value="">正在加载模型…</option>
+               </select>
+-              <span class="request-curl-help">使用网关已配置的模型别名。</span>
++              <span class="request-curl-help">使用客户端调用的对外模型别名；网关会映射到上游模型。</span>
+             </label>
+             <label class="request-curl-field" for="request-curl-temperature">
+               <span class="field-label">温度（temperature）</span>
+@@ -935,7 +936,11 @@
+             <span class="info-glyph" aria-hidden="true">↗</span>
+             <h2>连接自己的客户端</h2>
+             <p>将任何兼容 OpenAI API 的应用指向此网关，并在 <code>model</code> 字段中选择已配置的模型别名。</p>
+-            <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
++            <div class="code-sample">
++              <code><span class="code-muted">base_url</span> = <span id="client-base-url">正在读取地址…</span></code>
++              <button id="client-base-url-copy" class="text-button" type="button">复制</button>
++            </div>
++            <p id="client-base-url-status" class="client-base-url-status" role="status" aria-live="polite"></p>
+           </section>
+         </aside>
+       </section>
+diff --git a/scripts/smoke_client_quickstart.py b/scripts/smoke_client_quickstart.py
+new file mode 100644
+index 0000000..18eb0af
+--- /dev/null
++++ b/scripts/smoke_client_quickstart.py
+@@ -0,0 +1,367 @@
++#!/usr/bin/env python3
++"""从真实仪表盘复制 cURL，并对仅监听本机的网关执行冒烟测试。
++
++需要 Go、curl、Python Playwright 和已安装的 Chromium；脚本不会下载浏览器。
++使用 --artifact-dir 或 CLIENT_QUICKSTART_ARTIFACT_DIR 指定证据目录，
++否则在 TMPDIR 下创建目录，保留完整日志、截图及验证结果。
++"""
++
++import argparse
++from contextlib import ExitStack
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++import json
++import os
++from pathlib import Path
++import shlex
++import signal
++import socket
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import traceback
++from urllib.error import URLError
++from urllib.request import ProxyHandler, build_opener
++
++
++CLIENT_KEY = "quickstart-local-client-identifier"
++PROVIDER_KEY = "quickstart-local-provider-credential"
++MODELS = {"quickstart-chat": "fixture-chat-model", "quickstart-error": "fixture-error-model"}
++ERROR_BODY = {"error": {"message": "Local fixture upstream failure", "type": "fixture_error", "code": "fixture_unavailable"}}
++SYSTEM_PROMPT = "Return the exact local fixture echo."
++
++
++def write_json(path, value):
++    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
++
++
++def make_provider(history, history_lock):
++    class Provider(BaseHTTPRequestHandler):
++        def respond(self, status, body, content_type="application/json"):
++            self.send_response(status)
++            self.send_header("Content-Type", content_type)
++            self.send_header("Content-Length", str(len(body)))
++            self.end_headers()
++            self.wfile.write(body)
++            self.wfile.flush()
++
++        def do_GET(self):
++            with history_lock:
++                history.append({"method": self.command, "path": self.path})
++            self.respond(404, b'{"error":"unexpected fixture request"}')
++
++        def do_POST(self):
++            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
++            authorization = self.headers.get_all("Authorization", [])
++            with history_lock:
++                history.append({"method": self.command, "path": self.path, "authorization": authorization, "body": body})
++            if self.path != "/v1/chat/completions":
++                self.respond(404, b'{"error":"unexpected fixture path"}')
++                return
++            if authorization != [f"Bearer {PROVIDER_KEY}"]:
++                self.respond(401, b'{"error":"wrong provider credential"}')
++                return
++            if body["model"] == MODELS["quickstart-error"]:
++                self.respond(503, json.dumps(ERROR_BODY).encode("utf-8"))
++                return
++            answer = "Local fixture echo:\n" + body["messages"][-1]["content"]
++            usage = {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}
++            if not body.get("stream"):
++                response = {
++                    "id": "chatcmpl-quickstart-local", "object": "chat.completion", "created": 0,
++                    "model": body["model"], "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
++                    "usage": usage,
++                }
++                self.respond(200, json.dumps(response, ensure_ascii=False).encode("utf-8"))
++                return
++            events = [
++                {"choices": [{"index": 0, "delta": {"role": "assistant"}}]},
++                {"choices": [{"index": 0, "delta": {"content": answer[:12]}}]},
++                {"choices": [{"index": 0, "delta": {"content": answer[12:]}, "finish_reason": "stop"}]},
++                {"choices": [], "usage": usage},
++                "[DONE]",
++            ]
++            self.send_response(200)
++            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
++            self.send_header("Cache-Control", "no-cache")
++            self.end_headers()
++            for event in events:
++                data = event if isinstance(event, str) else json.dumps(event, ensure_ascii=False)
++                self.wfile.write(("data: " + data + "\n\n").encode("utf-8"))
++                self.wfile.flush()
++                time.sleep(0.15)
++
++        def log_message(self, format_string, *args):
++            return
++
++    return ThreadingHTTPServer(("127.0.0.1", 0), Provider)
++
++
++def stop_gateway(process):
++    if process.poll() is None:
++        process.terminate()
++    try:
++        process.wait(timeout=5)
++    except subprocess.TimeoutExpired:
++        process.kill()
++        process.wait(timeout=5)
++
++
++def stop_provider(provider, thread):
++    provider.shutdown()
++    provider.server_close()
++    thread.join(timeout=5)
++
++
++def execute_copied_command(command, case_dir, environment):
++    lines = []
++    arrivals = []
++    started = time.monotonic()
++    with (case_dir / "stderr.txt").open("w", encoding="utf-8") as stderr:
++        with subprocess.Popen(
++            ["bash", "-o", "errexit", "-o", "pipefail"], cwd=case_dir, env=environment,
++            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
++            text=True, encoding="utf-8", start_new_session=True,
++        ) as process:
++            def observe_output():
++                for line in process.stdout:
++                    lines.append(line)
++                    if line.startswith("data:"):
++                        arrivals.append({"elapsed_seconds": round(time.monotonic() - started, 6), "data": line[5:].strip()})
++
++            observer = threading.Thread(target=observe_output, daemon=True)
++            observer.start()
++            try:
++                process.stdin.write(command)
++                process.stdin.close()
++                process.wait(timeout=20)
++            except BaseException:
++                try:
++                    os.killpg(process.pid, signal.SIGKILL)
++                except ProcessLookupError:
++                    pass
++                process.wait(timeout=5)
++                raise
++            finally:
++                observer.join(timeout=5)
++                (case_dir / "stdout.txt").write_text("".join(lines), encoding="utf-8")
++                write_json(case_dir / "sse-timeline.json", arrivals)
++    return subprocess.CompletedProcess(
++        process.args, process.returncode, "".join(lines), (case_dir / "stderr.txt").read_text(encoding="utf-8"),
++    ), arrivals
++
++
++def run_smoke(output_dir, validation, history, browser_events, report, verify):
++    from playwright.sync_api import expect, sync_playwright
++
++    repo_root = Path(__file__).resolve().parent.parent
++    with tempfile.TemporaryDirectory(prefix="client-quickstart-runtime-") as temporary, ExitStack() as resources:
++        runtime = Path(temporary)
++        binary = runtime / "llm-router"
++        with (output_dir / "build.log").open("w", encoding="utf-8") as build_log:
++            build = subprocess.run(
++                ["go", "build", "-o", str(binary), "./cmd/llm-router"], cwd=repo_root,
++                env=dict(os.environ, GOPROXY="off", GOSUMDB="off", GOTOOLCHAIN="local"),
++                stdout=build_log, stderr=subprocess.STDOUT, text=True, timeout=600,
++            )
++        report(f"go build exit: {build.returncode}\n{(output_dir / 'build.log').read_text(encoding='utf-8')}")
++        verify("gateway builds without network access", build.returncode == 0, "See build.log")
++        local_env = {"PATH": os.environ["PATH"], "HOME": temporary, "TMPDIR": temporary, "LANG": "C.UTF-8", "NO_PROXY": "*"}
++        if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
++            local_env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
++        curl_home = runtime / "curl"
++        curl_home.mkdir()
++        (curl_home / ".curlrc").write_text(
++            'dump-header = "response.headers"\nconnect-timeout = 3\nmax-time = 15\nsilent\nshow-error\nnoproxy = "*"\n',
++            encoding="utf-8",
++        )
++        history_lock = threading.Lock()
++        provider = make_provider(history, history_lock)
++        thread = threading.Thread(target=provider.serve_forever, daemon=True)
++        thread.start()
++        resources.callback(stop_provider, provider, thread)
++        with socket.socket() as listener:
++            listener.bind(("127.0.0.1", 0))
++            address = f"127.0.0.1:{listener.getsockname()[1]}"
++        gateway_url = "http://" + address
++        validation["gateway_url"] = gateway_url
++        validation["upstream_url"] = f"http://127.0.0.1:{provider.server_port}/v1"
++        config = runtime / "gateway.yaml"
++        config.write_text(json.dumps({
++            "server": {"address": address},
++            "providers": [{
++                "name": "quickstart-local", "base_url": validation["upstream_url"],
++                "api_key": "${QUICKSTART_PROVIDER_KEY}",
++                "models": [{"alias": alias, "model": model} for alias, model in MODELS.items()],
++            }],
++        }), encoding="utf-8")
++        gateway_log = resources.enter_context((output_dir / "gateway.log").open("w", encoding="utf-8"))
++        gateway = subprocess.Popen(
++            [str(binary), "--config", str(config)], cwd=runtime,
++            env=dict(local_env, QUICKSTART_PROVIDER_KEY=PROVIDER_KEY), stdout=gateway_log, stderr=subprocess.STDOUT,
++        )
++        resources.callback(stop_gateway, gateway)
++        http = build_opener(ProxyHandler({}))
++        deadline = time.monotonic() + 30
++        while time.monotonic() < deadline:
++            if gateway.poll() is not None:
++                raise RuntimeError(f"Gateway exited during startup: {gateway.returncode}; see gateway.log")
++            try:
++                with http.open(gateway_url + "/v1/models", timeout=1) as response:
++                    models = json.load(response)
++                break
++            except (OSError, URLError):
++                time.sleep(0.1)
++        else:
++            raise TimeoutError("Gateway did not become ready; see gateway.log")
++        write_json(output_dir / "models.json", models)
++        verify("clients see public model aliases", {model["id"] for model in models["data"]} == set(MODELS), models)
++        playwright = resources.enter_context(sync_playwright())
++        browser = resources.enter_context(playwright.chromium.launch(headless=True, env=local_env))
++        context = resources.enter_context(browser.new_context(viewport={"width": 1440, "height": 1100}))
++        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=gateway_url)
++
++        def local_requests_only(route):
++            if route.request.url.startswith(gateway_url + "/"):
++                route.continue_()
++            else:
++                browser_events["blocked_requests"].append(route.request.url)
++                route.abort()
++
++        context.route("**/*", local_requests_only)
++        page = context.new_page()
++        page.set_default_timeout(30000)
++        page.set_default_navigation_timeout(30000)
++        page.on("pageerror", lambda error: browser_events["page_errors"].append(str(error)))
++        page.on("console", lambda message: browser_events["console_errors"].append(message.text) if message.type == "error" else None)
++        page.on("response", lambda response: browser_events["http_errors"].append({"url": response.url, "status": response.status}) if response.status >= 400 else None)
++        try:
++            page.goto(gateway_url + "/#request-curl", wait_until="domcontentloaded")
++            expect(page.locator("#request-curl-model")).to_be_enabled()
++            for name, alias, stream, expected_status in (
++                ("json", "quickstart-chat", False, 200),
++                ("stream", "quickstart-chat", True, 200),
++                ("error", "quickstart-error", False, 503),
++            ):
++                case_dir = output_dir / name
++                case_dir.mkdir(exist_ok=True)
++                prompt = f'{name}: 中文第一行\n第二行：\'单引号\' 和 "双引号"；反斜杠 \\、变量 ${{value}}、反引号 `、& 与 <tag>'
++                payload = {"model": alias, "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}], "temperature": 0, "max_tokens": 48, "stream": stream}
++                page.locator("#request-curl-model").select_option(alias)
++                page.locator("#request-curl-temperature").fill("0")
++                page.locator("#request-curl-max-tokens").fill("48")
++                stream_toggle = page.locator("#request-curl-stream")
++                if stream_toggle.is_checked() != stream:
++                    page.locator('label[for="request-curl-stream"]').click()
++                verify(f"{name}: visible stream control matches request", stream_toggle.is_checked() == stream, stream_toggle.is_checked())
++                page.locator("#request-curl-system").fill(SYSTEM_PROMPT)
++                page.locator("#request-curl-message").fill(prompt)
++                with history_lock:
++                    previous_count = len(history)
++                with page.expect_response(lambda response: response.url == gateway_url + "/dashboard/api/request-curl" and response.request.method == "POST") as generated:
++                    page.locator("#request-curl-generate").click()
++                verify(f"{name}: UI generates examples", generated.value.status == 200, f"HTTP {generated.value.status}")
++                page.locator("#request-curl-tab-curl").click()
++                page.evaluate("() => navigator.clipboard.writeText('clipboard smoke sentinel')")
++                page.locator("#request-curl-copy").click()
++                expect(page.locator("#request-curl-status")).to_have_text("代码已复制。")
++                command = page.evaluate("() => navigator.clipboard.readText()")
++                verify(f"{name}: real clipboard matches displayed cURL", bool(command) and command == page.locator("#request-curl-code code").text_content() == generated.value.json()["curl"], "Read navigator.clipboard after clicking Copy; no clipboard mocks")
++                (case_dir / "command.sh").write_text(command + "\n", encoding="utf-8")
++                parts = shlex.split(command)
++                verify(f"{name}: cURL targets gateway /v1 exactly once", parts[parts.index("--url") + 1] == gateway_url + "/v1/chat/completions", command)
++                verify(f"{name}: cURL preserves public alias and request", json.loads(parts[parts.index("--data-raw") + 1]) == payload, payload)
++                verify(f"{name}: cURL uses safe client identifier placeholder", "${GATEWAY_API_KEY:?" in command and "${GATEWAY_API_KEY}" in command and CLIENT_KEY not in command and PROVIDER_KEY not in command, command)
++                verify(f"{name}: cURL exposes HTTP failures and streaming mode", "--fail-with-body" in parts and ("-N" in parts) == stream, command)
++                with history_lock:
++                    verify(f"{name}: generate and Copy do not call upstream", len(history) == previous_count, f"upstream requests: {len(history)}")
++                report(f"\n{name.upper()} copied command (executed verbatim):\n{command}")
++                completed, arrivals = execute_copied_command(
++                    command, case_dir, dict(local_env, CURL_HOME=str(curl_home), GATEWAY_API_KEY=CLIENT_KEY),
++                )
++                headers = (case_dir / "response.headers").read_text(encoding="utf-8")
++                status = [int(line.split()[1]) for line in headers.splitlines() if line.startswith("HTTP/")][-1]
++                validation["cases"].append({"name": name, "http_status": status, "curl_exit": completed.returncode, "client_model": alias, "upstream_model": MODELS[alias], "stream": stream})
++                report(f"{name.upper()} curl exit: {completed.returncode}; HTTP {status}\nResponse headers:\n{headers}Response body:\n{completed.stdout}\ncurl stderr:\n{completed.stderr}")
++                verify(f"{name}: HTTP status and curl exit match", status == expected_status and completed.returncode == (22 if expected_status >= 400 else 0), validation["cases"][-1])
++                with history_lock:
++                    requests = list(history[previous_count:])
++                expected_body = dict(payload, model=MODELS[alias])
++                if stream:
++                    expected_body["stream_options"] = {"include_usage": True}
++                verify(f"{name}: upstream receives one mapped request with only its provider credential", requests == [{"method": "POST", "path": "/v1/chat/completions", "authorization": [f"Bearer {PROVIDER_KEY}"], "body": expected_body}], requests)
++                verify(f"{name}: response does not disclose either credential", all(key not in completed.stdout + completed.stderr for key in (CLIENT_KEY, PROVIDER_KEY)), "Only synthetic local credentials are used")
++                if expected_status >= 400:
++                    verify("error: upstream JSON body survives --fail-with-body", json.loads(completed.stdout) == ERROR_BODY, completed.stdout)
++                elif stream:
++                    events = [line[5:].strip() for line in completed.stdout.splitlines() if line.startswith("data:")]
++                    write_json(output_dir / "stream-timeline.json", arrivals)
++                    report("SSE arrival timeline:\n" + json.dumps(arrivals, ensure_ascii=False, indent=2))
++                    verify("stream: final SSE event is [DONE]", bool(events) and events[-1] == "[DONE]" and events.count("[DONE]") == 1, events)
++                    content_arrivals = [event["elapsed_seconds"] for event in arrivals[:-1] if any(choice.get("delta", {}).get("content") for choice in json.loads(event["data"]).get("choices", []))]
++                    verify("stream: content chunks arrive separately before [DONE]", len(content_arrivals) >= 2 and content_arrivals[1] - content_arrivals[0] >= 0.05 and arrivals[-1]["elapsed_seconds"] - content_arrivals[0] >= 0.1, arrivals)
++                    answer = "".join(choice.get("delta", {}).get("content", "") for event in events[:-1] for choice in json.loads(event).get("choices", []))
++                    verify("stream: exact echo survives SSE", answer == "Local fixture echo:\n" + prompt, answer)
++                else:
++                    response = json.loads(completed.stdout)
++                    verify("json: exact echo survives forwarding", response["choices"][0]["message"]["content"] == "Local fixture echo:\n" + prompt, response)
++            verify("browser has no errors or nonlocal requests", not any(browser_events.values()), browser_events)
++            verify("only the three copied commands reach upstream", len(history) == 3, f"upstream requests: {len(history)}")
++        finally:
++            prior_failure = sys.exc_info()[0] is not None
++            try:
++                page.locator("#request-curl").screenshot(path=str(output_dir / "screenshot.png"), timeout=15000)
++            except Exception as error:
++                report(f"Screenshot failed: {error}")
++                if not prior_failure:
++                    raise
++
++
++def main():
++    parser = argparse.ArgumentParser(description="在真实仪表盘中复制并执行 cURL，验证本机网关与上游。")
++    parser.add_argument("--artifact-dir", default=os.environ.get("CLIENT_QUICKSTART_ARTIFACT_DIR"), help="证据输出目录；默认读取 CLIENT_QUICKSTART_ARTIFACT_DIR，未设置时在 TMPDIR 下创建")
++    args = parser.parse_args()
++    if os.environ.get("TMPDIR"):
++        Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
++    output_dir = Path(args.artifact_dir).expanduser() if args.artifact_dir else Path(tempfile.mkdtemp(prefix="client-quickstart-smoke-"))
++    output_dir.mkdir(parents=True, exist_ok=True)
++    output_dir = output_dir.resolve()
++    validation = {"status": "running", "checks": [], "cases": [], "artifact_dir": str(output_dir)}
++    history = []
++    browser_events = {"page_errors": [], "console_errors": [], "http_errors": [], "blocked_requests": []}
++    transcript = []
++
++    def report(message):
++        transcript.append(message)
++        print(message, flush=True)
++
++    def verify(name, condition, detail):
++        validation["checks"].append({"name": name, "passed": bool(condition), "detail": detail})
++        report(f"{'PASS' if condition else 'FAIL'} {name}")
++        if not condition:
++            raise AssertionError(f"{name}: {detail}")
++
++    def interrupted(signum, frame):
++        raise KeyboardInterrupt(f"Received signal {signum}")
++
++    signal.signal(signal.SIGTERM, interrupted)
++    report(f"Client quickstart smoke artifacts: {output_dir}")
++    try:
++        run_smoke(output_dir, validation, history, browser_events, report, verify)
++        validation["status"] = "passed"
++    except (Exception, KeyboardInterrupt):
++        validation["status"] = "failed"
++        validation["error"] = traceback.format_exc()
++        report(validation["error"])
++    finally:
++        write_json(output_dir / "upstream-requests.json", history)
++        write_json(output_dir / "browser-events.json", browser_events)
++        write_json(output_dir / "validation.json", validation)
++        report(f"Client quickstart smoke {validation['status']}. Artifacts: {output_dir}")
++        (output_dir / "run.log").write_text("\n".join(transcript) + "\n", encoding="utf-8")
++    return 0 if validation["status"] == "passed" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

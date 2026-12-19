@@ -1,0 +1,159 @@
+Client quickstart smoke artifacts: /tmp/router-client-round3-20261219-095634/runner-temp/client-quickstart-artifacts
+go build exit: 0
+
+PASS gateway builds without network access
+PASS clients see public model aliases
+PASS json: visible stream control matches request
+PASS json: UI generates examples
+PASS json: real clipboard matches displayed cURL
+PASS json: cURL targets gateway /v1 exactly once
+PASS json: cURL preserves public alias and request
+PASS json: cURL uses safe client identifier placeholder
+PASS json: cURL exposes HTTP failures and streaming mode
+PASS json: generate and Copy do not call upstream
+
+JSON copied command (executed verbatim):
+: "${GATEWAY_API_KEY:?请先设置环境变量 GATEWAY_API_KEY}"
+curl --request POST \
+  --fail-with-body \
+  --url 'http://127.0.0.1:48165/v1/chat/completions' \
+  --header "Authorization: Bearer ${GATEWAY_API_KEY}" \
+  --header 'Content-Type: application/json' \
+  --data-raw '{"max_tokens":48,"messages":[{"content":"Return the exact local fixture echo.","role":"system"},{"content":"json: 中文第一行\n第二行：'"'"'单引号'"'"' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、\u0026 与 \u003ctag\u003e","role":"user"}],"model":"quickstart-chat","stream":false,"temperature":0}'
+JSON curl exit: 0; HTTP 200
+Response headers:
+HTTP/1.1 200 OK
+Content-Type: application/json
+X-Llm-Router-Fallback: false
+X-Llm-Router-Model: quickstart-chat
+X-Llm-Router-Provider: quickstart-local
+X-Llm-Router-Request-Id: 1797674346705051088
+X-Llm-Router-Requested-Model: quickstart-chat
+X-Llm-Router-Upstream-Model: fixture-chat-model
+Date: Sat, 19 Dec 2026 09:59:06 GMT
+Content-Length: 431
+
+Response body:
+{"id": "chatcmpl-quickstart-local", "object": "chat.completion", "created": 0, "model": "fixture-chat-model", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Local fixture echo:\njson: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}}
+curl stderr:
+
+PASS json: HTTP status and curl exit match
+PASS json: upstream receives one mapped request with only its provider credential
+PASS json: response does not disclose either credential
+PASS json: exact echo survives forwarding
+PASS stream: visible stream control matches request
+PASS stream: UI generates examples
+PASS stream: real clipboard matches displayed cURL
+PASS stream: cURL targets gateway /v1 exactly once
+PASS stream: cURL preserves public alias and request
+PASS stream: cURL uses safe client identifier placeholder
+PASS stream: cURL exposes HTTP failures and streaming mode
+PASS stream: generate and Copy do not call upstream
+
+STREAM copied command (executed verbatim):
+: "${GATEWAY_API_KEY:?请先设置环境变量 GATEWAY_API_KEY}"
+curl -N --request POST \
+  --fail-with-body \
+  --url 'http://127.0.0.1:48165/v1/chat/completions' \
+  --header "Authorization: Bearer ${GATEWAY_API_KEY}" \
+  --header 'Content-Type: application/json' \
+  --data-raw '{"max_tokens":48,"messages":[{"content":"Return the exact local fixture echo.","role":"system"},{"content":"stream: 中文第一行\n第二行：'"'"'单引号'"'"' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、\u0026 与 \u003ctag\u003e","role":"user"}],"model":"quickstart-chat","stream":true,"temperature":0}'
+STREAM curl exit: 0; HTTP 200
+Response headers:
+HTTP/1.1 200 OK
+Cache-Control: no-cache
+Content-Type: text/event-stream
+X-Llm-Router-Fallback: false
+X-Llm-Router-Model: quickstart-chat
+X-Llm-Router-Provider: quickstart-local
+X-Llm-Router-Request-Id: 1797674354908531110
+X-Llm-Router-Requested-Model: quickstart-chat
+X-Llm-Router-Upstream-Model: fixture-chat-model
+Date: Sat, 19 Dec 2026 09:59:14 GMT
+Transfer-Encoding: chunked
+
+Response body:
+data: {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
+
+data: {"choices": [{"index": 0, "delta": {"content": "Local fixtur"}}]}
+
+data: {"choices": [{"index": 0, "delta": {"content": "e echo:\nstream: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>"}, "finish_reason": "stop"}]}
+
+data: {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}}
+
+data: [DONE]
+
+
+curl stderr:
+
+PASS stream: HTTP status and curl exit match
+PASS stream: upstream receives one mapped request with only its provider credential
+PASS stream: response does not disclose either credential
+SSE arrival timeline:
+[
+  {
+    "elapsed_seconds": 0.299279,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}}]}"
+  },
+  {
+    "elapsed_seconds": 0.575657,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Local fixtur\"}}]}"
+  },
+  {
+    "elapsed_seconds": 0.769986,
+    "data": "{\"choices\": [{\"index\": 0, \"delta\": {\"content\": \"e echo:\\nstream: 中文第一行\\n第二行：'单引号' 和 \\\"双引号\\\"；反斜杠 \\\\、变量 ${value}、反引号 `、& 与 <tag>\"}, \"finish_reason\": \"stop\"}]}"
+  },
+  {
+    "elapsed_seconds": 0.970828,
+    "data": "{\"choices\": [], \"usage\": {\"prompt_tokens\": 7, \"completion_tokens\": 5, \"total_tokens\": 12}}"
+  },
+  {
+    "elapsed_seconds": 1.173794,
+    "data": "[DONE]"
+  }
+]
+PASS stream: final SSE event is [DONE]
+PASS stream: content chunks arrive separately before [DONE]
+PASS stream: exact echo survives SSE
+PASS error: visible stream control matches request
+PASS error: UI generates examples
+PASS error: real clipboard matches displayed cURL
+PASS error: cURL targets gateway /v1 exactly once
+PASS error: cURL preserves public alias and request
+PASS error: cURL uses safe client identifier placeholder
+PASS error: cURL exposes HTTP failures and streaming mode
+PASS error: generate and Copy do not call upstream
+
+ERROR copied command (executed verbatim):
+: "${GATEWAY_API_KEY:?请先设置环境变量 GATEWAY_API_KEY}"
+curl --request POST \
+  --fail-with-body \
+  --url 'http://127.0.0.1:48165/v1/chat/completions' \
+  --header "Authorization: Bearer ${GATEWAY_API_KEY}" \
+  --header 'Content-Type: application/json' \
+  --data-raw '{"max_tokens":48,"messages":[{"content":"Return the exact local fixture echo.","role":"system"},{"content":"error: 中文第一行\n第二行：'"'"'单引号'"'"' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、\u0026 与 \u003ctag\u003e","role":"user"}],"model":"quickstart-error","stream":false,"temperature":0}'
+ERROR curl exit: 22; HTTP 503
+Response headers:
+HTTP/1.1 503 Service Unavailable
+Content-Type: application/json
+X-Llm-Router-Fallback: false
+X-Llm-Router-Model: quickstart-error
+X-Llm-Router-Provider: quickstart-local
+X-Llm-Router-Request-Id: 1797674362191470594
+X-Llm-Router-Requested-Model: quickstart-error
+X-Llm-Router-Upstream-Model: fixture-error-model
+Date: Sat, 19 Dec 2026 09:59:22 GMT
+Content-Length: 112
+
+Response body:
+{"error": {"message": "Local fixture upstream failure", "type": "fixture_error", "code": "fixture_unavailable"}}
+curl stderr:
+curl: (22) The requested URL returned error: 503
+
+PASS error: HTTP status and curl exit match
+PASS error: upstream receives one mapped request with only its provider credential
+PASS error: response does not disclose either credential
+PASS error: upstream JSON body survives --fail-with-body
+PASS browser has no errors or nonlocal requests
+PASS only the three copied commands reach upstream
+Client quickstart smoke passed. Artifacts: /tmp/router-client-round3-20261219-095634/runner-temp/client-quickstart-artifacts

@@ -31,6 +31,9 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 		t.Fatalf("decode examples: %v", err)
 	}
 	allExamples := examples.Curl + "\n" + examples.Python + "\n" + examples.JavaScript
+	if examples.Curl == "" || examples.Python == "" || examples.JavaScript == "" {
+		t.Fatalf("expected all generated examples, got %+v", examples)
+	}
 	for exampleName, example := range map[string]string{
 		"cURL": examples.Curl, "Python": examples.Python, "JavaScript": examples.JavaScript,
 	} {
@@ -39,6 +42,7 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 		}
 	}
 	for _, expected := range []string{
+		"https://gateway.example/v1/chat/completions",
 		"GATEWAY_API_KEY", `"model":"local"`, `"temperature":0`,
 		`"max_tokens":32`, `"stream":true`,
 		`"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`,

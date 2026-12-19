@@ -1,0 +1,11 @@
+HTTP/1.1 503 Service Unavailable
+Content-Type: application/json
+X-Llm-Router-Fallback: false
+X-Llm-Router-Model: quickstart-error
+X-Llm-Router-Provider: quickstart-local
+X-Llm-Router-Request-Id: 1797674362191470594
+X-Llm-Router-Requested-Model: quickstart-error
+X-Llm-Router-Upstream-Model: fixture-error-model
+Date: Sat, 19 Dec 2026 09:59:22 GMT
+Content-Length: 112
+

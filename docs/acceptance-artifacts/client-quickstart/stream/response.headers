@@ -1,0 +1,12 @@
+HTTP/1.1 200 OK
+Cache-Control: no-cache
+Content-Type: text/event-stream
+X-Llm-Router-Fallback: false
+X-Llm-Router-Model: quickstart-chat
+X-Llm-Router-Provider: quickstart-local
+X-Llm-Router-Request-Id: 1797674354908531110
+X-Llm-Router-Requested-Model: quickstart-chat
+X-Llm-Router-Upstream-Model: fixture-chat-model
+Date: Sat, 19 Dec 2026 09:59:14 GMT
+Transfer-Encoding: chunked
+

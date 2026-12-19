@@ -1,0 +1,74 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "authorization": [
+      "Bearer [REDACTED SYNTHETIC PROVIDER CREDENTIAL]"
+    ],
+    "body": {
+      "max_tokens": 48,
+      "messages": [
+        {
+          "content": "Return the exact local fixture echo.",
+          "role": "system"
+        },
+        {
+          "content": "json: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>",
+          "role": "user"
+        }
+      ],
+      "model": "fixture-chat-model",
+      "stream": false,
+      "temperature": 0
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "authorization": [
+      "Bearer [REDACTED SYNTHETIC PROVIDER CREDENTIAL]"
+    ],
+    "body": {
+      "max_tokens": 48,
+      "messages": [
+        {
+          "content": "Return the exact local fixture echo.",
+          "role": "system"
+        },
+        {
+          "content": "stream: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>",
+          "role": "user"
+        }
+      ],
+      "model": "fixture-chat-model",
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "temperature": 0
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "authorization": [
+      "Bearer [REDACTED SYNTHETIC PROVIDER CREDENTIAL]"
+    ],
+    "body": {
+      "max_tokens": 48,
+      "messages": [
+        {
+          "content": "Return the exact local fixture echo.",
+          "role": "system"
+        },
+        {
+          "content": "error: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>",
+          "role": "user"
+        }
+      ],
+      "model": "fixture-error-model",
+      "stream": false,
+      "temperature": 0
+    }
+  }
+]

@@ -1,0 +1,1 @@
+{"id": "chatcmpl-quickstart-local", "object": "chat.completion", "created": 0, "model": "fixture-chat-model", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Local fixture echo:\njson: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}}

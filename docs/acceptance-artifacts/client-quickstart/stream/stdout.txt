@@ -1,0 +1,10 @@
+data: {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
+
+data: {"choices": [{"index": 0, "delta": {"content": "Local fixtur"}}]}
+
+data: {"choices": [{"index": 0, "delta": {"content": "e echo:\nstream: 中文第一行\n第二行：'单引号' 和 \"双引号\"；反斜杠 \\、变量 ${value}、反引号 `、& 与 <tag>"}, "finish_reason": "stop"}]}
+
+data: {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}}
+
+data: [DONE]
+
