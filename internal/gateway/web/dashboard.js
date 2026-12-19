@@ -121,6 +121,10 @@ const modelAliasCancelButton = document.querySelector('#model-alias-cancel');
 const modelAliasList = document.querySelector('#model-alias-list');
 const modelAliasCount = document.querySelector('#model-alias-count');
 const modelAliasMessage = document.querySelector('#model-alias-message');
+const clientBaseURL = document.querySelector('#client-base-url');
+const clientBaseURLCopyButton = document.querySelector('#client-base-url-copy');
+const clientBaseURLStatus = document.querySelector('#client-base-url-status');
+const clientBaseURLValue = `${window.location.origin}/v1`;
 const presetForm = document.querySelector('#preset-form');
 const presetNameInput = document.querySelector('#preset-name');
 const presetProviderSelect = document.querySelector('#preset-provider');
@@ -414,6 +418,8 @@ let audioTranscriptionBusy = false;
 let audioSpeechURL = '';
 let audioSpeechBusy = false;
 const healthFilters = { status: 'all', capability: 'all' };
+
+clientBaseURL.textContent = clientBaseURLValue;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -3183,12 +3189,20 @@ function renderModelAliases(aliases) {
     routing.append(element('code', 'alias-target-value alias-upstream-value', target?.upstream_model || '未找到目标模型'));
 
     const actions = element('div', 'alias-actions');
+    actions.append(presetButton('复制别名', 'text-button', () => copyModelAlias(alias)));
     actions.append(presetButton('编辑', 'text-button', () => editModelAlias(alias)));
     actions.append(presetButton(alias.enabled ? '停用' : '启用', 'text-button', () => toggleModelAlias(alias)));
     actions.append(presetButton('删除', 'text-button alias-delete', () => deleteModelAlias(alias)));
     card.append(heading, routing, actions);
     modelAliasList.append(card);
   }
+}
+
+async function copyModelAlias(alias) {
+  const copied = await copyText(alias.name);
+  setModelAliasMessage(copied
+    ? `别名“${alias.name}”已复制。`
+    : '无法复制模型别名，请检查浏览器剪贴板权限。', !copied);
 }
 
 async function loadModelAliases() {
@@ -7546,6 +7560,13 @@ modelListFavoritesFilter.addEventListener('click', () => {
 favoriteQuestionForm.addEventListener('submit', sendFavoriteQuestion);
 modelAliasForm.addEventListener('submit', saveModelAlias);
 modelAliasCancelButton.addEventListener('click', resetModelAliasForm);
+clientBaseURLCopyButton.addEventListener('click', async () => {
+  const copied = await copyText(clientBaseURLValue);
+  clientBaseURLStatus.textContent = copied
+    ? '已复制网关地址。'
+    : '无法复制网关地址，请检查浏览器剪贴板权限。';
+  clientBaseURLStatus.classList.toggle('error', !copied);
+});
 presetProviderSelect.addEventListener('change', () => renderPresetModelChoices(presetProviderSelect.value));
 presetForm.addEventListener('submit', savePreset);
 presetCancelButton.addEventListener('click', resetPresetForm);

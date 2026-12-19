@@ -935,7 +935,11 @@
             <span class="info-glyph" aria-hidden="true">↗</span>
             <h2>连接自己的客户端</h2>
             <p>将任何兼容 OpenAI API 的应用指向此网关，并在 <code>model</code> 字段中选择已配置的模型别名。</p>
-            <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
+            <div class="code-sample">
+              <code><span class="code-muted">base_url</span> = <span id="client-base-url">正在读取地址…</span></code>
+              <button id="client-base-url-copy" class="text-button" type="button">复制</button>
+            </div>
+            <p id="client-base-url-status" class="client-base-url-status" role="status" aria-live="polite"></p>
           </section>
         </aside>
       </section>

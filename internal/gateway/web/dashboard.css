@@ -215,8 +215,11 @@ textarea::placeholder { color: #66717c; }
 .info-panel h2 { font-size: 14px; }
 .info-panel p { margin: 8px 0 15px; color: #909aa4; font-size: 11px; line-height: 1.6; }
 .info-panel code { color: #cad6c0; font: 10px var(--mono); }
-.code-sample { padding-top: 10px; border-top: 1px solid #283029; font: 10px var(--mono); color: #c6cec2; }
+.code-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid #283029; color: #c6cec2; }
+.code-sample code { min-width: 0; overflow-wrap: anywhere; }
 .code-muted { color: #77837c; }
+.client-base-url-status { margin: 8px 0 0 !important; color: #9cb87b !important; }
+.client-base-url-status.error { color: #ef9785 !important; }
 .activity { margin-top: 16px; padding: 22px 24px 0; }
 .activity-heading { align-items: center; }
 .activity-tools { display: flex; align-items: center; gap: 16px; }
