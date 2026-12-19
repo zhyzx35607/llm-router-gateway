@@ -32,6 +32,7 @@
           <a class="health-link" href="#model-compare">模型对照</a>
           <a class="health-link" href="#provider-latency">速度对比</a>
           <a class="health-link" href="#connection-check">真实聊天试测</a>
+          <a class="health-link" href="#provider-live-probe">服务商实时探测</a>
           <a class="health-link" href="/model-playground/">模型试用</a>
           <a class="health-link" href="#chat-workspace">对话</a>
           <a class="health-link" href="#request-curl">代码示例</a>
@@ -125,6 +126,57 @@
             <p id="connection-check-route-summary" class="trial-route-summary"></p>
             <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
           </details>
+        </section>
+      </section>
+
+      <section class="provider-live-probe panel" id="provider-live-probe" aria-labelledby="provider-live-probe-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">手动上游调用</p>
+            <h2 id="provider-live-probe-heading">服务商实时探测</h2>
+            <p class="provider-live-probe-intro">选择具体服务商和模型，直接检查上游响应；仅在点击发送时发起调用。</p>
+          </div>
+        </div>
+        <p class="provider-live-probe-notice">真实上游调用可能产生费用。此工具仅手动触发，不会自动探测，也不会改变请求路由。服务商密钥保留在服务器端，本页面不会要求或传输密钥。</p>
+        <form id="provider-live-probe-form">
+          <div class="provider-live-probe-controls">
+            <label class="provider-live-probe-field" for="provider-live-probe-provider">
+              <span class="field-label">服务商</span>
+              <select id="provider-live-probe-provider" name="provider" required disabled>
+                <option value="">请先读取服务商模型</option>
+              </select>
+            </label>
+            <label class="provider-live-probe-field" for="provider-live-probe-model">
+              <span class="field-label">模型</span>
+              <select id="provider-live-probe-model" name="model" required disabled>
+                <option value="">请先选择服务商</option>
+              </select>
+            </label>
+            <label class="provider-live-probe-field provider-live-probe-mode" for="provider-live-probe-mode">
+              <span class="field-label">响应方式</span>
+              <select id="provider-live-probe-mode" name="mode">
+                <option value="regular">普通响应</option>
+                <option value="stream">流式响应</option>
+              </select>
+            </label>
+            <div class="provider-live-probe-buttons">
+              <button id="provider-live-probe-load" class="text-button" type="button">读取服务商模型</button>
+            </div>
+          </div>
+          <label class="field-label provider-live-probe-message-label" for="provider-live-probe-message">测试消息</label>
+          <textarea id="provider-live-probe-message" name="message" rows="3" required placeholder="输入要发送给所选上游模型的消息。"></textarea>
+          <div class="provider-live-probe-submit-row">
+            <p id="provider-live-probe-status" class="provider-live-probe-status" role="status" aria-live="polite">点击“读取服务商模型”加载可选项；不会自动发送探测请求。</p>
+            <button id="provider-live-probe-send" class="send-button" type="submit" disabled><span>发送探测</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+        <section id="provider-live-probe-result" class="provider-live-probe-result" aria-label="探测结果" hidden>
+          <div class="provider-live-probe-result-heading">
+            <h3>上游响应</h3>
+            <p id="provider-live-probe-meta" class="provider-live-probe-meta"></p>
+          </div>
+          <pre id="provider-live-probe-response" aria-live="polite"></pre>
+          <p id="provider-live-probe-error" class="provider-live-probe-error" role="alert" hidden></p>
         </section>
       </section>
 

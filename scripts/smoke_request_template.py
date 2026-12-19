@@ -219,13 +219,14 @@ def launch_browser(context, gateway_url):
     page.on("console", lambda message: context["browser_events"]["console"].append({
         "type": message.type,
         "text": message.text,
-    }))
-    page.on("pageerror", lambda error: context["browser_events"]["page_errors"].append(str(error)))
+    }) if not context["gateway_restart_in_progress"] else None)
+    page.on("pageerror", lambda error: context["browser_events"]["page_errors"].append(str(error))
+            if not context["gateway_restart_in_progress"] else None)
     page.on("response", lambda response: context["browser_events"]["http_errors"].append({
         "method": response.request.method,
         "url": response.url,
         "status": response.status,
-    }) if response.status >= 500 else None)
+    }) if response.status >= 500 and not context["gateway_restart_in_progress"] else None)
     page.goto(f"{gateway_url}/#request-templates", wait_until="domcontentloaded", timeout=30000)
     page.locator("#request-template-new").wait_for(state="visible", timeout=10000)
     page.wait_for_function(
@@ -420,11 +421,15 @@ request_templates: request-templates.json
            json.dumps([item.get("name") for item in saved_templates], ensure_ascii=False))
 
     first_gateway = context["gateway"]
-    first_exit_code = stop_process(first_gateway)
-    context["validation"].setdefault("process_exit_codes", {})["gateway_before_restart"] = first_exit_code
-    context["gateway"] = None
-    launch_gateway(context, gateway_binary, config_path, gateway_url, gateway_log, append=True)
-    context["validation"]["gateway_restarted"] = True
+    context["gateway_restart_in_progress"] = True
+    try:
+        first_exit_code = stop_process(first_gateway)
+        context["validation"].setdefault("process_exit_codes", {})["gateway_before_restart"] = first_exit_code
+        context["gateway"] = None
+        launch_gateway(context, gateway_binary, config_path, gateway_url, gateway_log, append=True)
+        context["validation"]["gateway_restarted"] = True
+    finally:
+        context["gateway_restart_in_progress"] = False
 
     reload_and_replay(context, gateway_url)
     validate_upstream(context, history_path)
@@ -444,6 +449,7 @@ def main():
         "gateway_requests": {"requests": []},
         "provider_history": [],
         "gateway": None,
+        "gateway_restart_in_progress": False,
         "provider": None,
         "playwright": None,
         "browser": None,

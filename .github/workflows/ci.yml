@@ -78,6 +78,32 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test provider live probe browser flow
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export PROVIDER_LIVE_PROBE_ARTIFACT_DIR="$RUNNER_TEMP/provider-live-probe-artifacts"
+          python3 -B scripts/smoke_provider_live_probe.py
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/smoke.log"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/gateway.log"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/browser-events.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/upstream-requests.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/scenario-results.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/stream-timeline.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/routing-snapshot.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/validation.json"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/exit-code.txt"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/sha256sums.txt"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/regular-success.png"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/streaming-partial.png"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/streaming-complete.png"
+          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/upstream-failure.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-live-probe-browser-smoke
+          path: ${{ runner.temp }}/provider-live-probe-artifacts/
       - name: 核验路由只读预览
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

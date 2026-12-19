@@ -195,6 +195,21 @@ const connectionCheckError = document.querySelector('#connection-check-error');
 const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
 const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
 const connectionCheckRouteAttempts = document.querySelector('#connection-check-route-attempts');
+const providerLiveProbeForm = document.querySelector('#provider-live-probe-form');
+const providerLiveProbeProvider = document.querySelector('#provider-live-probe-provider');
+const providerLiveProbeModel = document.querySelector('#provider-live-probe-model');
+const providerLiveProbeMode = document.querySelector('#provider-live-probe-mode');
+const providerLiveProbeMessage = document.querySelector('#provider-live-probe-message');
+const providerLiveProbeLoadButton = document.querySelector('#provider-live-probe-load');
+const providerLiveProbeSendButton = document.querySelector('#provider-live-probe-send');
+const providerLiveProbeStatus = document.querySelector('#provider-live-probe-status');
+const providerLiveProbeResult = document.querySelector('#provider-live-probe-result');
+const providerLiveProbeMeta = document.querySelector('#provider-live-probe-meta');
+const providerLiveProbeResponse = document.querySelector('#provider-live-probe-response');
+const providerLiveProbeError = document.querySelector('#provider-live-probe-error');
+let providerLiveProbeProviders = [];
+let providerLiveProbeBusy = false;
+let providerLiveProbeLoadingModels = false;
 const modelHealthCheckModel = document.querySelector('#model-health-check-model');
 const modelHealthCheckButton = document.querySelector('#model-health-check-button');
 const modelHealthCheckStatus = document.querySelector('#model-health-check-status');
@@ -7277,6 +7292,193 @@ routePreviewModel.addEventListener('input', updateRoutePreviewRequest);
 routePreviewModelsInput.addEventListener('input', updateRoutePreviewRequest);
 routePreviewCompareProfiles.addEventListener('change', updateRoutePreviewRequest);
 routePreviewProfile.addEventListener('change', updateRoutePreviewRequest);
+
+function setProviderLiveProbeStatus(message, isError = false) {
+  providerLiveProbeStatus.textContent = message;
+  providerLiveProbeStatus.classList.toggle('error', isError);
+}
+
+function setProviderLiveProbeError(message) {
+  providerLiveProbeError.textContent = message || '';
+  providerLiveProbeError.hidden = !message;
+}
+
+function updateProviderLiveProbeControls() {
+  const locked = providerLiveProbeBusy || providerLiveProbeLoadingModels;
+  const hasProvider = Boolean(providerLiveProbeProvider.value);
+  const hasModel = Boolean(providerLiveProbeModel.value);
+  providerLiveProbeProvider.disabled = locked || !providerLiveProbeProviders.length;
+  providerLiveProbeModel.disabled = locked || !hasProvider;
+  providerLiveProbeMode.disabled = locked;
+  providerLiveProbeMessage.disabled = locked;
+  providerLiveProbeLoadButton.disabled = locked;
+  providerLiveProbeSendButton.disabled = locked || !hasProvider || !hasModel || !providerLiveProbeMessage.value.trim();
+}
+
+function renderProviderLiveProbeModels(providers) {
+  providerLiveProbeProviders = Array.isArray(providers) ? providers : [];
+  providerLiveProbeProvider.replaceChildren();
+  if (!providerLiveProbeProviders.length) {
+    providerLiveProbeProvider.add(new Option('没有可用服务商', ''));
+    providerLiveProbeProvider.disabled = true;
+    providerLiveProbeModel.replaceChildren(new Option('请先读取服务商模型', ''));
+    providerLiveProbeModel.disabled = true;
+    updateProviderLiveProbeControls();
+    return;
+  }
+  providerLiveProbeProvider.add(new Option('请选择服务商', ''));
+  providerLiveProbeProviders.forEach((provider) => {
+    if (provider && typeof provider.name === 'string' && provider.name) {
+      providerLiveProbeProvider.add(new Option(provider.name, provider.name));
+    }
+  });
+  providerLiveProbeProvider.disabled = false;
+  providerLiveProbeModel.replaceChildren(new Option('请先选择服务商', ''));
+  providerLiveProbeModel.disabled = true;
+  updateProviderLiveProbeControls();
+}
+
+function renderProviderLiveProbeModelsForProvider() {
+  const provider = providerLiveProbeProviders.find((item) => item && item.name === providerLiveProbeProvider.value);
+  const models = provider && Array.isArray(provider.models) ? provider.models : [];
+  providerLiveProbeModel.replaceChildren();
+  if (!models.length) {
+    providerLiveProbeModel.add(new Option('没有可用模型', ''));
+    providerLiveProbeModel.disabled = true;
+    updateProviderLiveProbeControls();
+    return;
+  }
+  providerLiveProbeModel.add(new Option('请选择模型', ''));
+  models.forEach((item) => {
+    if (!item || typeof item.alias !== 'string' || !item.alias) return;
+    const label = item.model && item.model !== item.alias ? `${item.alias}（${item.model}）` : item.alias;
+    providerLiveProbeModel.add(new Option(label, item.alias));
+  });
+  providerLiveProbeModel.disabled = false;
+  updateProviderLiveProbeControls();
+}
+
+async function loadProviderLiveProbeModels() {
+  if (providerLiveProbeBusy || providerLiveProbeLoadingModels) return;
+  providerLiveProbeLoadingModels = true;
+  updateProviderLiveProbeControls();
+  setProviderLiveProbeStatus('正在读取服务商模型…');
+  try {
+    const result = await fetch('/dashboard/api/provider-live-probe/models', { headers: { Accept: 'application/json' } });
+    const payload = await result.json().catch(() => ({}));
+    if (!result.ok) throw new Error(payload.error || `读取失败（HTTP ${result.status}）`);
+    renderProviderLiveProbeModels(payload.providers);
+    setProviderLiveProbeStatus(providerLiveProbeProviders.length ? '已读取服务商模型；请手动选择后发送探测。' : '当前没有可用的服务商模型。', !providerLiveProbeProviders.length);
+  } catch (error) {
+    renderProviderLiveProbeModels([]);
+    setProviderLiveProbeStatus(`读取服务商模型失败：${error.message || '请稍后重试。'}`, true);
+  } finally {
+    providerLiveProbeLoadingModels = false;
+    updateProviderLiveProbeControls();
+  }
+}
+
+function resetProviderLiveProbeResult() {
+  providerLiveProbeResult.hidden = true;
+  providerLiveProbeMeta.textContent = '';
+  providerLiveProbeResponse.textContent = '';
+  setProviderLiveProbeError('');
+}
+
+function formatProviderLiveProbeMeta(payload, mode) {
+  const facts = [];
+  if (mode === 'stream') facts.push('流式');
+  else facts.push('普通');
+  if (Number.isFinite(Number(payload.elapsed_ms))) facts.push(`耗时 ${payload.elapsed_ms} ms`);
+  if (Number.isFinite(Number(payload.status_code))) facts.push(`上游状态 ${payload.status_code}`);
+  return facts.join(' · ');
+}
+
+async function runProviderLiveProbe(event) {
+  event.preventDefault();
+  if (providerLiveProbeBusy || providerLiveProbeLoadingModels || !providerLiveProbeProvider.value || !providerLiveProbeModel.value || !providerLiveProbeMessage.value.trim()) return;
+  providerLiveProbeBusy = true;
+  updateProviderLiveProbeControls();
+  resetProviderLiveProbeResult();
+  providerLiveProbeResult.hidden = false;
+  providerLiveProbeResponse.textContent = '';
+  const provider = providerLiveProbeProvider.value;
+  const model = providerLiveProbeModel.value;
+  const mode = providerLiveProbeMode.value === 'stream' ? 'stream' : 'regular';
+  const message = providerLiveProbeMessage.value.trim();
+  setProviderLiveProbeStatus('正在调用真实上游，请稍候…');
+  try {
+    const result = await fetch('/dashboard/api/provider-live-probe', {
+      method: 'POST',
+      headers: { Accept: mode === 'stream' ? 'text/event-stream' : 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, model, message, stream: mode === 'stream' }),
+    });
+    if (!result.ok) {
+      const payload = await result.json().catch(() => ({}));
+      throw new Error(payload.error || `探测失败（HTTP ${result.status}）`);
+    }
+    if (mode === 'stream') await consumeProviderLiveProbeStream(result);
+    else {
+      const payload = await result.json().catch(() => ({}));
+      providerLiveProbeMeta.textContent = formatProviderLiveProbeMeta(payload, mode);
+      if (!result.ok || payload.error) throw new Error(payload.error || `探测失败（HTTP ${result.status}）`);
+      providerLiveProbeResponse.textContent = payload.content || '';
+      setProviderLiveProbeError(payload.error || '');
+      setProviderLiveProbeStatus('探测完成。');
+    }
+  } catch (error) {
+    const message = `探测失败：${error.message || '请稍后重试。'}`;
+    setProviderLiveProbeError(message);
+    setProviderLiveProbeStatus(message, true);
+  } finally {
+    providerLiveProbeBusy = false;
+    updateProviderLiveProbeControls();
+  }
+}
+
+async function consumeProviderLiveProbeStream(response) {
+  if (!response.body) throw new Error('流式响应不可用。');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let terminalPayload = null;
+  const processRecord = (record) => {
+    const data = record.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).replace(/^ /, ''))
+      .join('\n');
+    if (!data || data === '[DONE]') return;
+    let payload;
+    try {
+      payload = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (payload.delta) providerLiveProbeResponse.textContent += payload.delta;
+    if (payload.done) {
+      terminalPayload = payload;
+      if (payload.error) setProviderLiveProbeError(payload.error);
+    }
+  };
+  while (true) {
+    const chunk = await reader.read();
+    buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+    const records = buffer.split(/\r?\n\r?\n/);
+    buffer = records.pop() || '';
+    records.forEach(processRecord);
+    if (chunk.done) break;
+  }
+  if (buffer) processRecord(buffer);
+  if (!terminalPayload) throw new Error('流式响应未正常结束。');
+  providerLiveProbeMeta.textContent = formatProviderLiveProbeMeta(terminalPayload, 'stream');
+  if (terminalPayload.error) {
+    const message = `探测失败：${terminalPayload.error}`;
+    setProviderLiveProbeError(message);
+    setProviderLiveProbeStatus(message, true);
+  } else {
+    setProviderLiveProbeStatus('探测完成。');
+  }
+}
 routePreviewProvider.addEventListener('change', updateRoutePreviewRequest);
 routePreviewMessage.addEventListener('input', updateRoutePreviewRequest);
 copyRoutePreviewButton.addEventListener('click', copyRoutePreviewRequest);
@@ -7295,6 +7497,20 @@ connectionCheckModel.addEventListener('change', () => {
   setConnectionCheckStatus('选择模型并输入消息后即可开始试聊。');
   updateConnectionCheckControls();
 });
+providerLiveProbeLoadButton.addEventListener('click', loadProviderLiveProbeModels);
+providerLiveProbeForm.addEventListener('submit', runProviderLiveProbe);
+providerLiveProbeProvider.addEventListener('change', () => {
+  renderProviderLiveProbeModelsForProvider();
+  resetProviderLiveProbeResult();
+  setProviderLiveProbeStatus('选择模型并输入消息后即可开始手动探测。');
+});
+providerLiveProbeModel.addEventListener('change', () => {
+  resetProviderLiveProbeResult();
+  setProviderLiveProbeStatus('选择模型并输入消息后即可开始手动探测。');
+  updateProviderLiveProbeControls();
+});
+providerLiveProbeMode.addEventListener('change', resetProviderLiveProbeResult);
+providerLiveProbeMessage.addEventListener('input', updateProviderLiveProbeControls);
 modelHealthCheckModel.addEventListener('change', () => {
   resetModelHealthCheckResult();
   setModelHealthCheckStatus('选择模型后可进行轻量上游连通性检查。');
