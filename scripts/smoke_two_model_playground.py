@@ -381,6 +381,7 @@ def run_scenario(
     verify(context, f"{scenario} 慢侧结束前成功侧回答可阅读", card_a.locator(".compare-result-status").inner_text().strip() == "成功" and card_response(page, MODEL_ID_A) == ANSWER_A, card_a.inner_text())
     verify(context, f"{scenario} 成功侧回答与上游固定响应一致", card_response(page, MODEL_ID_A) == ANSWER_A, card_response(page, MODEL_ID_A))
     verify(context, f"{scenario} 慢侧仍显示独立等待状态", "请求中" in card_b.locator(".compare-result-status").inner_text(), card_b.inner_text())
+    safe_screenshot(page, context["artifact_dir"] / f"{scenario}-等待中.png", context)
     with mode_lock:
         mode["release"].set()
 
