@@ -276,13 +276,12 @@ go run ./cmd/model-compare --help
 - 在“模型试用”页面创建并保存本地对话，可重命名、删除、恢复会话；保存包含系统提示词、用户提示词和变量的模板，载入后可在多个模型间复用同一模板并沿用会话上下文。
 - 在仪表盘中查看请求状态、令牌用量、延迟和估算费用。
 - 在主仪表盘的“调用趋势”中按日期范围和模型查看真实请求的调用次数、失败请求数、错误率、每日错误率、平均响应耗时和总令牌趋势，并汇总输入、输出令牌；可下载当前筛选结果的 CSV。
-- 将历史调用带入调试，仅载入已留存的模型、消息和生成参数；未留存的请求正文无法恢复，也不会自动发送。点击“发送请求”后，网关使用当前配置和认证创建新调用记录，原记录不会被覆盖。
 - 按日期和模型汇总输入、输出及上游提供的缓存输入令牌，修改单价后按当前价格重新估算，并导出 CSV。
 - 在仪表盘的用量账单中按日期范围和模型筛选调用，查看请求次数、令牌用量及估算费用，展开单次请求详情，并将筛选结果导出为 CSV。
 - 在请求记录中按日期范围、模型、状态和关键词筛选历史调用，查看请求量、成功率和平均延迟，展开失败详情，并将当前筛选结果导出为 Markdown 或 CSV。
 - 在主仪表盘的“最近请求”区域查看近期上游调用表现：按 UTC 日期对每条实际路由尝试统计成功率和延迟，并按上游模型、服务商筛选；fallback 前失败的上游尝试也会单独计入，可从关联请求详情核对尝试经过。
 - 在主仪表盘的“路由目标请求摘要”或通过 `llm-router route-usage-summary` 查看按服务商和配置模型别名汇总的已保存请求数及最近调用时间；没有记录的目标也会列出。
-- 在仪表盘的请求模板管理区保存、编辑、载入和删除完整聊天请求；可从请求历史保存请求内容，载入后向真实上游发起请求。
+- 在仪表盘的请求模板管理区保存、编辑、载入和删除手动创建的完整聊天请求；也可将 cURL 导入请求调试台，核对后手动发送。
 - 在仪表盘的“代码示例”中生成并复制 cURL、Python 或 JavaScript 代码，也可直接试运行同一请求；流式回答会逐段显示，并展示实际路由、耗时和尝试结果，连接中断后保留已收到的文本并标记回答未完成。
 - 在主仪表盘的“请求调试台”（`/#playground`）粘贴 cURL 请求，导入模型、文本消息和流式开关；命令不会执行，导入后需核对、编辑并手动发送。
 - 在独立的“模型用量与费用”页面按 API 客户端、日期范围和模型筛选真实调用，逐日查看各模型的请求数、输入/输出令牌及可估算费用，并查看请求明细、跳转请求详情或导出 CSV。日期按 UTC 统计，费用按当前保存的每千令牌 USD 单价估算；缺少上游用量或所需单价时显示未知，不按零费用处理。
@@ -1309,89 +1308,6 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 如需进一步按模型筛选、查看平均延迟或跳转到请求详情，可从主仪表盘顶部点击“用量与费用”，打开独立的“模型用量与费用”页面。
 
-## 将历史调用带入调试
-
-“请求记录”中的真实聊天调用可以作为下一次调试的起点。展开调用并点击“带入调试”，页面只会载入历史记录中已留存的模型、消息和生成参数；未留存的请求正文或字段无法恢复，页面不会根据回答补造。带入调试只填充编辑器，不会自动发送请求。
-
-1. 启动网关并打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，先通过调试台或兼容接口发送一次聊天请求。
-2. 在“请求记录”中展开这条调用，点击“带入调试”，检查已载入的模型、消息和生成参数。
-3. 按需编辑调试内容。若某些输入未被历史记录留存，则无法从该调用恢复这些内容。
-4. 只有在明确点击“发送请求”后，网关才会通过正常的 `/v1/chat/completions` 路由发起调用；发送时使用当前配置及服务商认证，并作为一条新的调用记录保存。原历史记录不会被覆盖。
-
-### 从失败请求复制 cURL 并重试
-
-先按[快速开始](#快速开始)配置并启动网关，确保目标模型已配置；真实服务商配置见[真实提供方配置](#真实提供方配置)。在主仪表盘“请求记录”中展开一条失败的聊天请求，点击“复制脱敏 cURL”。复制前不会发起请求。
-
-在准备执行命令的终端设置网关客户端标识，然后把复制命令 JSON 正文中的 `<REPLACE_WITH_MESSAGE>` 换成自己的消息内容，不要替换包围它的双引号。含双引号、反斜杠或换行的内容需按 JSON 字符串规则转义；单引号可直接输入。命令通过带引号的 JSON here-doc 传递正文，避免 shell 再次展开内容。展开详情会读取已留存的请求元数据；模板只提取明确记录的模型别名和 `stream` 参数，不包含历史消息、凭据、Cookie 或查询串密钥，也不会恢复其他未记录字段，因此不是完整重放。客户端标识只用于区分调用方和统计用量，不是上游服务商密钥：
-
-```sh
-export GATEWAY_API_KEY='local-demo'
-```
-
-随后粘贴并执行页面复制的命令；确认其中只有自己的消息和客户端标识。
-
-执行后，命令仍通过网关的 `/v1/chat/completions` 入口和当前路由配置请求上游，并新增一条调用记录。重试会再次调用上游，可能消耗令牌或产生费用；分享命令前请检查并移除个人信息、业务机密及真实凭据。
-
-也可以通过管理 API 读取历史详情，再将编辑后的聊天请求提交到正式接口。详情接口为 `GET /api/requests/{请求编号}`，响应中的 `request` 是历史记录，`replay_request` 是已保存的模型、消息和生成参数快照；请求列表不会包含输入快照。先读取详情：
-
-```sh
-REQUEST_ID='替换为请求记录编号'
-curl --fail --show-error \
-  "http://127.0.0.1:8080/api/requests/${REQUEST_ID}" \
-  -H 'Accept: application/json'
-```
-
-使用快照作为编辑起点，将修改后的模型别名、消息和生成参数放入 JSON，再以 `POST /v1/chat/completions` 提交。下面的 `local` 必须替换为网关中已配置的模型别名；`X-Router-Provider` 是可选头，仅在要沿用原服务商时传入 `replay_request.router_provider` 的值，不要将 `router_provider` 当作 JSON 请求字段发送。网关会使用服务商配置中的凭据访问上游，并在响应头 `X-LLM-Router-Request-ID` 中返回新请求编号：
-
-```sh
-curl --fail --show-error -D replay-headers.txt \
-  http://127.0.0.1:8080/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json' \
-  -d '{"model":"local","messages":[{"role":"user","content":"改写后的提示词"}],"temperature":0.4}'
-```
-
-历史调用只可带入网关实际留存的请求输入；超过 1 MiB 的请求不会保存供带入调试使用的输入快照，因此无法恢复其请求正文。上游未返回令牌用量时，记录会显示“未提供”，不会把缺失值当成零。点击“发送请求”会调用当前配置的真实服务商并可能产生费用。启动方式与普通模型调用相同，例如：
-
-```sh
-export OPENAI_API_KEY='你的 API 密钥'
-go run ./cmd/llm-router --config examples/openai.yaml
-```
-
-要验证完整真实链路，可设置真实 OpenAI 兼容端点后运行浏览器冒烟脚本：
-
-```sh
-export OPENAI_BASE_URL='https://api.example.com/v1'
-export OPENAI_API_KEY='你的 API 密钥'
-bash scripts/smoke-request-replay.sh
-```
-
-脚本会先创建真实调用，再从管理页修改提示词和模型别名并重放，核对修改后的回答、耗时、令牌统计、正式路由响应中的请求编号及其对应的新历史记录。若端点的 `/models` 未返回可识别模型，额外设置 `REPLAY_SMOKE_UPSTREAM_MODEL` 为上游模型 ID。该脚本会产生真实上游调用。
-
-可用本地浏览器冒烟脚本验收“带入调试”流程：
-
-```sh
-bash scripts/smoke_history_to_debug.sh
-```
-
-脚本使用 Python Playwright 和 Chromium，并复用本机可用的 Playwright/Chromium；它通过可控上游验证确认发送前没有上游调用、编辑后的请求正文确实到达上游、原历史记录保持不变，以及缺失输入快照时页面如实提示无法恢复。验收证据默认写入自动创建的临时目录；设置 `HISTORY_DEBUG_ARTIFACT_DIR` 可指定证据输出目录并保留产物。
-
-## 可移植 JSON 重放包
-
-请求记录中的聊天调用可导出为 JSON 重放包，也可从已有重放包导入到请求编辑器。包内字段包括 `version`（版本）、`kind`（包类型）、`created_at`（创建时间）、已清理的 `request`、路由 `metadata`、供查看或复制的 `curl` 文本，以及有限的 `response_summary`。它是便于分享和继续调试的文件，不是凭据或配置备份。当前支持版本 `1`，文件大小上限为 8 MiB。
-
-导出时，网关会移除请求中常见的密钥、令牌、密码、认证信息及敏感请求头，并清理 HTTP(S) URL 中的用户信息和敏感查询参数。清理规则无法识别所有私密内容；提示词、消息、响应摘要及其他普通字段仍可能包含个人信息或业务机密。分享文件前请检查 JSON 和 cURL 文本，并按需手动脱敏；不要因为文件经过清理就视为完全匿名。
-
-在请求重放面板点击“导入 JSON 重放包”并选择文件后，页面只会恢复可编辑草稿，不会自动发送。检查或修改模型、消息和生成参数后，只有手动点击“运行重放包”才会发起新调用；它使用当前网关路由和服务商配置，可能产生上游费用，并保存为新的调用记录，不会覆盖原历史记录。包内的 `curl` 仅作为文本随包保存，不会在导入时执行。
-
-导入仅支持单个有效 JSON 对象、版本 `1` 且不超过 8 MiB 的重放包。若文件格式、版本或字段校验失败，请使用当前版本重新导出；若提示包内含凭据，请先移除相关认证字段后重新导入。运行失败时可先检查模型别名是否仍配置、编辑请求后重试；重试仍会创建新的上游调用。可用本地浏览器冒烟脚本验证导出、导入和运行流程：
-
-```sh
-python scripts/smoke_request_replay_bundle.py
-```
-
-脚本使用受控的本地上游，不需要真实服务商凭据；证据默认写入临时目录，设置 `REQUEST_REPLAY_BUNDLE_ARTIFACT_DIR` 可指定证据输出目录并保留产物。
-
 ## 完整请求模板
 
 请求模板位于实际请求调试页的“请求模板”管理区，用于保存完整聊天请求 JSON，包括模型别名、消息和生成参数。点击“新建模板”，在 JSON 字符串值中用 `{{变量名}}` 标出每次需要填写的内容，例如消息里的 `{{用户问题}}` 和模型字段里的 `{{模型}}`，然后保存模板。选中模板后，页面会为每个不同变量显示输入框；普通变量会按文本替换，数值参数（如 `temperature`、`max_tokens`）必须填写有效的 JSON 数字，`stream` 变量必须填写 `true` 或 `false`。填写全部变量后检查“替换后的完整 JSON 预览”，再点击“载入到请求重放”，核对或编辑请求，最后手动发送。变量值只用于当前页面的预览和本次载入，不会写回模板；重新选择模板或刷新页面后需要重新填写。选中已有模板后修改名称、说明或请求 JSON 并保存即可编辑，也可删除模板。模板管理 API 为 `GET`/`POST /dashboard/api/request-templates`，并通过 `GET`/`PUT`/`DELETE /dashboard/api/request-templates/{id}` 读取、更新或删除单个模板。默认模板存储在网关 YAML 配置文件同目录下的 `request-templates.json`。可在 YAML 顶层通过 `request_templates` 指定其他路径；相对路径仍以配置文件所在目录为基准：
@@ -1445,15 +1361,19 @@ python3 scripts/smoke_request_template.py
 }
 ```
 
-无需外部 API 密钥即可运行本地冒烟验证。该命令会启动临时网关和本地兼容测试上游，验证从历史记录取得请求内容、模板创建/编辑/列表、重启后的持久化，以及通过网关再次提交请求并写入新历史记录；它不访问真实服务商，也不会产生真实服务商费用：
+无需外部 API 密钥即可运行本地冒烟验证。该命令会启动临时网关和本地兼容测试上游，验证模板创建、编辑、列表、重启后的持久化，以及通过网关提交请求并写入新历史记录；它不访问真实服务商，也不会产生真实服务商费用：
 
 ```sh
 bash scripts/smoke-request-templates.sh
 ```
 
-## 请求历史用量筛选与导出
+## 请求历史
 
-启动方式与[安装与一键启动](#安装与一键启动)相同。启动网关后打开主仪表盘，在“请求记录”中设置日期范围、模型和请求状态，并可输入关键词进一步筛选历史调用。页面会汇总当前结果的请求量、成功率和平均延迟；展开失败记录可查看失败详情。点击导出按钮可将当前筛选范围内的请求记录下载为 Markdown 或 CSV。
+按[安装与一键启动](#安装与一键启动)配置并启动网关，先发送至少一条聊天请求，再打开[请求历史](http://127.0.0.1:8080/#requests)。在“请求记录”中按 UTC 日期范围、模型和状态（全部、成功或失败）筛选；也可用请求 ID、模型或服务商关键词查找记录。页面汇总当前筛选结果的请求量、成功率和平均延迟，展开记录可查看状态、HTTP 状态、失败详情及已保存的上游尝试；当前筛选结果可导出为 Markdown 或 CSV。
+
+请求的最终状态与逐次上游尝试是两种统计口径：例如 fallback 先遇到上游失败、随后由备用上游成功时，请求最终结果为成功，但尝试详情仍会分别记录前一次失败和后一次成功。故障排查时先看请求最终状态和 HTTP 状态，再展开详情核对服务商及每次尝试；同时检查模型别名、`base_url`、网关运行环境中的认证配置、服务商额度或限流，以及网络连接和超时。
+
+历史记录不会保存请求正文、API 密钥或访问令牌。记录中的输入、输出等令牌用量是上游返回的用量统计数值，不是认证凭据。
 
 可运行本地冒烟脚本验证筛选、汇总和导出功能：
 
@@ -1563,7 +1483,7 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-当前 CI 门禁以 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 为准，包含 Go 格式、测试和构建，JavaScript 检查与测试，以及本地上游和浏览器冒烟。完整本地复跑需要 Git、Go 1.22 或更新版本、Node.js、Python 3、Bash、`curl`、Python Playwright 和 Chromium。浏览器环境按[路由经过浏览器验收](#路由经过浏览器验收)准备；若缺少 Python `requests`，下方命令会在临时虚拟环境中安装。请求重放冒烟仅在 `OPENAI_BASE_URL` 与 `OPENAI_API_KEY` 都已设置时调用真实上游，可能产生费用；任一未设置时脚本会报告跳过。
+当前 CI 门禁以 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 为准，包含 Go 格式、测试和构建，JavaScript 检查与测试，以及本地上游和浏览器冒烟。完整本地复跑需要 Git、Go 1.22 或更新版本、Node.js、Python 3、Bash、`curl`、Python Playwright 和 Chromium。浏览器环境按[路由经过浏览器验收](#路由经过浏览器验收)准备；若缺少 Python `requests`，下方命令会在临时虚拟环境中安装。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -1625,8 +1545,7 @@ export REQUEST_TEMPLATE_ARTIFACT_DIR="$ci_artifacts/request-template-artifacts"
 export CURL_IMPORT_ARTIFACT_DIR="$ci_artifacts/curl-import-artifacts"
 export STREAM_PREVIEW_ARTIFACT_DIR="$ci_artifacts/stream-preview-artifacts"
 export ROUTE_JOURNEY_ARTIFACT_DIR="$ci_artifacts/routing-journey-artifacts"
-export HISTORY_DEBUG_ARTIFACT_DIR="$ci_artifacts/history-debug-artifacts"
-mkdir -p "$STREAMING_TRIAL_ARTIFACT_DIR" "$CONNECTION_CHECK_ARTIFACT_DIR" "$MODEL_COMPARE_ARTIFACT_DIR" "$TWO_MODEL_PLAYGROUND_ARTIFACT_DIR" "$REQUEST_TEMPLATE_ARTIFACT_DIR" "$CURL_IMPORT_ARTIFACT_DIR" "$STREAM_PREVIEW_ARTIFACT_DIR" "$ROUTE_JOURNEY_ARTIFACT_DIR" "$HISTORY_DEBUG_ARTIFACT_DIR"
+mkdir -p "$STREAMING_TRIAL_ARTIFACT_DIR" "$CONNECTION_CHECK_ARTIFACT_DIR" "$MODEL_COMPARE_ARTIFACT_DIR" "$TWO_MODEL_PLAYGROUND_ARTIFACT_DIR" "$REQUEST_TEMPLATE_ARTIFACT_DIR" "$CURL_IMPORT_ARTIFACT_DIR" "$STREAM_PREVIEW_ARTIFACT_DIR" "$ROUTE_JOURNEY_ARTIFACT_DIR"
 bash scripts/smoke_route_dry_run.sh
 bash scripts/smoke_route_preview.sh
 bash scripts/smoke_route_usage_report.sh
@@ -1651,12 +1570,6 @@ bash scripts/smoke_route_journey.sh
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
 test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
-bash scripts/smoke_history_to_debug.sh
-test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
-test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
-test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
-test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
-bash scripts/smoke-request-replay.sh
 bash scripts/smoke_request_csv_export.sh
 bash scripts/smoke_usage_costs.sh
 bash scripts/smoke_usage_trends.sh
