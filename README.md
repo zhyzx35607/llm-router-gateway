@@ -582,6 +582,21 @@ python3 -m pip install playwright
 
 如果命令失败，先检查 `exit-code.txt`、`failure.log` 和 `browser-events.json`，再查看 `service.log` 中的网关启动日志；请求及上游接收明细分别见 `route-results.json` 和 `upstream-requests.json`。若提示找不到 `playwright`，请在安装它的虚拟环境中重跑；若 Chromium 无法启动，确认当前 Playwright 环境有可用 Chromium 及系统依赖。若页面导航超时，检查浏览器事件和服务日志中的失败资源与网关就绪情况，不要通过延长等待时间跳过问题。
 
+### CI 与本地复验
+
+在仓库根目录运行以下命令复验 Go 检查、延迟页面的真实网关请求，以及路由成功和上游失败的浏览器流程：
+
+```sh
+set -euo pipefail
+go vet ./...
+go test ./...
+go build ./...
+bash scripts/smoke-provider-latency.sh
+bash scripts/smoke_route_journey.sh
+```
+
+延迟页面冒烟会启动本地网关和两个本地上游并验证 HTTP 200 响应、首字延迟、总耗时与响应正文。路由浏览器冒烟还会验证上游切换成功，以及全部上游失败时网关返回的 HTTP 错误状态和内容。临时配置、日志和浏览器截图写入 `$TMPDIR`。
+
 ## 安装与一键启动
 
 需要 Go 1.22 或更新版本和 Python 3；手动发送请求时还需要 `curl`。先在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。

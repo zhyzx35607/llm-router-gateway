@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp_dir="$(mktemp -d "$repo_root/.smoke-provider-latency.XXXXXX")"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/smoke-provider-latency.XXXXXX")"
 gateway_pid=""
 upstream_pid=""
 cleanup() {
