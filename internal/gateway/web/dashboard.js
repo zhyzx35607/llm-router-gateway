@@ -7420,9 +7420,9 @@ async function runProviderLiveProbe(event) {
     if (mode === 'stream') await consumeProviderLiveProbeStream(result);
     else {
       const payload = await result.json().catch(() => ({}));
+      providerLiveProbeMeta.textContent = formatProviderLiveProbeMeta(payload, mode);
       if (!result.ok || payload.error) throw new Error(payload.error || `探测失败（HTTP ${result.status}）`);
       providerLiveProbeResponse.textContent = payload.content || '';
-      providerLiveProbeMeta.textContent = formatProviderLiveProbeMeta(payload, mode);
       setProviderLiveProbeError(payload.error || '');
       setProviderLiveProbeStatus('探测完成。');
     }

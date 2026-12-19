@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the provider live-probe dashboard against a local fixture."""
 
+import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import socket
@@ -19,6 +21,7 @@ from urllib.request import urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
+LOGGER = logging.getLogger("provider-live-probe-smoke")
 PROVIDER = "provider-live-probe-smoke"
 REGULAR_ALIAS = "live-probe-regular"
 STREAM_ALIAS = "live-probe-stream"
@@ -52,6 +55,13 @@ def artifact_directory():
 
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def event_time():
+    return {
+        "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "monotonic_ns": time.monotonic_ns(),
+    }
 
 
 def redact_sensitive(value):
@@ -101,6 +111,7 @@ def read_json_url(url, timeout=5):
 def verify(context, name, condition, detail):
     check = {"name": name, "passed": bool(condition), "detail": str(detail)}
     context["validation"]["checks"].append(check)
+    LOGGER.info("[%s] %s: %s", "PASS" if condition else "FAIL", name, redact_sensitive(str(detail)))
     if not condition:
         context["validation"]["status"] = "failed"
         raise AssertionError(f"{name}: {detail}")
@@ -112,6 +123,7 @@ def add_final_check(context, name, condition, detail):
         "passed": bool(condition),
         "detail": str(detail),
     })
+    LOGGER.info("[%s] %s: %s", "PASS" if condition else "FAIL", name, redact_sensitive(str(detail)))
     if not condition:
         context["validation"]["status"] = "failed"
         context["validation"].setdefault("failure", f"{name}: {detail}")
@@ -157,7 +169,7 @@ def make_provider_server(port, history, history_lock, gates):
             request = {
                 "method": self.command,
                 "path": self.path,
-                "received_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                "received_at": event_time(),
                 "model": model,
                 "message": message,
                 "stream": body.get("stream") if isinstance(body, dict) else None,
@@ -189,7 +201,7 @@ def make_provider_server(port, history, history_lock, gates):
                 return
             if model == STREAM_MODEL:
                 request["response_status"] = 200
-                self.stream_response()
+                self.stream_response(request)
                 return
             if model == FAILURE_MODEL:
                 response = {"error": {"message": FAILURE_DETAIL}}
@@ -199,7 +211,7 @@ def make_provider_server(port, history, history_lock, gates):
             request["response_status"] = 400
             self.respond(400, b'{"error":{"message":"unknown fixture model"}}')
 
-        def stream_response(self):
+        def stream_response(self, request):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
@@ -208,12 +220,19 @@ def make_provider_server(port, history, history_lock, gates):
             self.close_connection = True
             try:
                 self.write_chunk(STREAM_FIRST_CHUNK)
+                request["first_chunk_sent"] = event_time()
+                gates["stream_timeline"]["first_chunk_sent"] = request["first_chunk_sent"]
                 gates["first_stream_chunk_sent"].set()
                 if not gates["finish_stream"].wait(timeout=30):
                     return
+                gates["stream_timeline"]["final_chunk_send_started"] = event_time()
                 self.write_chunk(STREAM_FINAL_CHUNK)
+                request["final_chunk_sent"] = event_time()
+                gates["stream_timeline"]["final_chunk_sent"] = request["final_chunk_sent"]
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
+                request["response_finished"] = event_time()
+                gates["stream_timeline"]["upstream_response_finished"] = request["response_finished"]
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
 
@@ -275,14 +294,14 @@ def launch_browser(context, gateway_url):
         if message.type == "error" else None,
     )
 
-    tracked_paths = {
+    response_body_paths = {
         "/dashboard/api/provider-live-probe/models",
         "/dashboard/api/provider-live-probe",
     }
 
     def record_request(request):
         path = urlparse(request.url).path
-        if path not in tracked_paths:
+        if not path.startswith("/dashboard/api/"):
             return
         body = None
         raw_body = request.post_data
@@ -296,16 +315,43 @@ def launch_browser(context, gateway_url):
             "path": path,
             "body": body,
             "fixture_secret_present": browser_request_has_secret(request),
+            "observed_at": event_time(),
         })
 
     def record_response(response):
         path = urlparse(response.url).path
-        if path in tracked_paths:
-            context["browser_events"]["responses"].append({"path": path, "status": response.status})
+        if path.startswith("/dashboard/api/"):
+            context["browser_events"]["responses"].append({
+                "path": path,
+                "status": response.status,
+                "observed_at": event_time(),
+            })
+
+    def record_request_finished(request):
+        path = urlparse(request.url).path
+        if not path.startswith("/dashboard/api/"):
+            return
+        body = None
+        if request.post_data:
+            try:
+                body = json.loads(request.post_data)
+            except json.JSONDecodeError:
+                body = {"unparseable_body": True}
+        entry = {
+            "method": request.method,
+            "path": path,
+            "body": body,
+            "observed_at": event_time(),
+        }
+        if path in response_body_paths:
+            response = request.response()
+            entry["response_body"] = response.text()
+            entry["response_has_secret"] = contains_secret(entry["response_body"])
+        context["browser_events"]["request_finished"].append(entry)
 
     def record_failed_request(request):
         path = urlparse(request.url).path
-        if path in tracked_paths:
+        if path.startswith("/dashboard/api/"):
             context["browser_events"]["failed_requests"].append({
                 "method": request.method,
                 "path": path,
@@ -314,6 +360,7 @@ def launch_browser(context, gateway_url):
 
     page.on("request", record_request)
     page.on("response", record_response)
+    page.on("requestfinished", record_request_finished)
     page.on("requestfailed", record_failed_request)
     page.goto(f"{gateway_url}/#provider-live-probe", wait_until="domcontentloaded", timeout=15000)
     return page
@@ -324,17 +371,61 @@ def assert_page_excludes_secret(context, page, stage):
     verify(
         context,
         f"{stage} does not expose the provider API key in the page",
-        API_KEY not in body_text,
-        "provider API key is absent from visible page text",
+        API_KEY not in body_text and API_KEY not in page.content(),
+        "provider API key is absent from visible text and page DOM",
     )
 
 
 def save_screenshot(context, page, output_dir, name, stage):
     assert_page_excludes_secret(context, page, stage)
-    page.screenshot(path=str(output_dir / name), full_page=True)
+    page.locator("#provider-live-probe").screenshot(path=str(output_dir / name))
+
+
+def probe_post_requests(context):
+    return [
+        request for request in context["browser_events"]["requests"]
+        if request["path"] == "/dashboard/api/provider-live-probe" and request["method"] == "POST"
+    ]
+
+
+def assert_no_probe_requests(context, stage):
+    with context["history_lock"]:
+        upstream_count = len(context["upstream_requests"])
+    verify(context, f"{stage} does not automatically call the upstream", upstream_count == 0, f"upstream request count: {upstream_count}")
+    verify(context, f"{stage} does not automatically submit a probe", not probe_post_requests(context), f"probe POST count: {len(probe_post_requests(context))}")
+
+
+def check_manual_probe_notice(context, page):
+    notice = page.locator(".provider-live-probe-notice").inner_text()
+    required_phrases = [
+        "真实上游调用可能产生费用",
+        "仅手动触发",
+        "不会自动探测",
+        "不会改变请求路由",
+        "密钥保留在服务器端",
+        "本页面不会要求或传输密钥",
+    ]
+    missing = [phrase for phrase in required_phrases if phrase not in notice]
+    verify(context, "page displays cost, manual-only, routing, and credential notices", not missing, json.dumps({"notice": notice, "missing": missing}, ensure_ascii=False))
+
+
+def record_scenario(context, name, page, **extra):
+    context["scenario_results"][name] = {
+        "status": page.locator("#provider-live-probe-status").inner_text(),
+        "response_content": page.locator("#provider-live-probe-response").inner_text(),
+        "meta": page.locator("#provider-live-probe-meta").inner_text(),
+        "error_visible": not page.locator("#provider-live-probe-error").is_hidden(),
+        "error": page.locator("#provider-live-probe-error").inner_text(),
+        "observed_at": event_time(),
+        **extra,
+    }
+    LOGGER.info("[SCENARIO] %s: %s", name, json.dumps(redact_sensitive(context["scenario_results"][name]), ensure_ascii=False))
 
 
 def load_models(context, page):
+    check_manual_probe_notice(context, page)
+    page.wait_for_timeout(300)
+    assert_no_probe_requests(context, "before reading the model list")
     page.locator("#provider-live-probe-load").click()
     page.wait_for_function(
         "document.querySelector('#provider-live-probe-provider').options.length > 1",
@@ -356,18 +447,23 @@ def load_models(context, page):
         model_options == expected_aliases,
         str(model_options),
     )
+    page.wait_for_timeout(300)
+    assert_no_probe_requests(context, "after reading the model list")
 
 
-def select_probe(page, alias, mode, message):
+def select_probe(context, page, alias, mode, message):
+    prior_count = len(probe_post_requests(context))
     page.locator("#provider-live-probe-model").select_option(alias)
     page.locator("#provider-live-probe-mode").select_option(mode)
     page.locator("#provider-live-probe-message").fill(message)
+    page.wait_for_timeout(200)
+    verify(context, f"selecting {alias} does not automatically submit a probe", len(probe_post_requests(context)) == prior_count, f"probe POST count remains {prior_count}")
     if page.locator("#provider-live-probe-send").is_disabled():
         raise AssertionError(f"probe submit should be enabled for {alias} in {mode} mode")
 
 
 def run_regular_success(context, page, output_dir):
-    select_probe(page, REGULAR_ALIAS, "regular", REGULAR_MESSAGE)
+    select_probe(context, page, REGULAR_ALIAS, "regular", REGULAR_MESSAGE)
     page.locator("#provider-live-probe-send").click()
     page.wait_for_function(
         "document.querySelector('#provider-live-probe-response').textContent === "
@@ -379,11 +475,13 @@ def run_regular_success(context, page, output_dir):
     verify(context, "regular probe displays the fixture answer", page.locator("#provider-live-probe-response").inner_text() == REGULAR_ANSWER, REGULAR_ANSWER)
     verify(context, "regular probe displays upstream status and elapsed time", "普通" in meta and "上游状态 200" in meta and "耗时" in meta, meta)
     verify(context, "regular probe has no visible error", page.locator("#provider-live-probe-error").is_hidden(), "error panel is hidden")
+    record_scenario(context, "regular_success", page, upstream_status=200)
     save_screenshot(context, page, output_dir, "regular-success.png", "regular success")
 
 
 def run_streaming_probe(context, page, output_dir):
-    select_probe(page, STREAM_ALIAS, "stream", STREAM_MESSAGE)
+    select_probe(context, page, STREAM_ALIAS, "stream", STREAM_MESSAGE)
+    context["stream_timeline"]["browser_send_clicked"] = event_time()
     page.locator("#provider-live-probe-send").click()
     if not context["gates"]["first_stream_chunk_sent"].wait(timeout=15):
         raise TimeoutError("fixture did not send the first streaming chunk")
@@ -392,6 +490,13 @@ def run_streaming_probe(context, page, output_dir):
         f"{json.dumps(STREAM_FIRST_CHUNK)}",
         timeout=10000,
     )
+    context["stream_timeline"]["first_chunk_visible"] = event_time()
+    stream_finished_before_gate = [
+        entry for entry in context["browser_events"]["request_finished"]
+        if entry["path"] == "/dashboard/api/provider-live-probe"
+        and isinstance(entry.get("body"), dict)
+        and entry["body"].get("stream") is True
+    ]
     verify(
         context,
         "first stream chunk is visible before the upstream releases the rest",
@@ -401,12 +506,26 @@ def run_streaming_probe(context, page, output_dir):
     )
     verify(
         context,
+        "streaming dashboard request is unfinished while the first chunk is visible",
+        not stream_finished_before_gate,
+        json.dumps(stream_finished_before_gate, ensure_ascii=False),
+    )
+    verify(
+        context,
         "stream remains in progress while the fixture gate is closed",
         page.locator("#provider-live-probe-status").inner_text() == "正在调用真实上游，请稍候…",
         page.locator("#provider-live-probe-status").inner_text(),
     )
+    record_scenario(
+        context,
+        "streaming_partial",
+        page,
+        fixture_gate="closed",
+        upstream_status=200,
+    )
     save_screenshot(context, page, output_dir, "streaming-partial.png", "partial streaming response")
 
+    context["stream_timeline"]["fixture_gate_released"] = event_time()
     context["gates"]["finish_stream"].set()
     expected = STREAM_FIRST_CHUNK + STREAM_FINAL_CHUNK
     page.wait_for_function(
@@ -419,11 +538,41 @@ def run_streaming_probe(context, page, output_dir):
     verify(context, "streaming probe appends the final chunk", page.locator("#provider-live-probe-response").inner_text() == expected, expected)
     verify(context, "streaming probe displays upstream status and elapsed time", "流式" in meta and "上游状态 200" in meta and "耗时" in meta, meta)
     verify(context, "streaming probe has no visible error", page.locator("#provider-live-probe-error").is_hidden(), "error panel is hidden")
+    record_scenario(context, "streaming_complete", page, upstream_status=200)
+    request_deadline = time.monotonic() + 3
+    while time.monotonic() < request_deadline and not any(
+        entry["path"] == "/dashboard/api/provider-live-probe"
+        and isinstance(entry.get("body"), dict)
+        and entry["body"].get("stream") is True
+        for entry in context["browser_events"]["request_finished"]
+    ):
+        page.wait_for_timeout(25)
+    stream_finished = [
+        entry for entry in context["browser_events"]["request_finished"]
+        if entry["path"] == "/dashboard/api/provider-live-probe"
+        and isinstance(entry.get("body"), dict)
+        and entry["body"].get("stream") is True
+    ]
+    context["stream_timeline"]["browser_request_finished"] = stream_finished[-1]["observed_at"] if stream_finished else None
+    first_visible_ns = context["stream_timeline"]["first_chunk_visible"]["monotonic_ns"]
+    gate_released_ns = context["stream_timeline"]["fixture_gate_released"]["monotonic_ns"]
+    request_finished_ns = stream_finished[-1]["observed_at"]["monotonic_ns"] if stream_finished else 0
+    first_chunk_sent_ns = context["stream_timeline"]["first_chunk_sent"]["monotonic_ns"]
+    final_chunk_sent_ns = context["stream_timeline"]["final_chunk_sent"]["monotonic_ns"]
+    context["stream_timeline"]["elapsed_ms"] = {
+        "click_to_first_upstream_chunk": round((first_chunk_sent_ns - context["stream_timeline"]["browser_send_clicked"]["monotonic_ns"]) / 1_000_000, 3),
+        "click_to_first_browser_visible": round((first_visible_ns - context["stream_timeline"]["browser_send_clicked"]["monotonic_ns"]) / 1_000_000, 3),
+        "first_visible_to_gate_release": round((gate_released_ns - first_visible_ns) / 1_000_000, 3),
+        "gate_release_to_final_upstream_chunk": round((final_chunk_sent_ns - gate_released_ns) / 1_000_000, 3),
+        "gate_release_to_browser_request_finished": round((request_finished_ns - gate_released_ns) / 1_000_000, 3) if stream_finished else None,
+    }
+    verify(context, "streaming request completes only after the fixture gate opens", len(stream_finished) == 1 and request_finished_ns > gate_released_ns, json.dumps(context["stream_timeline"], ensure_ascii=False))
+    verify(context, "stream chunks reach the browser in the gated order", first_chunk_sent_ns < first_visible_ns < gate_released_ns < final_chunk_sent_ns < request_finished_ns, json.dumps(context["stream_timeline"], ensure_ascii=False))
     save_screenshot(context, page, output_dir, "streaming-complete.png", "completed streaming response")
 
 
 def run_upstream_failure(context, page, output_dir):
-    select_probe(page, FAILURE_ALIAS, "regular", FAILURE_MESSAGE)
+    select_probe(context, page, FAILURE_ALIAS, "regular", FAILURE_MESSAGE)
     page.locator("#provider-live-probe-send").click()
     page.wait_for_function(
         "!document.querySelector('#provider-live-probe-error').hidden "
@@ -432,10 +581,13 @@ def run_upstream_failure(context, page, output_dir):
     )
     visible_error = page.locator("#provider-live-probe-error").inner_text()
     visible_status = page.locator("#provider-live-probe-status").inner_text()
+    meta = page.locator("#provider-live-probe-meta").inner_text()
     verify(context, "upstream failure is displayed to the user", visible_error == FAILURE_VISIBLE_ERROR, visible_error)
     verify(context, "upstream failure status reflects the visible error", visible_status == FAILURE_VISIBLE_ERROR, visible_status)
+    verify(context, "upstream failure displays upstream status and elapsed time", "普通" in meta and "上游状态 503" in meta and "耗时" in meta, meta)
     verify(context, "upstream failure response does not reveal the provider API key", API_KEY not in visible_error and API_KEY not in visible_status, "provider API key is redacted from the failure")
     verify(context, "upstream failure does not replace the successful response with content", page.locator("#provider-live-probe-response").inner_text() == "", "response body is empty for failed upstream call")
+    record_scenario(context, "upstream_failure", page, upstream_status=503)
     save_screenshot(context, page, output_dir, "upstream-failure.png", "upstream failure")
 
 
@@ -488,6 +640,10 @@ def validate_browser_events(context):
     verify(context, "browser has no failed dashboard requests", not context["browser_events"]["failed_requests"], json.dumps(context["browser_events"]["failed_requests"], ensure_ascii=False))
     verify(context, "browser has no uncaught JavaScript errors", not context["browser_events"]["page_errors"], json.dumps(context["browser_events"]["page_errors"], ensure_ascii=False))
     verify(context, "browser has no console errors", not context["browser_events"]["console_errors"], json.dumps(context["browser_events"]["console_errors"], ensure_ascii=False))
+    verify(context, "all dashboard requests exclude the provider credential", all(not entry["fixture_secret_present"] for entry in requests), "browser URL, headers, and request bodies do not contain the provider credential")
+    verify(context, "completed probe responses exclude the provider credential", all(not entry.get("response_has_secret") for entry in context["browser_events"]["request_finished"]), "raw ordinary and SSE response bodies do not contain the provider credential")
+    route_mutations = [entry for entry in requests if entry["path"].startswith("/dashboard/api/routing-rules") and entry["method"] != "GET"]
+    verify(context, "browser never mutates routing rules", not route_mutations, json.dumps(route_mutations, ensure_ascii=False))
 
 
 def run_smoke(context, output_dir, runtime_dir):
@@ -495,6 +651,7 @@ def run_smoke(context, output_dir, runtime_dir):
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     gateway_binary = runtime_dir / "llm-router"
     config_path = runtime_dir / "gateway.yaml"
+    routing_path = runtime_dir / "routing-rules.json"
     gateway_log_path = runtime_dir / "gateway.log"
     context["gateway_log_path"] = gateway_log_path
     context["validation"]["gateway_url"] = gateway_url
@@ -511,10 +668,23 @@ def run_smoke(context, output_dir, runtime_dir):
     if build.returncode != 0:
         raise RuntimeError(f"Gateway build failed with exit code {build.returncode}:\n{build_output}")
     verify(context, "gateway build", gateway_binary.is_file(), "temporary gateway binary was created")
+    context["validation"]["gateway_binary_sha256"] = hashlib.sha256(gateway_binary.read_bytes()).hexdigest()
+
+    routing_rules = {"rules": [{
+        "id": "preserved-route",
+        "name": "探测前已有路由",
+        "enabled": True,
+        "match": {},
+        "model": REGULAR_ALIAS,
+    }]}
+    write_json(routing_path, routing_rules)
+    routing_bytes_before = routing_path.read_bytes()
 
     config_path.write_text(
         f'''server:
   address: "127.0.0.1:{gateway_port}"
+
+routing_playground: "{routing_path}"
 
 providers:
   - name: {PROVIDER}
@@ -534,6 +704,7 @@ providers:
     context["gates"] = {
         "first_stream_chunk_sent": threading.Event(),
         "finish_stream": threading.Event(),
+        "stream_timeline": context["stream_timeline"],
     }
     provider = make_provider_server(provider_port, context["upstream_requests"], context["history_lock"], context["gates"])
     context["providers"].append(provider)
@@ -549,11 +720,23 @@ providers:
             stderr=subprocess.STDOUT,
         )
     wait_for_gateway(context["gateway"], gateway_url)
+    routing_before = read_json_url(f"{gateway_url}/dashboard/api/routing-rules")
+    verify(context, "gateway loads a pre-existing routing rule", routing_before == routing_rules, json.dumps(routing_before, ensure_ascii=False))
     page = launch_browser(context, gateway_url)
     load_models(context, page)
     run_regular_success(context, page, output_dir)
     run_streaming_probe(context, page, output_dir)
     run_upstream_failure(context, page, output_dir)
+
+    routing_after = read_json_url(f"{gateway_url}/dashboard/api/routing-rules")
+    routing_bytes_after = routing_path.read_bytes()
+    context["routing_snapshot"] = {
+        "before": routing_before,
+        "after": routing_after,
+        "file_sha256_before": hashlib.sha256(routing_bytes_before).hexdigest(),
+        "file_sha256_after": hashlib.sha256(routing_bytes_after).hexdigest(),
+    }
+    verify(context, "all probes preserve existing routing rules in memory and on disk", routing_before == routing_after and routing_bytes_before == routing_bytes_after, json.dumps(context["routing_snapshot"], ensure_ascii=False))
 
     with context["history_lock"]:
         context["upstream_requests"] = list(context["upstream_requests"])
@@ -646,6 +829,12 @@ def finish_context(context, output_dir):
     safe_history = redact_sensitive(context["upstream_requests"])
     write_json(output_dir / "browser-events.json", safe_events)
     write_json(output_dir / "upstream-requests.json", safe_history)
+    write_json(output_dir / "scenario-results.json", redact_sensitive(context["scenario_results"]))
+    write_json(output_dir / "stream-timeline.json", context["stream_timeline"])
+    write_json(output_dir / "routing-snapshot.json", context.get("routing_snapshot", {}))
+    add_final_check(context, "all captured evidence excludes the provider credential", not contains_secret(context["scenario_results"]) and not any(API_KEY.encode() in path.read_bytes() for path in output_dir.iterdir() if path.is_file()), "screenshots, browser records, upstream history, and logs scanned for the fixture credential")
+    context["validation"]["finished_at"] = event_time()
+    exit_code = 0 if context["validation"]["status"] == "passed" else 1
     write_json(output_dir / "validation.json", redact_sensitive(context["validation"]))
     (output_dir / "exit-code.txt").write_text(f"{exit_code}\n", encoding="utf-8")
     if exit_code:
@@ -659,18 +848,36 @@ def finish_context(context, output_dir):
 
 
 def main():
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    working_tree_clean = not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
     output_dir = artifact_directory()
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[
+        logging.FileHandler(output_dir / "smoke.log", mode="w", encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ])
+    LOGGER.info("Provider live-probe browser smoke: head_sha=%s working_tree_clean=%s", head_sha, working_tree_clean)
     runtime = tempfile.TemporaryDirectory(prefix="provider-live-probe-runtime-")
     context = {
-        "validation": {"status": "running", "checks": []},
+        "validation": {
+            "status": "running",
+            "checks": [],
+            "head_sha": head_sha,
+            "working_tree_clean": working_tree_clean,
+            "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "started_at": event_time(),
+            "upstream_kind": "local controlled fixture behind a real gateway process; not an external provider",
+        },
         "browser_events": {
             "requests": [],
             "responses": [],
+            "request_finished": [],
             "failed_requests": [],
             "console_errors": [],
             "page_errors": [],
         },
         "upstream_requests": [],
+        "scenario_results": {},
+        "stream_timeline": {},
         "history_lock": threading.Lock(),
         "providers": [],
         "provider_threads": [],
@@ -688,9 +895,13 @@ def main():
         context["validation"]["failure"] = traceback.format_exc()
     exit_code = finish_context(context, output_dir)
     runtime.cleanup()
-    print(f"Provider live-probe browser smoke {context['validation']['status']}. Artifacts: {output_dir}")
+    LOGGER.info("Provider live-probe browser smoke %s. Artifacts: %s", context["validation"]["status"], output_dir)
     if exit_code:
-        print(redact_sensitive(context["validation"].get("failure", "Provider live-probe browser smoke failed.")), file=sys.stderr)
+        LOGGER.error("%s", redact_sensitive(context["validation"].get("failure", "Provider live-probe browser smoke failed.")))
+    for handler in LOGGER.root.handlers:
+        handler.flush()
+    manifest = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(output_dir.iterdir()) if path.is_file() and path.name != "sha256sums.txt")
+    (output_dir / "sha256sums.txt").write_text(manifest, encoding="utf-8")
     return exit_code
 
 
