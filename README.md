@@ -578,24 +578,136 @@ python3 -m pip install playwright
 
 脚本用临时配置启动两个本地 HTTP 上游和真实网关，无需 API 密钥。Playwright 在 Chromium 中保存请求模板、载入到请求重放并发送，按请求 ID 对照直接成功和切换后成功的重放结果与历史详情；另检查全部上游失败时网关返回的 HTTP 状态与错误内容、失败历史详情及旧记录的“未记录”提示。验收覆盖直接成功（HTTP 200）、首选上游 HTTP 503 后备用成功（HTTP 200），以及首选 HTTP 503、备用 HTTP 429 后网关可见地返回 HTTP 429。
 
-成功时会输出 `路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。` 截图 `direct.png`（直接成功）、`fallback.png`（首个上游失败后切换成功）和 `failed-route.png`（全部失败），以及 `upstream-requests.json`、`route-results.json`、`browser-events.json`、`service.log`、`failure.log` 和 `exit-code.txt` 均保存在临时目录。`route-results.json` 中的上游请求序号可与 `upstream-requests.json` 对照；记录不包含提示词或密钥。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录，CI 会将完整验收目录上传为 `routing-journey-browser-smoke`。
+成功时会输出 `路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。` 截图 `direct.png`（直接成功）、`fallback.png`（首个上游失败后切换成功）和 `failed-route.png`（全部失败），以及 `upstream-requests.json`、`route-results.json`、`gateway-curl-results.json`、`browser-events.json`、`service.log`、`failure.log` 和 `exit-code.txt` 均保存在临时目录。两份结果 JSON 中的上游请求序号可与 `upstream-requests.json` 对照；响应来自实际请求后逐字段脱敏，保留原始 JSON 结构，不拼造示例响应，不保存私密提示词、回复或密钥。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录，CI 会将完整验收目录上传为 `routing-journey-browser-smoke`。
 
 如果命令失败，先检查 `exit-code.txt`、`failure.log` 和 `browser-events.json`，再查看 `service.log` 中的网关启动日志；请求及上游接收明细分别见 `route-results.json` 和 `upstream-requests.json`。若提示找不到 `playwright`，请在安装它的虚拟环境中重跑；若 Chromium 无法启动，确认当前 Playwright 环境有可用 Chromium 及系统依赖。若页面导航超时，检查浏览器事件和服务日志中的失败资源与网关就绪情况，不要通过延长等待时间跳过问题。
 
 ### CI 与本地复验
 
-在仓库根目录运行以下命令复验 Go 检查、延迟页面的真实网关请求，以及路由成功和上游失败的浏览器流程：
+#### 两个既有提交与 Go 首败根因
 
-```sh
-set -euo pipefail
-go vet ./...
-go test ./...
-go build ./...
-bash scripts/smoke-provider-latency.sh
-bash scripts/smoke_route_journey.sh
+| 提交 | 具体差异 | 解决的问题 |
+| --- | --- | --- |
+| `5b5d66c` | `scripts/smoke-request-templates.sh` 增加 17 行：轮询本地提供方 `/health`，最多 100 次、间隔 50ms；检查子进程提前退出及最终未就绪。README 更新 1 行路由场景说明。 | 消除提供方尚未就绪就发请求的冒烟竞态；不修改 Go 源码或测试。 |
+| `b2afd1e` | `scripts/smoke-provider-latency.sh` 的临时目录由仓库内 `.smoke-provider-latency.XXXXXX` 改为 `${TMPDIR:-/tmp}/smoke-provider-latency.XXXXXX`；README 增加 15 行局部复验说明。 | 将临时配置、日志、二进制移出仓库；不修复 Go 断言。 |
+
+原始 `go test ./...` 的**首个失败测试名：不适用，编译阶段失败，用例尚未执行**。首个失败包和原始错误为：
+
+```text
+# gopkg.in/yaml.v3
+open /data/goal-cache/go/pkg/mod/gopkg.in/yaml.v3@v3.0.1/apic.go: no such file or directory
+FAIL github.com/zhyzx35607/llm-router-gateway/cmd/llm-router [build failed]
 ```
 
-延迟页面冒烟会启动本地网关和两个本地上游并验证 HTTP 200 响应、首字延迟、总耗时与响应正文。路由浏览器冒烟还会验证上游切换成功，以及全部上游失败时网关返回的 HTTP 错误状态和内容。临时配置、日志和浏览器截图写入 `$TMPDIR`。
+根因是共享 `GOMODCACHE` 中的依赖源文件在编译时缺失/不可用；日志不足以判定哪个进程造成缺失。**恢复这项 Go 检查的是环境修复：使用独立的 `GOMODCACHE`、`GOCACHE` 重新下载并编译依赖**，不是上述两个脚本提交。下面的完整复验步骤显式设置这两个缓存，仍原样执行 `go test ./...`，不改工作流、不跳过失败包。需要查看准确补丁时运行 `git show 5b5d66c`、`git show b2afd1e`。
+
+#### 原样复跑完整工作流
+
+在仓库根目录使用 Bash；需要 Go 1.22、Node.js（本轮为 22）、Python 3（含 `venv`/`pip`）、Git 和 `curl`。首次运行需要网络下载依赖；Chromium 或系统依赖缺失时，工作流会执行 Playwright 安装，系统依赖安装可能需要管理员权限。
+
+```bash
+set -euo pipefail
+export CI_VERIFY_DIR="$(mktemp -d /tmp/router-ci.XXXXXX)"
+export RUNNER_TEMP="$CI_VERIFY_DIR/runner" TMPDIR="$CI_VERIFY_DIR/tmp"
+export GOMODCACHE="$CI_VERIFY_DIR/gomodcache" GOCACHE="$CI_VERIFY_DIR/gocache"
+mkdir -p "$RUNNER_TEMP" "$TMPDIR" "$GOMODCACHE" "$GOCACHE"
+# Match GitHub Actions: do not inherit local credentials that opt into live upstream replay.
+unset OPENAI_BASE_URL OPENAI_API_KEY REPLAY_SMOKE_UPSTREAM_MODEL
+python3 -m venv "$CI_VERIFY_DIR/tools"
+source "$CI_VERIFY_DIR/tools/bin/activate"
+python3 -m pip install 'PyYAML>=6,<7' 'requests>=2,<3' playwright
+
+python3 -B - <<'PY'
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import yaml
+
+root = Path(os.environ["CI_VERIFY_DIR"])
+results = []
+for workflow in sorted(Path(".github/workflows").glob("*.yml")):
+    document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+    for job_name, job in document["jobs"].items():
+        for step in job["steps"]:
+            if "run" not in step:
+                continue
+            number = len(results) + 1
+            label = step.get("name", step["run"].strip().splitlines()[0])
+            script, log = root / f"{number:02d}.sh", root / f"{number:02d}.log"
+            script.write_text(step["run"], encoding="utf-8")
+            print(f"RUN {number:02d} {label}", flush=True)
+            with log.open("w", encoding="utf-8") as output:
+                result = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(script)],
+                    stdout=output, stderr=subprocess.STDOUT)
+            results.append({"workflow": str(workflow), "job": job_name,
+                            "step": label, "exit_code": result.returncode})
+            (root / "summary.json").write_text(
+                json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            if result.returncode:
+                raise SystemExit(f"FAIL {number:02d}；查看 {log}")
+            print(f"PASS {number:02d} {label}", flush=True)
+assert results, "没有找到工作流 run 步骤"
+print(f"全部 {len(results)}/{len(results)} 个 run 步骤通过；日志与摘要：{root}")
+PY
+```
+
+读取 `.github/workflows/*.yml` 的 `run` 原文（包括多行命令、条件分支和所有 `test -s` 产物断言），按原顺序用 CI 的 Bash 错误处理方式执行；当前共 54 个步骤。上面的 `unset` 只清除本机可能继承的上游回放配置，模拟 CI 未注入这些变量的环境；需要真实上游回放时应另行显式配置，并注意可能产生费用。`uses` 类型的检出、Go 工具链安装及产物上传由本地环境和输出目录替代，不属于本地 shell 命令。每步原文、日志和 `summary.json` 均在仓库外的 `$CI_VERIFY_DIR`，失败立即停止；只有 54/54 且退出码全为 0 才是完整通过，不能以少量局部冒烟替代。
+
+既有 Go 源码、测试文件和工作流完整保留；路由冒烟的既有断言也全部保留，仅追加真实 cURL 请求与脱敏证据。可验证源码、测试及工作流没有变化：
+
+```bash
+git diff --exit-code 1c4824a -- '*.go' '*test*' .github/workflows
+git diff --check
+```
+
+#### 本地网关成功与上游失败请求
+
+在已安装 Playwright/Chromium 的同一终端，可单独复验网关入口（无需真实 API 密钥或外部上游）：
+
+```bash
+export ROUTE_JOURNEY_ARTIFACT_DIR="$(mktemp -d /tmp/router-route-evidence.XXXXXX)"
+bash scripts/smoke_route_journey.sh
+python3 -m json.tool "$ROUTE_JOURNEY_ARTIFACT_DIR/gateway-curl-results.json"
+```
+
+脚本先保留原有浏览器验收，再在临时网关仍运行时实际执行下列两条 cURL。`GATEWAY_URL` 表示脚本分配的 `http://127.0.0.1:<随机端口>`，展示时变量化；请求发向网关，不是直接请求模拟上游。脚本退出会清理服务，复现时重跑脚本即可，不要向已经关闭的旧端口发送请求。请求正文只有公开的固定场景标识；响应中的私密标记统一替换为 `[已脱敏]`。
+
+```bash
+curl --noproxy '*' --silent --show-error --max-time 15 \
+  --header 'Content-Type: application/json' \
+  --data '{"model":"journey-primary","messages":[{"role":"user","content":"直接成功"}],"stream":false}' \
+  --write-out '\n%{http_code}' "$GATEWAY_URL/v1/chat/completions"
+
+curl --noproxy '*' --silent --show-error --max-time 15 \
+  --header 'Content-Type: application/json' \
+  --data '{"model":"journey-primary","messages":[{"role":"user","content":"全部失败"}],"stream":false}' \
+  --write-out '\n%{http_code}' "$GATEWAY_URL/v1/chat/completions"
+```
+
+实跑结果（完整结构的脱敏响应，不是手工构造的占位响应）：
+
+| 请求 | 上游实际状态序列 | 网关 HTTP 状态 |
+| --- | --- | --- |
+| 直接成功 | `provider-a: 200` | `200` |
+| 切换后成功（浏览器） | `provider-a: 503 → provider-b: 200` | `200` |
+| 全部失败 | `provider-a: 503 → provider-b: 429` | `429` |
+
+成功响应：
+
+```json
+{"id":"chatcmpl-journey","object":"chat.completion","model":"upstream-a","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"[已脱敏] provider-a"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}
+```
+
+全部上游失败响应：
+
+```json
+{"error":{"message":"[已脱敏]"}}
+```
+
+`gateway-curl-results.json` 保存实际命令、HTTP 状态、实际响应的脱敏副本及上游请求序号；`upstream-requests.json` 保存对应上游接收状态，避免只凭网关状态推测路由。脚本断言响应内容及上游顺序、模型、状态均匹配，并对落盘结果检查私密标记未泄漏；延迟页面冒烟仍另外验证真实请求、首字延迟、总耗时与响应正文。
 
 ## 安装与一键启动
 

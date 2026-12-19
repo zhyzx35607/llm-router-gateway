@@ -15,6 +15,7 @@ import atexit
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -46,6 +47,7 @@ calls_lock = threading.Lock()
 legacy_id = "legacy-without-attempts"
 upstream_requests = []
 route_results = []
+curl_results = []
 browser_events = []
 browser_errors = []
 failure_records = []
@@ -138,8 +140,10 @@ def write_evidence():
     (artifacts / "service.log").write_text(service_log, encoding="utf-8")
     (artifacts / "upstream-requests.json").write_text(
         json.dumps(upstream_requests, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (artifacts / "route-results.json").write_text(
-        json.dumps(route_results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for filename, records in (("route-results.json", route_results), ("gateway-curl-results.json", curl_results)):
+        evidence = json.dumps(records, ensure_ascii=False, indent=2)
+        check_privacy(evidence, filename)
+        (artifacts / filename).write_text(evidence + "\n", encoding="utf-8")
     browser_evidence = {
         "errors": [sanitize_evidence(error) for error in browser_errors],
         "events": [
@@ -274,9 +278,11 @@ def smoke(page, usage_log):
         route_results.append({
             "scenario": summary,
             "request_id": request_id,
+            "gateway_request": "POST /v1/chat/completions",
             "gateway_status_code": response.status,
             "gateway_response_validation": response_validation,
             "gateway_response_model": response_body.get("model", "") if code == 200 else "",
+            "gateway_response_redacted": json.loads(sanitize_evidence(json.dumps(response_body, ensure_ascii=False))),
             "upstream_request_indices": list(range(upstream_start, len(upstream_requests))),
             "attempts": [
                 {"service": attempt["provider"], "model": attempt["model"],
@@ -303,6 +309,39 @@ def smoke(page, usage_log):
     for request_id, attempts in details.items():
         assert records[request_id]["attempts"] == attempts, "持久化结果与请求详情不一致"
     assert not errors, f"浏览器出现错误：{errors}"
+
+
+def smoke_gateway_curl(gateway_url):
+    for summary, route in [
+        ("直接成功", [(primary, 200)]),
+        ("全部失败", [(primary, 503), (backup, 429)]),
+    ]:
+        body = {"model": models[primary][0], "messages": [{"role": "user", "content": summary}], "stream": False}
+        command = [
+            "curl", "--noproxy", "*", "--silent", "--show-error", "--max-time", "15",
+            "--header", "Content-Type: application/json",
+            "--data", json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+            "--write-out", r"\n%{http_code}", f"{gateway_url}/v1/chat/completions",
+        ]
+        upstream_start = len(upstream_requests)
+        response = subprocess.run(command, check=True, capture_output=True, text=True)
+        response_text, status = response.stdout.rsplit("\n", 1)
+        response_body = json.loads(response_text)
+        assert int(status) == route[-1][1], f"{summary}：cURL 网关状态码不符"
+        if int(status) == 200:
+            assert response_body["choices"][0]["message"]["content"] == f"{reply_marker} {primary}", "cURL 回复不符"
+        else:
+            assert response_body["error"]["message"] == error_marker, "cURL 上游错误不符"
+        observed = [(item["service"], item["model"], item["status_code"])
+                    for item in upstream_requests[upstream_start:]]
+        assert observed == [(name, models[name][1], code) for name, code in route], "cURL 上游顺序、模型或状态不符"
+        curl_results.append({
+            "scenario": summary,
+            "command": shlex.join(command).replace(f"{gateway_url}/v1/chat/completions", '"$GATEWAY_URL/v1/chat/completions"'),
+            "gateway_status_code": int(status),
+            "gateway_response_redacted": json.loads(sanitize_evidence(json.dumps(response_body, ensure_ascii=False))),
+            "upstream_request_indices": list(range(upstream_start, len(upstream_requests))),
+        })
 
 
 atexit.register(write_evidence)
@@ -359,12 +398,19 @@ with tempfile.TemporaryDirectory(prefix="route-journey-smoke.") as tmp, ExitStac
         sys.exit("网关未能就绪")
     with sync_playwright() as playwright, playwright.chromium.launch() as browser:
         smoke(browser.new_page(base_url=gateway_url, viewport={"width": 1440, "height": 1050}), usage_log)
+    smoke_gateway_curl(gateway_url)
     gateway.terminate()
     gateway.wait(timeout=5)
     gateway_log_reader.join(timeout=1)
     write_evidence()
 
 print("路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。")
+for result in curl_results:
+    print(f"本地网关 cURL（{result['scenario']}）：{result['command']}")
+    print(
+        f"HTTP {result['gateway_status_code']}；脱敏响应："
+        f"{json.dumps(result['gateway_response_redacted'], ensure_ascii=False, separators=(',', ':'))}"
+    )
 print(f"脱敏截图：{artifacts / 'direct.png'}、{artifacts / 'fallback.png'}、{artifacts / 'failed-route.png'}")
 print(f"脱敏验收记录、服务日志、浏览器事件和退出码：{artifacts}")
 PY
