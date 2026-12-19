@@ -258,6 +258,7 @@ func curlExample(endpoint, body string, stream bool) string {
 	}
 	return ": \"${" + authorizationEnvironmentVariable + ":?" + missingKeyMessage + "}\"\n" +
 		"curl " + curlFlags + " \\\n" +
+		"  --fail-with-body \\\n" +
 		"  --url " + shellQuote(endpoint) + " \\\n" +
 		"  --header \"Authorization: Bearer ${" + authorizationEnvironmentVariable + "}\" \\\n" +
 		"  --header 'Content-Type: application/json' \\\n" +

@@ -35,6 +35,9 @@ func TestGenerateCreatesEquivalentEscapedRequests(t *testing.T) {
 	if !strings.Contains(examples.Curl, "curl -N --request POST") {
 		t.Errorf("streaming cURL example is missing -N:\n%s", examples.Curl)
 	}
+	if !strings.Contains(examples.Curl, "--fail-with-body") {
+		t.Errorf("cURL example does not return failure for HTTP error responses:\n%s", examples.Curl)
+	}
 	for _, expected := range []string{"stream=True", "response.iter_lines()", "if not data:", "[DONE]", "if not choices:"} {
 		if !strings.Contains(examples.Python, expected) {
 			t.Errorf("streaming Python example is missing %q", expected)

@@ -10,6 +10,27 @@
 
 ## 快速开始
 
+### OpenAI 兼容客户端首次接入
+
+1. 将 `examples/openai.yaml` 中的 `server.address` 设为 `127.0.0.1:8080`，使未认证的示例网关仅监听本机；然后在仓库根目录的终端设置上游服务商密钥并启动网关。配置通过 `${OPENAI_API_KEY}` 引用该环境变量，示例网关别名为 `cloud`：
+
+   ```sh
+   export OPENAI_API_KEY='你的服务商 API 密钥'
+   go run ./cmd/llm-router --config examples/openai.yaml
+   ```
+
+2. 客户端的 Base URL 填网关地址 `http://127.0.0.1:8080/v1`，不要填上游地址；配置中的 `providers[].base_url`（示例为 `https://api.openai.com/v1`）才是网关访问上游服务商的地址。Base URL 保留一次 `/v1` 即可，避免客户端再拼接时形成重复的 `/v1/v1`。
+
+3. 打开[仪表盘代码示例](http://127.0.0.1:8080/#request-curl)，选择模型别名 `cloud`、填写消息并按需切换“流式”，点击“生成示例”，切到 cURL 后点击“复制代码”。执行复制的命令前，在终端设置 `export GATEWAY_API_KEY='local-demo'`；它只用于区分客户端和统计用量，不是鉴权凭据，也不是上游服务商密钥。真实请求会调用上游并可能产生费用。
+
+自动验收此接入流程需要 Go 1.22 或更新版本、Python 3、Bash、支持 `--fail-with-body` 的 cURL、Python Playwright 及已安装的 Chromium。请预先下载 Go 模块依赖（`go mod download`）并安装浏览器依赖；脚本构建时禁用 Go 模块联网下载。在仓库根目录运行：
+
+```sh
+python3 scripts/smoke_client_quickstart.py
+```
+
+脚本使用临时配置和本机动态端口，启动真实网关与本地合成 OpenAI 兼容上游，在浏览器生成并复制 cURL 后原样执行，验证普通响应、SSE、模型别名映射和上游错误。它不访问真实服务商、不验证真实模型能力，也不产生真实模型费用。日志、截图和验证结果默认保存在打印出的临时目录；可用 `--artifact-dir 路径` 或 `CLIENT_QUICKSTART_ARTIFACT_DIR` 指定保留目录。
+
 ### 开发者快速试聊与本地验证
 
 首次启动本地演示需要 Go 1.22 或更新版本和 Python 3。首次运行 Go 命令时可能需要联网下载依赖；请确认本机 9011 和 8080 端口可用。演示使用仓库自带的本地 OpenAI 兼容服务，不需要服务商密钥，也不会连接真实模型。

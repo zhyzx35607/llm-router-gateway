@@ -185,7 +185,8 @@
           <div>
             <p class="eyebrow">API 请求示例</p>
             <h2 id="request-curl-heading">生成调用代码</h2>
-            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。</p>
+            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。网关不会校验此标识，它不是访问控制凭据。</p>
+            <p class="request-curl-intro">示例使用当前控制台的客户端网关地址，并自动请求 <code>/v1/chat/completions</code>；不要在地址中重复添加 <code>/v1</code>。这与上游服务商地址（配置中的 <code>providers[].base_url</code>）不同。</p>
           </div>
         </div>
 
@@ -196,7 +197,7 @@
               <select id="request-curl-model" name="model" required disabled>
                 <option value="">正在加载模型…</option>
               </select>
-              <span class="request-curl-help">使用网关已配置的模型别名。</span>
+              <span class="request-curl-help">使用客户端调用的对外模型别名；网关会映射到上游模型。</span>
             </label>
             <label class="request-curl-field" for="request-curl-temperature">
               <span class="field-label">温度（temperature）</span>

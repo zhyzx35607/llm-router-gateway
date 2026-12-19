@@ -31,11 +31,14 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 		t.Fatalf("decode examples: %v", err)
 	}
 	allExamples := examples.Curl + "\n" + examples.Python + "\n" + examples.JavaScript
-	if examples.Curl == "" || examples.Python == "" || examples.JavaScript == "" {
-		t.Fatalf("expected all generated examples, got %+v", examples)
+	for exampleName, example := range map[string]string{
+		"cURL": examples.Curl, "Python": examples.Python, "JavaScript": examples.JavaScript,
+	} {
+		if !strings.Contains(example, "https://gateway.example/v1/chat/completions") {
+			t.Errorf("%s example does not use the incoming origin:\n%s", exampleName, example)
+		}
 	}
 	for _, expected := range []string{
-		"https://gateway.example/v1/chat/completions",
 		"GATEWAY_API_KEY", `"model":"local"`, `"temperature":0`,
 		`"max_tokens":32`, `"stream":true`,
 		`"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`,
@@ -45,6 +48,9 @@ func TestRequestCurlAPIUsesIncomingOriginAndRedactsProviderSecret(t *testing.T) 
 		if !strings.Contains(allExamples, expected) {
 			t.Errorf("generated examples do not contain %q:\n%s", expected, allExamples)
 		}
+	}
+	if strings.Contains(recorder.Body.String(), "upstream.invalid") {
+		t.Fatal("generated examples exposed the configured provider URL")
 	}
 	if strings.Contains(recorder.Body.String(), providerSecret) {
 		t.Fatal("generated examples exposed the configured provider API key")

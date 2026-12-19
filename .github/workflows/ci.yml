@@ -78,6 +78,26 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: 核验控制台复制的客户端调用示例
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export CLIENT_QUICKSTART_ARTIFACT_DIR="$RUNNER_TEMP/client-quickstart-artifacts"
+          python3 scripts/smoke_client_quickstart.py
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/run.log"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/gateway.log"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/screenshot.png"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/validation.json"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/upstream-requests.json"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/browser-events.json"
+          test -s "$CLIENT_QUICKSTART_ARTIFACT_DIR/stream-timeline.json"
+      - name: 保存客户端接入实跑记录
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: client-quickstart-browser-smoke
+          path: ${{ runner.temp }}/client-quickstart-artifacts/
       - name: Smoke test provider live probe browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
