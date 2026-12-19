@@ -576,7 +576,7 @@ python3 -m pip install playwright
 
 仅在 Chromium 缺失或无法启动时运行 `python3 -m playwright install chromium`，然后在同一终端运行 `bash scripts/smoke_route_journey.sh`。CI 也优先复用能启动的 Chromium。
 
-脚本用临时配置启动两个本地 HTTP 上游和真实网关，无需 API 密钥。Playwright 在 Chromium 中保存请求模板、载入到请求重放并发送，按请求 ID 对照直接成功和切换后成功的重放结果与历史详情；另检查全部失败的历史详情及旧记录的“未记录”提示。
+脚本用临时配置启动两个本地 HTTP 上游和真实网关，无需 API 密钥。Playwright 在 Chromium 中保存请求模板、载入到请求重放并发送，按请求 ID 对照直接成功和切换后成功的重放结果与历史详情；另检查全部上游失败时网关返回的 HTTP 状态与错误内容、失败历史详情及旧记录的“未记录”提示。验收覆盖直接成功（HTTP 200）、首选上游 HTTP 503 后备用成功（HTTP 200），以及首选 HTTP 503、备用 HTTP 429 后网关可见地返回 HTTP 429。
 
 成功时会输出 `路由经过验收通过：直接成功、切换后成功、全部失败、历史详情、旧记录及持久化。` 截图 `direct.png`（直接成功）、`fallback.png`（首个上游失败后切换成功）和 `failed-route.png`（全部失败），以及 `upstream-requests.json`、`route-results.json`、`browser-events.json`、`service.log`、`failure.log` 和 `exit-code.txt` 均保存在临时目录。`route-results.json` 中的上游请求序号可与 `upstream-requests.json` 对照；记录不包含提示词或密钥。可用 `ROUTE_JOURNEY_ARTIFACT_DIR` 指定输出目录，CI 会将完整验收目录上传为 `routing-journey-browser-smoke`。
 
