@@ -169,6 +169,95 @@ func TestRequestHistoryFiltersDetailsAndRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestRequestHistoryEmptyListIncludesCountAndArray(t *testing.T) {
+	server := httptest.NewServer(New(Config{}))
+	defer server.Close()
+
+	response := getRequestHistory(t, server.URL, url.Values{"range": {"all"}})
+	if response.Count != 0 {
+		t.Fatalf("empty request history count = %d, want 0", response.Count)
+	}
+	if response.Requests == nil {
+		t.Fatalf("empty request history requests = null, want an empty array")
+	}
+	if len(response.Requests) != 0 {
+		t.Fatalf("empty request history records = %d, want 0", len(response.Requests))
+	}
+}
+
+func TestRequestHistoryDetailNotFoundAndRejectsNestedIDs(t *testing.T) {
+	server := httptest.NewServer(New(Config{}))
+	defer server.Close()
+
+	for _, path := range []string{
+		"/api/requests/missing-request",
+		"/api/requests/",
+		"/api/requests/parent/child",
+	} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want %d", path, response.StatusCode, http.StatusNotFound)
+		}
+	}
+}
+
+func TestRequestHistoryCapsRecentListButKeepsPersistedDetails(t *testing.T) {
+	gateway := New(Config{})
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	for index := 0; index < 51; index++ {
+		gateway.addRecord(RequestRecord{
+			ID:         fmt.Sprintf("cap-%02d", index),
+			CreatedAt:  createdAt,
+			Model:      "local",
+			Provider:   "test-upstream",
+			Status:     "completed",
+			StatusCode: http.StatusOK,
+		})
+	}
+
+	history := getRequestHistory(t, server.URL, url.Values{"range": {"all"}})
+	if history.Count != 50 || len(history.Requests) != 50 {
+		t.Fatalf("capped request history count = %d, records = %d; want 50 each", history.Count, len(history.Requests))
+	}
+	visible := make(map[string]bool, len(history.Requests))
+	for _, request := range history.Requests {
+		visible[request.ID] = true
+	}
+	if visible["cap-00"] {
+		t.Fatalf("oldest request cap-00 should have fallen out of recent list")
+	}
+	if !visible["cap-50"] {
+		t.Fatalf("newest request cap-50 missing from recent list")
+	}
+
+	response, err := http.Get(server.URL + "/api/requests/cap-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("persisted request detail status = %d: %s", response.StatusCode, body)
+	}
+	var detail struct {
+		Request RequestRecord `json:"request"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode persisted request detail: %v", err)
+	}
+	if detail.Request.ID != "cap-00" {
+		t.Fatalf("persisted request detail ID = %q, want cap-00", detail.Request.ID)
+	}
+}
+
 type requestHistoryChatResponse struct {
 	StatusCode int
 	Body       string
