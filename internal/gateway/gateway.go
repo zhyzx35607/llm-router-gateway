@@ -2543,12 +2543,17 @@ func (g *Gateway) writePresetError(w http.ResponseWriter, err error) {
 }
 
 func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
-	cutoff, err := requestCutoff(r.URL.Query().Get("range"))
+	query := r.URL.Query()
+	cutoff, err := requestCutoff(query.Get("range"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	query := r.URL.Query()
+	from, to, err := requestTimeBounds(query.Get("from"), query.Get("to"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	status := ""
 	switch strings.ToLower(strings.TrimSpace(query.Get("status"))) {
 	case "success", "completed":
@@ -2557,17 +2562,21 @@ func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
 		status = "failed"
 	}
 	requestID := query.Get("request_id")
+	upstream := strings.TrimSpace(query.Get("upstream"))
 	g.mu.RLock()
 	requests := make([]RequestRecord, 0, len(g.recent))
 	for _, request := range g.recent {
 		createdAt, parseErr := time.Parse(time.RFC3339Nano, request.CreatedAt)
-		if parseErr != nil || (!cutoff.IsZero() && createdAt.Before(cutoff)) {
+		if parseErr != nil || (!cutoff.IsZero() && createdAt.Before(cutoff)) || (!from.IsZero() && createdAt.Before(from)) || (!to.IsZero() && !createdAt.Before(to)) {
 			continue
 		}
 		if status != "" && request.Status != status {
 			continue
 		}
 		if requestID != "" && request.ID != requestID {
+			continue
+		}
+		if upstream != "" && request.Provider != upstream && request.Upstream != upstream {
 			continue
 		}
 		requests = append(requests, request)
@@ -2964,6 +2973,41 @@ func requestCutoff(timeRange string) (time.Time, error) {
 	default:
 		return time.Time{}, fmt.Errorf("unsupported request time range %q", timeRange)
 	}
+}
+
+func requestTimeBounds(fromValue, toValue string) (time.Time, time.Time, error) {
+	from, err := parseRequestTimeBound(fromValue, false)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid request time range: %w", err)
+	}
+	to, err := parseRequestTimeBound(toValue, true)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid request time range: %w", err)
+	}
+	if !from.IsZero() && !to.IsZero() && !from.Before(to) {
+		return time.Time{}, time.Time{}, errors.New("request time range start must not be after its end")
+	}
+	return from, to, nil
+}
+
+func parseRequestTimeBound(value string, upper bool) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if date, err := time.Parse("2006-01-02", value); err == nil && date.Format("2006-01-02") == value {
+		if upper {
+			return date.AddDate(0, 0, 1), nil
+		}
+		return date, nil
+	}
+	instant, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, errors.New("use YYYY-MM-DD or RFC3339 timestamps")
+	}
+	if upper {
+		return instant.Add(time.Nanosecond), nil
+	}
+	return instant, nil
 }
 
 func (g *Gateway) handleDashboard(w http.ResponseWriter, r *http.Request) {

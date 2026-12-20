@@ -169,6 +169,71 @@ func TestRequestHistoryFiltersDetailsAndRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestRequestHistoryDateAndUpstreamFilters(t *testing.T) {
+	gateway := New(Config{})
+	gateway.recent = []RequestRecord{
+		{ID: "request-alpha", CreatedAt: "2024-05-10T10:00:00Z", Provider: "provider-alpha", Upstream: "provider-alpha (alpha.example/v1)"},
+		{ID: "request-beta", CreatedAt: "2024-05-10T12:00:00Z", Provider: "provider-beta", Upstream: "provider-beta (beta.example/v1)"},
+		{ID: "request-gamma", CreatedAt: "2024-05-11T00:00:00Z", Provider: "provider-gamma", Upstream: "provider-gamma (gamma.example/v1)"},
+	}
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	assertIDs := func(name string, query url.Values, expected ...string) {
+		t.Helper()
+		query.Set("range", "all")
+		history := getRequestHistory(t, server.URL, query)
+		actual := make(map[string]bool, len(history.Requests))
+		for _, request := range history.Requests {
+			actual[request.ID] = true
+		}
+		if history.Count != len(expected) || len(actual) != len(expected) {
+			t.Fatalf("%s history count = %d, records = %v; want %v", name, history.Count, actual, expected)
+		}
+		for _, id := range expected {
+			if !actual[id] {
+				t.Errorf("%s history missing %q: %v", name, id, actual)
+			}
+		}
+	}
+
+	assertIDs("inclusive date bounds", url.Values{
+		"from": {"2024-05-10"},
+		"to":   {"2024-05-10"},
+	}, "request-alpha", "request-beta")
+	assertIDs("inclusive RFC3339 bounds", url.Values{
+		"from": {"2024-05-10T10:00:00Z"},
+		"to":   {"2024-05-10T12:00:00Z"},
+	}, "request-alpha", "request-beta")
+	assertIDs("from timestamp", url.Values{"from": {"2024-05-10T12:00:00Z"}}, "request-beta", "request-gamma")
+	assertIDs("to timestamp", url.Values{"to": {"2024-05-10T10:00:00Z"}}, "request-alpha")
+	assertIDs("provider filter", url.Values{"upstream": {"provider-beta"}}, "request-beta")
+	assertIDs("displayed upstream filter", url.Values{"upstream": {"provider-gamma (gamma.example/v1)"}}, "request-gamma")
+	assertIDs("unmatched upstream filter", url.Values{"upstream": {"provider"}})
+
+	for name, query := range map[string]url.Values{
+		"invalid from date":    {"from": {"2024-02-30"}},
+		"invalid to timestamp": {"to": {"not-a-timestamp"}},
+		"reversed bounds": {
+			"from": {"2024-05-10T12:00:00Z"},
+			"to":   {"2024-05-10T10:00:00Z"},
+		},
+	} {
+		response, err := http.Get(server.URL + "/api/requests?" + query.Encode())
+		if err != nil {
+			t.Fatalf("%s request: %v", name, err)
+		}
+		body, readErr := io.ReadAll(response.Body)
+		response.Body.Close()
+		if readErr != nil {
+			t.Fatalf("%s response body: %v", name, readErr)
+		}
+		if response.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s status = %d, body = %s; want %d", name, response.StatusCode, body, http.StatusBadRequest)
+		}
+	}
+}
+
 func TestRequestHistoryEmptyListIncludesCountAndArray(t *testing.T) {
 	server := httptest.NewServer(New(Config{}))
 	defer server.Close()
