@@ -32,11 +32,13 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 上游返回 HTTP 拒绝时，页面会保留本轮问题并显示错误；流中断时会保留问题和已收到的部分回答，并标记本轮未完成。手动重试会使用当前选中的模型和原问题发起一条新请求，不会续传或恢复上一次请求；连接真实模型服务时，重试也可能消耗令牌并产生费用。
 
-单独验证控制台手动重试：
+运行完整的控制台试聊冒烟（包含手动重试场景）：
 
 ```sh
 bash scripts/smoke_console_chat_retry.sh
 ```
+
+此包装脚本调用完整的控制台试聊冒烟，并非只验证重试的独立测试。
 
 要自动验证控制台试聊的流式回答、上游错误反馈和手动重试，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
 
@@ -173,13 +175,24 @@ python3 scripts/smoke_provider_live_probe.py
 - **408/504 或 5xx**：检查 `base_url`、网络连接和网关日志。可手动使用“服务商状态”面板诊断上游 `/models`，但该检查不代替聊天测试。
 - **429**：检查网关或服务商的额度和速率限制，等待限流窗口恢复后重试。再次发送测试也会再次调用真实模型。
 
-本地模拟上游冒烟脚本会启动真实网关，验证模型列表、聊天转发及仪表盘连接自检流程；它不访问真实服务商，也不会调用真实模型。需要 Go、Python 3、Python Playwright 和 Chromium：
+本地模拟上游路由试聊冒烟会启动真实网关，验证模型列表、中文默认提示词、真实路由与回退、浏览器观测总耗时，以及成功、失败和展开的路由详情；它不访问真实服务商，也不会调用真实模型。需要 Go、Python 3、Python Playwright 和 Chromium：
 
 ```sh
-bash scripts/smoke_connection_check.sh
+python3 -B scripts/smoke_gateway_route_tryout.py
 ```
 
-脚本使用本地模拟上游覆盖成功、401、429 和延迟超过页面 65 秒等待上限的请求超时；不需要真实服务商凭据。浏览器超时会取消真实网关请求，脚本等待时间约为 65 秒。产物（脱敏日志、请求记录、验收结果和仪表盘截图）写入 `$TMPDIR` 下的临时目录；详细步骤见[连接自检验收](docs/connection-check-acceptance.md)。
+脚本复用连接自检的本地 fixture 和验证，并覆盖成功、401、429、503 后回退成功，以及延迟超过页面 65 秒等待上限的请求超时；不需要真实服务商凭据。浏览器超时会取消真实网关请求，脚本等待时间约为 65 秒。产物（脱敏日志、请求记录、验收结果和仪表盘截图）写入 `$TMPDIR` 下的临时目录；可设置 `GATEWAY_ROUTE_TRYOUT_ARTIFACT_DIR` 指定目录。原连接自检入口 `bash scripts/smoke_connection_check.sh` 仍可运行相同完整验收；详细步骤见[连接自检验收](docs/connection-check-acceptance.md)。
+
+若当前 Python 环境尚未安装 Playwright，可在 `$TMPDIR` 下创建临时环境并安装浏览器驱动；已有可用 Chromium 时不要重复下载浏览器：
+
+```sh
+smoke_env="$(mktemp -d "${TMPDIR:-/tmp}/gateway-route-tryout-playwright.XXXXXX")"
+python3 -m venv "$smoke_env/venv"
+. "$smoke_env/venv/bin/activate"
+python3 -m pip install playwright
+```
+
+仅在环境没有可用 Chromium 时，才运行 `python3 -m playwright install chromium`；之后在该环境中执行上面的冒烟命令。
 
 ### 查看命令行帮助
 

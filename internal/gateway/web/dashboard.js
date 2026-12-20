@@ -190,6 +190,7 @@ const connectionCheckRetryButton = document.querySelector('#connection-check-ret
 const connectionCheckResult = document.querySelector('#connection-check-result');
 const connectionCheckPrompt = document.querySelector('#connection-check-prompt');
 const connectionCheckResponse = document.querySelector('#connection-check-response');
+const connectionCheckDuration = document.querySelector('#connection-check-duration');
 const connectionCheckIncomplete = document.querySelector('#connection-check-incomplete');
 const connectionCheckError = document.querySelector('#connection-check-error');
 const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
@@ -2393,19 +2394,28 @@ function renderTrialRouteDetails(result) {
     const upstream = document.createElement('span');
     upstream.textContent = `上游：${attempt.upstream || '未提供上游名称'}${attempt.upstream_model ? ` · 上游模型：${attempt.upstream_model}` : ''}`;
     const outcome = document.createElement('span');
-    const knownResults = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+    const knownResults = {
+      success: '成功',
+      succeeded: '成功',
+      streaming: '响应已开始（响应头快照，非最终状态）',
+      failure: '失败',
+      failed: '失败',
+      error: '失败',
+    };
     const resultLabel = knownResults[attempt.result.toLowerCase()] || attempt.result;
     outcome.textContent = `结果：${resultLabel}${Number.isFinite(attempt.status_code) ? `（HTTP ${attempt.status_code}）` : ''} · 耗时：${attempt.duration_ms} 毫秒`;
     item.append(heading, upstream, outcome);
     connectionCheckRouteAttempts.append(item);
   }
   connectionCheckRouteDetails.hidden = false;
+  connectionCheckRouteDetails.open = true;
   connectionCheckResult.hidden = false;
   return true;
 }
 
 function resetConnectionCheckResult() {
   connectionCheckResult.hidden = true;
+  connectionCheckDuration.textContent = '总耗时：—';
   connectionCheckCurlButton.hidden = true;
   connectionCheckCurlStatus.textContent = '';
   connectionCheckRequest = null;
@@ -2516,7 +2526,9 @@ async function runConnectionCheck() {
   connectionCheckRequest = request;
   connectionCheckPrompt.textContent = message;
   connectionCheckResult.hidden = false;
+  connectionCheckDuration.textContent = '总耗时：计时中…';
   setConnectionCheckStatus('正在等待模型响应…');
+  const startedAt = performance.now();
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
   let receivedDone = false;
@@ -2595,6 +2607,7 @@ async function runConnectionCheck() {
     connectionCheckError.hidden = false;
   } finally {
     window.clearTimeout(timeoutID);
+    connectionCheckDuration.textContent = `总耗时：${formatElapsed(performance.now() - startedAt)}（浏览器观测）`;
     connectionCheckBusy = false;
     connectionCheckIncomplete.hidden = !failed;
     connectionCheckCurlButton.hidden = !failed || !connectionCheckRequest;

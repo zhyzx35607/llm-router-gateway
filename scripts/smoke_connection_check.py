@@ -33,13 +33,14 @@ API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_API_KEY"
 INVALID_API_KEY_ENV = "CONNECTION_CHECK_FIXTURE_INVALID_API_KEY"
 UNAUTHORIZED_MODEL = "fixture-unauthorized"
 SUCCESS_CONTENT = "Local fixture connection check succeeded."
+DEFAULT_PROMPT = "你好，请用三句话介绍你自己，并给我一个简单的例子。"
 UI_REQUEST_TIMEOUT_SECONDS = 65
 
 
-def artifact_directory():
-    configured = os.environ.get("CONNECTION_CHECK_ARTIFACT_DIR")
+def artifact_directory(env_name="CONNECTION_CHECK_ARTIFACT_DIR", prefix="connection-check-smoke-"):
+    configured = os.environ.get(env_name)
     directory = Path(configured).expanduser() if configured else Path(
-        tempfile.mkdtemp(prefix="connection-check-smoke-")
+        tempfile.mkdtemp(prefix=prefix)
     )
     directory.mkdir(parents=True, exist_ok=True)
     return directory.resolve()
@@ -121,6 +122,8 @@ def make_provider_server(port, request_history, history_lock, expected_api_key):
             except (UnicodeDecodeError, json.JSONDecodeError):
                 payload = {}
             model_id = payload.get("model") if isinstance(payload, dict) else None
+            messages = payload.get("messages", []) if isinstance(payload, dict) else []
+            prompt = messages[0].get("content") if messages and isinstance(messages[0], dict) else None
             scenario = scenario_by_model.get(model_id)
             authorization = self.headers.get("Authorization", "")
             auth_present = bool(authorization)
@@ -156,6 +159,7 @@ def make_provider_server(port, request_history, history_lock, expected_api_key):
                     "status": status,
                     "auth_present": auth_present,
                     "auth_matches": auth_matches,
+                    "default_prompt_received": prompt == DEFAULT_PROMPT,
                 })
             if scenario and scenario.get("delay_seconds"):
                 time.sleep(scenario["delay_seconds"])
@@ -309,6 +313,14 @@ def run_dashboard_smoke(context, base_url):
     """)
     page.goto(f"{base_url}/#connection-check", wait_until="domcontentloaded", timeout=30000)
     expect(page.locator("#connection-check")).to_be_visible()
+    message = page.locator("#connection-check-message")
+    default_prompt = message.input_value()
+    verify(
+        context,
+        "dashboard starts with the Chinese default prompt",
+        default_prompt == DEFAULT_PROMPT,
+        default_prompt,
+    )
 
     load_button = page.locator("#connection-check-load")
     with page.expect_response(
@@ -325,9 +337,20 @@ def run_dashboard_smoke(context, base_url):
     def verify_route_details(alias, history_start):
         details = page.locator("#connection-check-route-details")
         expect(details).to_be_visible()
-        summary = details.locator("summary")
-        if not details.evaluate("element => element.open"):
-            summary.click()
+        is_open = details.evaluate("element => element.open")
+        verify(
+            context,
+            f"dashboard route details {alias} are expanded",
+            is_open,
+            is_open,
+        )
+        route_note = page.locator("#connection-check-route-note").inner_text()
+        verify(
+            context,
+            f"dashboard route details {alias} explain response-start snapshot semantics",
+            "响应已开始”不代表回答已完成" in route_note,
+            route_note,
+        )
         rows = page.locator("#connection-check-route-attempts li")
         fixture_attempts = [
             request.copy()
@@ -345,7 +368,7 @@ def run_dashboard_smoke(context, base_url):
         expected_rows = [
             {
                 "heading": f"第 {index} 次 · {upstream_aliases.get(request['model'], request['model'])}",
-                "outcome": f"结果：{'streaming' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
+                "outcome": f"结果：{'响应已开始（响应头快照，非最终状态）' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
             }
             for index, request in enumerate(fixture_attempts, start=1)
         ]
@@ -362,21 +385,40 @@ def run_dashboard_smoke(context, base_url):
         )
         return details
 
+    def verify_elapsed_time(alias):
+        duration = page.locator("#connection-check-duration")
+        expect(duration).to_be_visible()
+        duration_text = duration.inner_text()
+        verify(
+            context,
+            f"dashboard chat {alias} shows browser-observed total elapsed time",
+            duration_text.startswith("总耗时：")
+            and duration_text.endswith("（浏览器观测）")
+            and (" ms（浏览器观测）" in duration_text or " s（浏览器观测）" in duration_text),
+            duration_text,
+        )
+
     def save_route_screenshot(name):
         page.locator("#connection-check").screenshot(
             path=str(context["output_dir"] / f"connection-check-{name}.png")
         )
 
-    message = page.locator("#connection-check-message")
-    for alias, scenario in SCENARIOS.items():
+    dashboard_scenarios = [
+        ("connection-check-fallback", SCENARIOS["connection-check-fallback"]),
+        *((alias, scenario) for alias, scenario in SCENARIOS.items() if alias != "connection-check-fallback"),
+    ]
+    for alias, scenario in dashboard_scenarios:
         page.locator("#connection-check-model").select_option(alias)
-        message.fill("connection check")
+        if alias != "connection-check-fallback":
+            message.fill("connection check")
         if scenario.get("delay_seconds"):
             page.locator("#connection-check-send").click(timeout=10000)
             expect(page.locator("#connection-check-status")).to_contain_text(
                 "试聊请求超时",
                 timeout=(UI_REQUEST_TIMEOUT_SECONDS + 10) * 1000,
             )
+            expect(page.locator("#connection-check-error")).to_be_visible()
+            verify_elapsed_time(alias)
             continue
         history_start = len(context["request_history"])
         with page.expect_response(
@@ -400,9 +442,27 @@ def run_dashboard_smoke(context, base_url):
             expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
         else:
             expect(status_text).to_contain_text(f"HTTP {expected_status}")
+            expect(page.locator("#connection-check-error")).to_be_visible()
             expect(page.locator("#connection-check-copy-curl")).to_be_visible()
+        verify_elapsed_time(alias)
         verify_route_details(alias, history_start)
-        if alias == "connection-check-healthy":
+        if alias == "connection-check-fallback":
+            fixture_attempts = [
+                request
+                for request in context["request_history"][history_start:]
+                if request["method"] == "POST"
+            ]
+            verify(
+                context,
+                "Chinese default prompt routes through fallback in order",
+                [request["model"] for request in fixture_attempts]
+                == ["fixture-fallback", "fixture-healthy"]
+                and [request["status"] for request in fixture_attempts] == [503, 200]
+                and all(request["default_prompt_received"] for request in fixture_attempts),
+                fixture_attempts,
+            )
+            save_route_screenshot("fallback")
+        elif alias == "connection-check-healthy":
             save_route_screenshot("success")
         elif alias == "connection-check-rate-limited":
             request_count_before_copy = len(context["request_history"])
@@ -601,8 +661,8 @@ def sanitize_artifacts(output_dir, secrets_to_check):
     return leaked_paths
 
 
-def main():
-    output_dir = artifact_directory()
+def main(smoke_name="Connection check", artifact_env="CONNECTION_CHECK_ARTIFACT_DIR"):
+    output_dir = artifact_directory(artifact_env, f"{smoke_name.lower().replace(' ', '-')}-smoke-")
     context = {
         "fixture_secret": secrets.token_urlsafe(32),
         "invalid_fixture_secret": secrets.token_urlsafe(32),
@@ -687,7 +747,7 @@ def main():
         write_json(output_dir / "validation.json", context["validation"])
         (output_dir / "exit-code.txt").write_text(f"{exit_code}\n", encoding="utf-8")
 
-    print(f"Connection check smoke {context['validation']['status']}. Artifacts: {output_dir}")
+    print(f"{smoke_name} smoke {context['validation']['status']}. Artifacts: {output_dir}")
     if exit_code:
         print(failure or "Connection check smoke failed.", file=sys.stderr)
     return exit_code

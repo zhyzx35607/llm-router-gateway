@@ -97,7 +97,7 @@
             </div>
           </div>
           <label class="field-label connection-check-message-label" for="connection-check-message">发送消息</label>
-          <textarea id="connection-check-message" name="message" data-testid="console-chat-input" rows="3" required placeholder="输入一条消息，向所选模型发起真实请求。"></textarea>
+          <textarea id="connection-check-message" name="message" data-testid="console-chat-input" rows="3" required placeholder="输入一条消息，向所选模型发起真实请求。">你好，请用三句话介绍你自己，并给我一个简单的例子。</textarea>
           <div class="connection-check-submit-row">
             <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
             <div class="connection-check-buttons">
@@ -119,11 +119,13 @@
               <pre id="connection-check-response" data-testid="console-chat-message-assistant" aria-live="polite"></pre>
             </div>
           </div>
+          <p id="connection-check-duration" class="connection-check-duration" role="status" aria-live="polite">总耗时：—</p>
           <p id="connection-check-incomplete" class="connection-check-error" data-testid="console-chat-incomplete" role="status" aria-live="polite" hidden>回答未完成</p>
           <p id="connection-check-error" class="connection-check-error" data-testid="console-chat-error" role="alert" hidden></p>
           <details id="connection-check-route-details" class="trial-route-details" hidden>
             <summary>查看本次请求的路由详情</summary>
             <p id="connection-check-route-summary" class="trial-route-summary"></p>
+            <p id="connection-check-route-note" class="trial-route-note">路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。</p>
             <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
           </details>
         </section>

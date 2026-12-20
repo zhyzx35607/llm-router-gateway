@@ -20,14 +20,25 @@
 从仓库根目录运行：
 
 ```sh
-bash scripts/smoke_connection_check.sh
+python3 -B scripts/smoke_gateway_route_tryout.py
 ```
 
-脚本构建并启动真实网关进程和本地模拟上游，通过 HTTP 实际请求模型列表和聊天接口，再用 Playwright 验收仪表盘。模拟上游覆盖成功、401、429，以及延迟超过网页 65 秒请求期限的请求；超时用例不是立即返回一个伪造的 504。脚本等待浏览器显示超时提示，并核对请求已到达本地上游。成功、鉴权失败和限流用例同样经过网关 HTTP 转发。
+脚本复用连接自检 harness，构建并启动真实网关进程和本地模拟上游，通过 HTTP 实际请求模型列表和聊天接口，再用 Playwright 验收仪表盘。模拟上游覆盖成功、401、429、503 后回退到健康模型，以及延迟超过网页 65 秒请求期限的请求；超时用例不是立即返回一个伪造的 504。浏览器会在未改写的中文默认提示词下发起回退试聊，并检查上游收到提示词、路由尝试次序和结果、成功/失败反馈、浏览器观测总耗时，以及默认展开的路由详情。脚本等待浏览器显示超时提示，并核对请求已到达本地上游。成功、鉴权失败、限流和回退用例同样经过网关 HTTP 转发。
 
 冒烟脚本需要 Go、Python 3、Python Playwright 及可启动的 Chromium。它不会安装或下载浏览器；浏览器不可用时脚本将失败，不把浏览器验收静默记为通过。脚本会校验页面没有 `console.error`、未捕获页面异常或非预期 HTTP 5xx，并保存仪表盘截图。运行时间约为 65 秒以上。
 
-脚本将临时配置、脱敏日志、请求记录、`validation.json`、退出码和连接自检面板截图 `connection-check.png` 写入 `$TMPDIR` 下新建的目录（可设置 `CONNECTION_CHECK_ARTIFACT_DIR` 覆盖）。成功产物用于确认模拟场景，不应作为真实上游验收结果。失败时查看 `failure.log` 和 `validation.json`，分享前仍需人工检查截图与日志。
+若尚未安装 Python Playwright，可在 `$TMPDIR` 下创建临时虚拟环境并安装：
+
+```sh
+smoke_env="$(mktemp -d "${TMPDIR:-/tmp}/gateway-route-tryout-playwright.XXXXXX")"
+python3 -m venv "$smoke_env/venv"
+. "$smoke_env/venv/bin/activate"
+python3 -m pip install playwright
+```
+
+仅在没有可用 Chromium 时运行 `python3 -m playwright install chromium`；已安装且可启动的浏览器无需重装。
+
+脚本将临时配置、脱敏日志、请求记录、`validation.json`、退出码和连接自检面板截图（包括 `connection-check-fallback.png`）写入 `$TMPDIR` 下新建的目录（可设置 `GATEWAY_ROUTE_TRYOUT_ARTIFACT_DIR` 覆盖）。原入口 `bash scripts/smoke_connection_check.sh` 仍运行同一完整验收，使用 `CONNECTION_CHECK_ARTIFACT_DIR` 设置产物目录。成功产物用于确认模拟场景，不应作为真实上游验收结果。失败时查看 `failure.log` 和 `validation.json`，分享前仍需人工检查截图与日志。
 
 ## 故障恢复
 
@@ -45,7 +56,7 @@ bash scripts/smoke_connection_check.sh
 
 | 项目 | 结果 |
 | --- | --- |
-| 本地网关与 fixture HTTP 冒烟 | 运行 `bash scripts/smoke_connection_check.sh` 后查看产物 `validation.json` |
-| 浏览器检查 | 脚本检查状态、页面异常、控制台错误和 HTTP 5xx |
+| 本地网关与 fixture HTTP 冒烟 | 运行 `python3 -B scripts/smoke_gateway_route_tryout.py` 后查看产物 `validation.json` |
+| 浏览器检查 | 脚本检查默认中文提示词、成功和失败状态、浏览器观测总耗时、展开的回退路由详情、页面异常、控制台错误和 HTTP 5xx |
 | 真实上游凭据与推理验收 | 需在具备服务商账号的环境单独执行 |
 | 截图与日志脱敏 | 分享前人工复核 |

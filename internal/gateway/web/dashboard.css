@@ -1039,6 +1039,7 @@ textarea::placeholder { color: #66717c; }
 .connection-check-message { min-width: 0; }
 .connection-check-result h3 { margin: 0; color: #dce3e8; font-size: 11px; font-weight: 600; }
 .connection-check-result pre { max-height: 320px; overflow: auto; margin: 7px 0 0; color: #d1d8ce; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.connection-check-duration { margin: 10px 0 0; color: #909aa4; font-size: 10px; line-height: 1.5; }
 .connection-check-error { margin: 10px 0 0; color: #ef9785; font-size: 10px; line-height: 1.5; }
 .connection-check-error[hidden] { display: none; }
 .trial-route-details { margin-top: 10px; border-top: 1px solid #252b33; color: #aab3bc; font-size: 10px; }
