@@ -1,0 +1,26 @@
+[
+  {
+    "model": "connection-check-unauthorized",
+    "status": 401,
+    "error": "fixture authorization rejected"
+  },
+  {
+    "model": "connection-check-rate-limited",
+    "status": 429,
+    "error": "fixture returned HTTP 429"
+  },
+  {
+    "model": "connection-check-timeout",
+    "status": "tested in browser"
+  },
+  {
+    "model": "connection-check-healthy",
+    "status": 200,
+    "content": "Local fixture connection check succeeded."
+  },
+  {
+    "model": "connection-check-fallback",
+    "status": 200,
+    "content": "Local fixture connection check succeeded."
+  }
+]

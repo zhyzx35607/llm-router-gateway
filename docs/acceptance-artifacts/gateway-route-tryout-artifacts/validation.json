@@ -1,0 +1,327 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "gateway build",
+      "passed": true,
+      "detail": "go build succeeded"
+    },
+    {
+      "name": "GET /v1/models returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "GET /v1/models lists configured aliases",
+      "passed": true,
+      "detail": "['connection-check-unauthorized', 'connection-check-rate-limited', 'connection-check-timeout', 'connection-check-healthy', 'connection-check-fallback']"
+    },
+    {
+      "name": "direct chat connection-check-unauthorized returns HTTP 401",
+      "passed": true,
+      "detail": "401"
+    },
+    {
+      "name": "direct chat connection-check-unauthorized includes fixture error",
+      "passed": true,
+      "detail": "fixture authorization rejected"
+    },
+    {
+      "name": "direct chat connection-check-rate-limited returns HTTP 429",
+      "passed": true,
+      "detail": "429"
+    },
+    {
+      "name": "direct chat connection-check-rate-limited includes fixture error",
+      "passed": true,
+      "detail": "fixture returned HTTP 429"
+    },
+    {
+      "name": "direct chat connection-check-healthy returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "direct chat connection-check-healthy returns fixture content",
+      "passed": true,
+      "detail": "Local fixture connection check succeeded."
+    },
+    {
+      "name": "direct chat connection-check-fallback returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "direct chat connection-check-fallback returns fixture content",
+      "passed": true,
+      "detail": "Local fixture connection check succeeded."
+    },
+    {
+      "name": "opening the dashboard does not send a chat completion request",
+      "passed": true,
+      "detail": "no browser POST /v1/chat/completions before an explicit send"
+    },
+    {
+      "name": "dashboard starts with the Chinese default prompt",
+      "passed": true,
+      "detail": "你好，请用三句话介绍你自己，并给我一个简单的例子。"
+    },
+    {
+      "name": "dashboard model load returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "dashboard chat connection-check-fallback returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "browser explicitly sends connection-check-fallback trial with the expected model and response",
+      "passed": true,
+      "detail": "{'expected': {'model': 'connection-check-fallback', 'stream': True, 'default_prompt_received': True, 'status': 200}, 'browser_requests': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'connection-check-fallback', 'stream': True, 'default_prompt_received': True, 'status': 200}]}"
+    },
+    {
+      "name": "dashboard chat connection-check-fallback shows browser-observed total elapsed time",
+      "passed": true,
+      "detail": "总耗时：400 ms（浏览器观测）"
+    },
+    {
+      "name": "dashboard route details connection-check-fallback are expanded",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "dashboard route details connection-check-fallback explain response-start snapshot semantics",
+      "passed": true,
+      "detail": "路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。"
+    },
+    {
+      "name": "dashboard route details connection-check-fallback match fixture attempt order and outcomes",
+      "passed": true,
+      "detail": "{'rendered': [{'heading': '第 1 次 · connection-check-fallback', 'outcome': '结果：失败（HTTP 503） · 耗时：4 毫秒'}, {'heading': '第 2 次 · connection-check-healthy', 'outcome': '结果：响应已开始（响应头快照，非最终状态）（HTTP 200） · 耗时：3 毫秒'}], 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-fallback', 'status': 503, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}]}"
+    },
+    {
+      "name": "dashboard route details connection-check-fallback start at the browser-selected model",
+      "passed": true,
+      "detail": "{'expected_first_upstream': 'fixture-fallback', 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-fallback', 'status': 503, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}]}"
+    },
+    {
+      "name": "Chinese default prompt routes through fallback in order",
+      "passed": true,
+      "detail": "[{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-fallback', 'status': 503, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}]"
+    },
+    {
+      "name": "dashboard chat connection-check-unauthorized returns HTTP 401",
+      "passed": true,
+      "detail": "401"
+    },
+    {
+      "name": "browser explicitly sends connection-check-unauthorized trial with the expected model and response",
+      "passed": true,
+      "detail": "{'expected': {'model': 'connection-check-unauthorized', 'stream': True, 'default_prompt_received': False, 'status': 401}, 'browser_requests': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'connection-check-unauthorized', 'stream': True, 'default_prompt_received': False, 'status': 401}]}"
+    },
+    {
+      "name": "dashboard chat connection-check-unauthorized shows the actionable HTTP 401 failure reason",
+      "passed": true,
+      "detail": "试聊请求被拒绝（HTTP 401）。请检查网关访问权限和服务商配置，不要在页面中填写服务商密钥。"
+    },
+    {
+      "name": "dashboard chat connection-check-unauthorized shows browser-observed total elapsed time",
+      "passed": true,
+      "detail": "总耗时：131 ms（浏览器观测）"
+    },
+    {
+      "name": "dashboard route details connection-check-unauthorized are expanded",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "dashboard route details connection-check-unauthorized explain response-start snapshot semantics",
+      "passed": true,
+      "detail": "路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。"
+    },
+    {
+      "name": "dashboard route details connection-check-unauthorized match fixture attempt order and outcomes",
+      "passed": true,
+      "detail": "{'rendered': [{'heading': '第 1 次 · connection-check-unauthorized', 'outcome': '结果：失败（HTTP 401） · 耗时：1 毫秒'}], 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-unauthorized', 'status': 401, 'auth_present': True, 'auth_matches': False, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard route details connection-check-unauthorized start at the browser-selected model",
+      "passed": true,
+      "detail": "{'expected_first_upstream': 'fixture-unauthorized', 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-unauthorized', 'status': 401, 'auth_present': True, 'auth_matches': False, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard chat connection-check-rate-limited returns HTTP 429",
+      "passed": true,
+      "detail": "429"
+    },
+    {
+      "name": "browser explicitly sends connection-check-rate-limited trial with the expected model and response",
+      "passed": true,
+      "detail": "{'expected': {'model': 'connection-check-rate-limited', 'stream': True, 'default_prompt_received': False, 'status': 429}, 'browser_requests': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'connection-check-rate-limited', 'stream': True, 'default_prompt_received': False, 'status': 429}]}"
+    },
+    {
+      "name": "dashboard chat connection-check-rate-limited shows the actionable HTTP 429 failure reason",
+      "passed": true,
+      "detail": "试聊请求受到限流或额度限制（HTTP 429）。请检查网关或服务商额度后再试。"
+    },
+    {
+      "name": "dashboard chat connection-check-rate-limited shows browser-observed total elapsed time",
+      "passed": true,
+      "detail": "总耗时：129 ms（浏览器观测）"
+    },
+    {
+      "name": "dashboard route details connection-check-rate-limited are expanded",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "dashboard route details connection-check-rate-limited explain response-start snapshot semantics",
+      "passed": true,
+      "detail": "路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。"
+    },
+    {
+      "name": "dashboard route details connection-check-rate-limited match fixture attempt order and outcomes",
+      "passed": true,
+      "detail": "{'rendered': [{'heading': '第 1 次 · connection-check-rate-limited', 'outcome': '结果：失败（HTTP 429） · 耗时：10 毫秒'}], 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-rate-limited', 'status': 429, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard route details connection-check-rate-limited start at the browser-selected model",
+      "passed": true,
+      "detail": "{'expected_first_upstream': 'fixture-rate-limited', 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-rate-limited', 'status': 429, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "failed dashboard chat copies a curl command for the submitted request",
+      "passed": true,
+      "detail": "curl -N -sS 'http://127.0.0.1:55713/v1/chat/completions' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: text/event-stream' \\\n  -H 'X-Gateway-Trial-Diagnostics: 1' \\\n  -H \"Authorization: Bearer ${GATEWAY_API_KEY}\" \\\n  --data-binary '{\"model\":\"connection-check-rate-limited\",\"messages\":[{\"role\":\"user\",\"content\":\"connection check\"}],\"stream\":true}'"
+    },
+    {
+      "name": "copying failed chat curl does not resend the request",
+      "passed": true,
+      "detail": "9"
+    },
+    {
+      "name": "dashboard chat connection-check-timeout shows browser-observed total elapsed time",
+      "passed": true,
+      "detail": "总耗时：65.00 s（浏览器观测）"
+    },
+    {
+      "name": "browser explicitly sends connection-check-timeout trial with the expected model and response",
+      "passed": true,
+      "detail": "{'expected': {'model': 'connection-check-timeout', 'stream': True, 'default_prompt_received': False, 'status': None}, 'browser_requests': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'connection-check-timeout', 'stream': True, 'default_prompt_received': False, 'status': None}]}"
+    },
+    {
+      "name": "browser timeout trial reaches the configured local fixture",
+      "passed": true,
+      "detail": "[{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-timeout', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]"
+    },
+    {
+      "name": "dashboard chat connection-check-healthy returns HTTP 200",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "browser explicitly sends connection-check-healthy trial with the expected model and response",
+      "passed": true,
+      "detail": "{'expected': {'model': 'connection-check-healthy', 'stream': True, 'default_prompt_received': False, 'status': 200}, 'browser_requests': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'connection-check-healthy', 'stream': True, 'default_prompt_received': False, 'status': 200}]}"
+    },
+    {
+      "name": "dashboard chat connection-check-healthy shows browser-observed total elapsed time",
+      "passed": true,
+      "detail": "总耗时：15 ms（浏览器观测）"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy are expanded",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy explain response-start snapshot semantics",
+      "passed": true,
+      "detail": "路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy match fixture attempt order and outcomes",
+      "passed": true,
+      "detail": "{'rendered': [{'heading': '第 1 次 · connection-check-healthy', 'outcome': '结果：响应已开始（响应头快照，非最终状态）（HTTP 200） · 耗时：2 毫秒'}], 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy start at the browser-selected model",
+      "passed": true,
+      "detail": "{'expected_first_upstream': 'fixture-healthy', 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard final success response",
+      "passed": true,
+      "detail": "200"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy-final are expanded",
+      "passed": true,
+      "detail": "True"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy-final explain response-start snapshot semantics",
+      "passed": true,
+      "detail": "路由信息是响应开始时的快照；“响应已开始”不代表回答已完成。"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy-final match fixture attempt order and outcomes",
+      "passed": true,
+      "detail": "{'rendered': [{'heading': '第 1 次 · connection-check-healthy', 'outcome': '结果：响应已开始（响应头快照，非最终状态）（HTTP 200） · 耗时：2 毫秒'}], 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "dashboard route details connection-check-healthy-final start at the browser-selected model",
+      "passed": true,
+      "detail": "{'expected_first_upstream': 'fixture-healthy', 'fixture_attempts': [{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]}"
+    },
+    {
+      "name": "browser does not call provider-health check",
+      "passed": true,
+      "detail": "no provider-health request observed"
+    },
+    {
+      "name": "browser has no uncaught page errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "browser has no application console errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "browser has no unexpected HTTP 5xx responses",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "fixture receives only chat completion requests",
+      "passed": true,
+      "detail": "12"
+    },
+    {
+      "name": "fixture receives no model-directory probes",
+      "passed": true,
+      "detail": "[{'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-unauthorized', 'status': 401, 'auth_present': True, 'auth_matches': False, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-rate-limited', 'status': 429, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-fallback', 'status': 503, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-fallback', 'status': 503, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': True}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-unauthorized', 'status': 401, 'auth_present': True, 'auth_matches': False, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-rate-limited', 'status': 429, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-timeout', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}, {'method': 'POST', 'path': '/v1/chat/completions', 'model': 'fixture-healthy', 'status': 200, 'auth_present': True, 'auth_matches': True, 'default_prompt_received': False}]"
+    },
+    {
+      "name": "fixture receives valid auth except for the synthetic unauthorized model",
+      "passed": true,
+      "detail": "[{'model': 'fixture-unauthorized', 'auth_present': True, 'auth_matches': False}, {'model': 'fixture-rate-limited', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-healthy', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-fallback', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-healthy', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-fallback', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-healthy', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-unauthorized', 'auth_present': True, 'auth_matches': False}, {'model': 'fixture-rate-limited', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-timeout', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-healthy', 'auth_present': True, 'auth_matches': True}, {'model': 'fixture-healthy', 'auth_present': True, 'auth_matches': True}]"
+    }
+  ],
+  "gateway_url": "http://127.0.0.1:55713",
+  "config_path": "/data/factory-workspaces/auto-20261220-router-dashboard-route-tryout/docs/acceptance-artifacts/gateway-route-tryout-artifacts/gateway.yaml",
+  "browser": {
+    "status": "passed",
+    "expected_http_console_errors": [
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 429 (Too Many Requests)"
+    ]
+  },
+  "process_exit_codes": {
+    "gateway": -15
+  }
+}

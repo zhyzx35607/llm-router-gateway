@@ -277,14 +277,39 @@ def run_dashboard_smoke(context, base_url):
     page = context["browser"].new_page(viewport={"width": 1440, "height": 1100}, device_scale_factor=1)
     context["page"] = page
     browser_requests = []
+    browser_chat_requests = {}
     page_errors = []
     console_errors = []
     expected_http_console_errors = []
     server_errors = []
-    page.on("request", lambda request: browser_requests.append({
-        "method": request.method,
-        "path": "/" + request.url.split("/", 3)[-1].split("?", 1)[0] if "://" in request.url else request.url,
-    }))
+    def request_path(request):
+        return "/" + request.url.split("/", 3)[-1].split("?", 1)[0] if "://" in request.url else request.url
+
+    def record_browser_request(request):
+        record = {"method": request.method, "path": request_path(request)}
+        if request.method == "POST" and record["path"] == "/v1/chat/completions":
+            try:
+                payload = request.post_data_json
+            except (ValueError, TypeError):
+                payload = None
+            messages = payload.get("messages", []) if isinstance(payload, dict) else []
+            prompt = messages[0].get("content") if messages and isinstance(messages[0], dict) else None
+            record.update({
+                "model": payload.get("model") if isinstance(payload, dict) else None,
+                "stream": payload.get("stream") if isinstance(payload, dict) else None,
+                "default_prompt_received": prompt == DEFAULT_PROMPT,
+                "status": None,
+            })
+            browser_chat_requests[id(request)] = record
+        browser_requests.append(record)
+
+    def record_browser_response(response):
+        record = browser_chat_requests.get(id(response.request))
+        if record is not None:
+            record["status"] = response.status
+
+    page.on("request", record_browser_request)
+    page.on("response", record_browser_response)
     page.on("pageerror", lambda error: page_errors.append(str(error)))
 
     def record_console_message(message):
@@ -313,6 +338,15 @@ def run_dashboard_smoke(context, base_url):
     """)
     page.goto(f"{base_url}/#connection-check", wait_until="domcontentloaded", timeout=30000)
     expect(page.locator("#connection-check")).to_be_visible()
+    verify(
+        context,
+        "opening the dashboard does not send a chat completion request",
+        not any(
+            request["method"] == "POST" and request["path"] == "/v1/chat/completions"
+            for request in browser_requests
+        ),
+        "no browser POST /v1/chat/completions before an explicit send",
+    )
     message = page.locator("#connection-check-message")
     default_prompt = message.input_value()
     verify(
@@ -383,7 +417,34 @@ def run_dashboard_smoke(context, base_url):
             ),
             {"rendered": rendered, "fixture_attempts": fixture_attempts},
         )
+        scenario = SCENARIOS.get(alias) or SCENARIOS.get(alias.removesuffix("-final"))
+        expected_first_upstream = scenario["upstream_model"]
+        verify(
+            context,
+            f"dashboard route details {alias} start at the browser-selected model",
+            bool(fixture_attempts) and fixture_attempts[0]["model"] == expected_first_upstream,
+            {"expected_first_upstream": expected_first_upstream, "fixture_attempts": fixture_attempts},
+        )
         return details
+
+    def verify_browser_chat(alias, browser_start, expected_status):
+        chat_requests = [
+            request for request in browser_requests[browser_start:]
+            if request["method"] == "POST" and request["path"] == "/v1/chat/completions"
+        ]
+        expected = {
+            "model": alias,
+            "stream": True,
+            "default_prompt_received": alias == "connection-check-fallback",
+            "status": expected_status,
+        }
+        verify(
+            context,
+            f"browser explicitly sends {alias} trial with the expected model and response",
+            len(chat_requests) == 1
+            and all(chat_requests[0].get(key) == value for key, value in expected.items()),
+            {"expected": expected, "browser_requests": chat_requests},
+        )
 
     def verify_elapsed_time(alias):
         duration = page.locator("#connection-check-duration")
@@ -412,6 +473,8 @@ def run_dashboard_smoke(context, base_url):
         if alias != "connection-check-fallback":
             message.fill("connection check")
         if scenario.get("delay_seconds"):
+            browser_start = len(browser_requests)
+            history_start = len(context["request_history"])
             page.locator("#connection-check-send").click(timeout=10000)
             expect(page.locator("#connection-check-status")).to_contain_text(
                 "试聊请求超时",
@@ -419,8 +482,22 @@ def run_dashboard_smoke(context, base_url):
             )
             expect(page.locator("#connection-check-error")).to_be_visible()
             verify_elapsed_time(alias)
+            verify_browser_chat(alias, browser_start, None)
+            timeout_attempts = [
+                request for request in context["request_history"][history_start:]
+                if request["method"] == "POST"
+            ]
+            verify(
+                context,
+                "browser timeout trial reaches the configured local fixture",
+                len(timeout_attempts) == 1
+                and timeout_attempts[0]["model"] == scenario["upstream_model"]
+                and timeout_attempts[0]["status"] == 200,
+                timeout_attempts,
+            )
             continue
         history_start = len(context["request_history"])
+        browser_start = len(browser_requests)
         with page.expect_response(
             lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
             and chat_response.request.method == "POST",
@@ -435,14 +512,26 @@ def run_dashboard_smoke(context, base_url):
             chat_response.status == expected_status,
             chat_response.status,
         )
+        verify_browser_chat(alias, browser_start, expected_status)
         status_text = page.locator("#connection-check-status")
         if expected_status == 200:
             expect(status_text).to_have_text("回答完成。")
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
             expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
         else:
-            expect(status_text).to_contain_text(f"HTTP {expected_status}")
+            expected_error = {
+                401: "试聊请求被拒绝（HTTP 401）。请检查网关访问权限和服务商配置，不要在页面中填写服务商密钥。",
+                429: "试聊请求受到限流或额度限制（HTTP 429）。请检查网关或服务商额度后再试。",
+            }.get(expected_status, f"HTTP {expected_status}")
+            expect(status_text).to_have_text(expected_error)
             expect(page.locator("#connection-check-error")).to_be_visible()
+            expect(page.locator("#connection-check-error")).to_have_text(expected_error)
+            verify(
+                context,
+                f"dashboard chat {alias} shows the actionable HTTP {expected_status} failure reason",
+                page.locator("#connection-check-error").inner_text() == expected_error,
+                page.locator("#connection-check-error").inner_text(),
+            )
             expect(page.locator("#connection-check-copy-curl")).to_be_visible()
         verify_elapsed_time(alias)
         verify_route_details(alias, history_start)

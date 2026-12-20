@@ -1,0 +1,23 @@
+server:
+  address: "127.0.0.1:55713"
+
+providers:
+  - name: connection-check-unauthorized-fixture
+    base_url: "http://127.0.0.1:37979/v1"
+    api_key: ${CONNECTION_CHECK_FIXTURE_INVALID_API_KEY}
+    models:
+      - alias: connection-check-unauthorized
+        model: fixture-unauthorized
+  - name: connection-check-fixture
+    base_url: "http://127.0.0.1:37979/v1"
+    api_key: ${CONNECTION_CHECK_FIXTURE_API_KEY}
+    models:
+      - alias: connection-check-rate-limited
+        model: fixture-rate-limited
+      - alias: connection-check-timeout
+        model: fixture-timeout
+      - alias: connection-check-healthy
+        model: fixture-healthy
+      - alias: connection-check-fallback
+        model: fixture-fallback
+        fallback_models: ["connection-check-healthy"]

@@ -1,0 +1,65 @@
+{
+  "data": [
+    {
+      "id": "connection-check-unauthorized",
+      "object": "model",
+      "created": 0,
+      "owned_by": "connection-check-unauthorized-fixture",
+      "capabilities": {
+        "text": false,
+        "vision": false,
+        "tools": false,
+        "speech": false
+      }
+    },
+    {
+      "id": "connection-check-rate-limited",
+      "object": "model",
+      "created": 0,
+      "owned_by": "connection-check-fixture",
+      "capabilities": {
+        "text": false,
+        "vision": false,
+        "tools": false,
+        "speech": false
+      }
+    },
+    {
+      "id": "connection-check-timeout",
+      "object": "model",
+      "created": 0,
+      "owned_by": "connection-check-fixture",
+      "capabilities": {
+        "text": false,
+        "vision": false,
+        "tools": false,
+        "speech": false
+      }
+    },
+    {
+      "id": "connection-check-healthy",
+      "object": "model",
+      "created": 0,
+      "owned_by": "connection-check-fixture",
+      "capabilities": {
+        "text": false,
+        "vision": false,
+        "tools": false,
+        "speech": false
+      }
+    },
+    {
+      "id": "connection-check-fallback",
+      "object": "model",
+      "created": 0,
+      "owned_by": "connection-check-fixture",
+      "capabilities": {
+        "text": false,
+        "vision": false,
+        "tools": false,
+        "speech": false
+      }
+    }
+  ],
+  "object": "list"
+}
