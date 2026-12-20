@@ -2548,16 +2548,32 @@ func (g *Gateway) handleRequests(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	query := r.URL.Query()
+	status := ""
+	switch strings.ToLower(strings.TrimSpace(query.Get("status"))) {
+	case "success", "completed":
+		status = "completed"
+	case "failure", "failed":
+		status = "failed"
+	}
+	requestID := query.Get("request_id")
 	g.mu.RLock()
 	requests := make([]RequestRecord, 0, len(g.recent))
 	for _, request := range g.recent {
 		createdAt, parseErr := time.Parse(time.RFC3339Nano, request.CreatedAt)
-		if parseErr == nil && (cutoff.IsZero() || !createdAt.Before(cutoff)) {
-			requests = append(requests, request)
+		if parseErr != nil || (!cutoff.IsZero() && createdAt.Before(cutoff)) {
+			continue
 		}
+		if status != "" && request.Status != status {
+			continue
+		}
+		if requestID != "" && request.ID != requestID {
+			continue
+		}
+		requests = append(requests, request)
 	}
 	g.mu.RUnlock()
-	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
+	writeJSON(w, http.StatusOK, map[string]any{"requests": requests, "count": len(requests)})
 }
 
 func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
