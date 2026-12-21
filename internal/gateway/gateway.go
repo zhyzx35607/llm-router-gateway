@@ -832,7 +832,7 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 		} else {
 			result.Error = "读取上游响应失败"
 		}
-		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, parsed.content, time.Since(started)))
+		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, "", time.Since(started)))
 		writeResult(http.StatusBadGateway)
 		return
 	}
@@ -842,14 +842,14 @@ func (g *Gateway) handleModelCompareRun(w http.ResponseWriter, r *http.Request) 
 	if !parsed.valid {
 		result.LatencyMS = time.Since(started).Milliseconds()
 		result.Error = "上游返回了无效响应"
-		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, parsed.content, time.Since(started)))
+		g.addRecord(g.newRecord(compareRoute, "failed", http.StatusBadGateway, parsed.usage, "", time.Since(started)))
 		writeResult(http.StatusBadGateway)
 		return
 	}
 	result.Response = parsed.content
 	result.FirstResponseMS = parsed.firstResponseMS
 	result.LatencyMS = time.Since(started).Milliseconds()
-	record := g.newRecord(compareRoute, "completed", response.StatusCode, parsed.usage, result.Response, time.Since(started))
+	record := g.newRecord(compareRoute, "completed", response.StatusCode, parsed.usage, "", time.Since(started))
 	result.Usage = record.Usage
 	result.EstimatedCostUSD = record.EstimatedCostUSD
 	g.addRecord(record)

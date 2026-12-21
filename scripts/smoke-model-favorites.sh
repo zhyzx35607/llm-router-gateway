@@ -224,7 +224,6 @@ assert record["requested_model"] == "local-test/sample", record
 assert record["model"] == "sample" and record["provider"] == "local-test", record
 assert record["upstream_model"] == "sample-provider-model", record
 assert record["status"] == "completed" and record["status_code"] == 200 and record["latency_ms"] > 0, record
-assert "常用模型收藏冒烟测试成功" in record["content"], record
 PY
 
 echo "常用模型冒烟测试通过：仪表盘收藏并重新读取模型，通过收藏试问表单处理函数收到真实网关回答。"
