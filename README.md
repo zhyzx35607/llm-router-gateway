@@ -66,6 +66,30 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 打开 [http://127.0.0.1:8080/#playground](http://127.0.0.1:8080/#playground)，在“请求调试台”的“模型对照”区域选择 `budget` 和 `rapid`，输入一个共同问题，然后点击“多模型对照”。确认框会列出问题、系统提示词（如有）及目标模型；核对后点击“确认并对照”。页面会并排显示两个本地端点的示例回答和耗时。结束后在三个终端分别按 `Ctrl+C` 停止进程。
 
+### 连接自检三路径浏览器验收
+
+`scripts/smoke_router_playground.py` 使用真实本机网关、Chromium 浏览器和两个本地 OpenAI 兼容协议夹具，在控制台 `/#connection-check` 的轻量试聊中输入问题，执行主上游成功、主上游失败后备用成功、全部上游失败三条路径验收，不涉及请求调试台的路由规则编辑器。不需要提前启动演示服务，也不需要真实 API 密钥。夹具返回的是本地示例响应，只验证演示流程及页面、网关和上游协议之间的集成，不代表真实模型的回答效果或服务商可用性验收。
+
+需要 Go 1.22 或更新版本、Python 3、Python Playwright 和可启动的 Chromium。已有可用环境时直接运行下方验收命令；复用当前 `PLAYWRIGHT_BROWSERS_PATH` 指向的预装浏览器，不要默认改写该变量或重新下载 Chromium。若缺少 Python Playwright，可先在仓库外的临时目录准备虚拟环境（需要 `venv` 和 `pip`）：
+
+```sh
+pw_dir="$(mktemp -d "${TMPDIR:-/tmp}/router-playground-playwright.XXXXXX")"
+python3 -m venv "$pw_dir/venv"
+. "$pw_dir/venv/bin/activate"
+python3 -m pip install playwright
+```
+
+仅在当前 Playwright 环境缺少匹配的 Chromium 时，才运行 `python3 -m playwright install chromium`；安装 Python 包和浏览器需要联网。已有浏览器却无法启动时，先查看启动错误，核对 `PLAYWRIGHT_BROWSERS_PATH`、可执行权限和系统依赖，不要直接重新下载。然后在同一终端、仓库根目录运行：
+
+```sh
+check_dir="$(mktemp -d "${TMPDIR:-/tmp}/router-playground-check.XXXXXX")"
+python3 scripts/smoke_router_playground.py --output-dir "$check_dir/artifacts"
+```
+
+`--output-dir` 指定本次验收产物目录；省略时脚本会新建临时产物目录并打印路径。`validation.json` 保存三条路径的检查结果，`upstream-requests.json` 记录本地上游实际收到的请求，`browser-events.json` 保存浏览器请求、响应和错误；`cleanup.json` 与 `exit-code.txt` 记录进程清理结果和退出码。截图使用 `direct`、`fallback`、`all-fail` 前缀，分别保留等待态 `*-waiting.png` 和最终态 `*-final.png`，成功路径另有 `*-streaming.png`。
+
+失败时先查看终端报告和 `failure.log`（失败时生成），再按阶段检查 `build.log`、`gateway.log`、`upstream.log` 及浏览器 JSON、截图；浏览器已启动时还会尝试保存 `failure.png`。先确认构建、网关启动或协议请求具体在哪一步失败，不要以延长等待时间代替排查。
+
 ### 真实提供方配置
 
 `examples/openai.yaml` 已配置 OpenAI 的 `cloud` 和 `cloud-4.1-mini` 两个模型，分别映射到上游 `gpt-4o-mini` 和 `gpt-4.1-mini`。将有权限调用这两个模型的密钥放入环境变量并启动网关：
@@ -126,7 +150,11 @@ bash scripts/smoke_upstream_connectivity.sh
 
 首次接入时，先从服务商文档确认 OpenAI 兼容 API 的 `base_url`、认证方式和可用模型 ID。`base_url` 应包含服务商要求的路径前缀（例如 `https://api.openai.com/v1`）；模型配置里的 `model` 填上游实际 ID，`alias` 则是客户端和仪表盘使用的网关模型名。本仓库 OpenAI 示例的上游 ID 为 `gpt-4o-mini` 和 `gpt-4.1-mini`，Ollama 示例使用 `qwen2.5:7b`；这些只是示例配置，实际可用模型和账号权限以服务商为准。
 
-启动网关后，打开 [http://127.0.0.1:8080/#connection-check](http://127.0.0.1:8080/#connection-check)，在“连接自检”面板点击“读取模型列表”。这一步通过 `GET /v1/models` 读取网关配置中的模型别名，不会查询上游模型目录或发送上游请求。选择一个别名后，显式点击“发送测试请求”，面板才会向网关发送一次真实的 `POST /v1/chat/completions`，并显示模型响应。测试会调用真实模型、消耗令牌并可能产生费用；网页无需填写服务商 API 密钥，密钥应通过环境变量等安全方式提供给网关。
+启动网关后，打开 [http://127.0.0.1:8080/#connection-check](http://127.0.0.1:8080/#connection-check)，在“连接自检”的“真实聊天试聊”面板点击“读取模型列表”。这一步通过 `GET /v1/models` 读取网关配置中的模型别名，不会查询上游模型目录或发送上游请求。选择一个别名、输入自定义问题后，显式点击“发送消息”，面板才会向网关发送一次流式 `POST /v1/chat/completions`，并逐段显示回答。连接真实上游时，测试会调用真实模型、消耗令牌并可能产生费用；网页无需填写服务商 API 密钥，密钥应通过环境变量等安全方式提供给网关。
+
+发送后页面显示“正在等待模型响应…”，并暂时禁用模型选择、消息输入和发送按钮；新请求会清除上一条回答和路由详情，避免把旧结果当成本次成功。收到完整结束标记后显示“回答完成”；请求失败、连接中断或响应未完整结束时显示中文错误及“回答未完成”，可按提示检查配置、凭据、服务商状态或网关日志后“重新发送”。中断时已收到的部分回答会保留；全部上游在返回正文前失败时，不会显示上一条成功回答。
+
+展开“查看本次请求的路由详情”，可按实际尝试顺序查看模型别名、上游名称、上游模型 ID、HTTP 状态（如有）、结果和逐次耗时。这些是本次请求真正执行的上游尝试，不是配置中的候选列表；主上游成功时不会把未调用的备用上游列为已尝试。流式尝试的结果和耗时是在上游响应开始时（读取到首行响应）记录的，表示“流式连接已建立”，不等同于回答完成，也不是从点击发送到完整回答结束的端到端耗时。请求端到端总耗时会显示在状态消息中，应以回答状态和总耗时区分是否完成与完整请求用时。
 
 “服务商状态”面板（`/#provider-health`）是另一项可选诊断，并非连接自检的后台步骤。只有手动点击“立即检查”时，它才会使用配置的上游密钥请求各个 `base_url` 下的 `/models`，比对上游目录与已配置的模型；单次探测超时为 5 秒。该目录探测不验证聊天生成权限、额度或推理服务是否可用。
 
@@ -584,7 +612,18 @@ python3 -m pip install playwright
 
 ## 安装与一键启动
 
-需要 Go 1.22 或更新版本和 Python 3；手动发送请求时还需要 `curl`。先在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。
+从源码运行需要 Git 和 Go 1.22 或更新版本；本地演示与 Python 冒烟脚本还需要 Python 3，手动发送请求时还需要 `curl`。冷机器请先安装这些工具，检查版本后获取仓库；已有工作副本可跳过 `git clone`，直接进入仓库根目录：
+
+```sh
+git --version
+go version
+python3 --version
+curl --version
+git clone https://github.com/zhyzx35607/llm-router-gateway.git
+cd llm-router-gateway
+```
+
+首次获取仓库、运行 `go run` / `go build` 下载 Go 依赖，以及安装 Python 包或缺失的 Chromium 时需要联网；已有工具、依赖缓存和浏览器可以复用。连接真实上游时，在配置文件中填写上游地址、模型别名和 API 密钥；密钥可使用环境变量，例如 `api_key: "${OPENAI_API_KEY}"`。无密钥本地演示无需填写真实密钥，也不会调用真实模型服务。
 
 ### 本地 Ollama
 

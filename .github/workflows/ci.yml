@@ -45,6 +45,7 @@ jobs:
           node --check scripts/smoke-chat-workspace.mjs
       - run: node --test scripts/curl-import.test.js
       - run: node --test scripts/route-usage-summary.test.js
+      - run: node --test scripts/trial-route-details.test.js
       - run: go build ./...
       - name: 核验路由目标请求摘要
         run: bash scripts/smoke_route_usage_summary.sh
@@ -78,6 +79,35 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: 核验控制台试聊三条路径
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export ROUTER_PLAYGROUND_ARTIFACT_DIR="$RUNNER_TEMP/router-playground-artifacts"
+          mkdir -p "$ROUTER_PLAYGROUND_ARTIFACT_DIR"
+          python3 -B scripts/smoke_router_playground.py --output-dir "$ROUTER_PLAYGROUND_ARTIFACT_DIR" | tee "$ROUTER_PLAYGROUND_ARTIFACT_DIR/smoke.log"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/smoke.log"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/gateway.log"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/upstream.log"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/browser-events.json"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/upstream-requests.json"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/validation.json"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/cleanup.json"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/exit-code.txt"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-waiting.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-streaming.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-final.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-waiting.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-streaming.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-final.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/all-fail-waiting.png"
+          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/all-fail-final.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-playground-browser-smoke
+          path: ${{ runner.temp }}/router-playground-artifacts/
       - name: Smoke test provider live probe browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
