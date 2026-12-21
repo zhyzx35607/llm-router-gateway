@@ -267,6 +267,41 @@ function formatReportedCost(value) {
     : `${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 }).format(amount)} USD`;
 }
 
+function compareResultStatus(result) {
+  return ['pending', 'running', 'failed', 'completed'].includes(result.status)
+    ? result.status
+    : (result.error ? 'failed' : 'completed');
+}
+
+function compareStatusLabel(status) {
+  return {
+    pending: '等待回答',
+    running: '正在生成',
+    failed: '调用失败',
+    completed: '已完成',
+  }[status];
+}
+
+function updateComparisonSummary(comparison) {
+  const counts = { pending: 0, running: 0, failed: 0, completed: 0 };
+  comparison.results.forEach((result) => { counts[compareResultStatus(result)] += 1; });
+  const summary = [
+    [counts.completed, '个回答已完成'],
+    [counts.failed, '个调用失败'],
+    [counts.running, '个正在生成'],
+    [counts.pending, '个等待回答'],
+  ].filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
+  compareResultsSummary.textContent = summary.length ? `${summary.join('，')}。` : '暂无模型结果。';
+}
+
+function updateLiveComparisonResult(result) {
+  if (!lastComparison) return;
+  const index = lastComparison.results.findIndex((candidate) => candidate.model_id === result.model_id);
+  if (index < 0) return;
+  lastComparison.results[index] = result;
+  updateComparisonSummary(lastComparison);
+}
+
 function makeResultCard(model) {
   const card = document.createElement('article');
   card.className = 'compare-result-card is-pending';
@@ -360,7 +395,9 @@ async function copyCompareAnswer(card, button) {
 
 function setCompareCardResult(card, model, result, elapsedMS) {
   const errorText = result.error || '';
-  const failed = Boolean(errorText);
+  const statusValue = compareResultStatus(result);
+  const failed = statusValue === 'failed';
+  const inProgress = statusValue === 'pending' || statusValue === 'running';
   const response = typeof result.response === 'string' ? result.response : '';
   const totalMS = reportedNumber(result.latency_ms) ?? (reportedNumber(elapsedMS) === null ? null : Math.round(Number(elapsedMS)));
   const firstResponseMS = reportedNumber(result.first_response_ms);
@@ -396,14 +433,16 @@ function setCompareCardResult(card, model, result, elapsedMS) {
     ? '费用未估算'
     : `估算费用 ${formatReportedCost(estimatedCost)}（${costBasis}）`;
   card.classList.toggle('is-error', failed);
-  card.classList.remove('is-pending');
-  status.className = `compare-result-status ${failed ? 'failed' : 'complete'}`;
-  status.textContent = failed ? '调用失败' : '已完成';
+  card.classList.toggle('is-pending', inProgress);
+  status.className = `compare-result-status ${statusValue === 'completed' ? 'complete' : statusValue}`;
+  status.textContent = compareStatusLabel(statusValue);
   error.hidden = !failed;
-  error.textContent = failed ? errorText : '';
-  content.textContent = response || (failed ? '该模型未返回回答。' : '模型返回了空回答。');
+  error.textContent = failed ? (errorText || '调用失败，未返回错误详情。') : '';
+  content.textContent = response || (inProgress
+    ? (statusValue === 'running' ? '正在等待模型回答…' : '等待模型返回回答…')
+    : (failed ? '该模型未返回回答。' : '模型返回了空回答。'));
   content.classList.toggle('is-placeholder', !response);
-  copy.disabled = failed || !response;
+  copy.disabled = statusValue !== 'completed' || !response;
   return {
     ...result,
     model_id: result.model_id || model.id,
@@ -418,6 +457,7 @@ function setCompareCardResult(card, model, result, elapsedMS) {
     estimated_cost_usd: estimatedCost ?? null,
     cost_basis: reportedNumber(estimatedCost) === null ? '' : costBasis,
     error: errorText,
+    status: statusValue,
   };
 }
 
@@ -425,8 +465,10 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
   const startedAt = performance.now();
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), compareRequestTimeoutMS);
-  card.querySelector('.compare-result-status').textContent = '正在生成';
-  card.querySelector('.compare-result-status').classList.add('running');
+  updateLiveComparisonResult(setCompareCardResult(card, model, {
+    ...(lastComparison?.results.find((result) => result.model_id === model.id) || {}),
+    status: 'running',
+  }, null));
   try {
     const response = await fetch('/dashboard/api/model-compare/run', {
       method: 'POST',
@@ -439,19 +481,30 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
     try { payload = raw ? JSON.parse(raw) : {}; } catch { /* Use the response text as the error detail. */ }
     if (!response.ok) {
       const detail = payload && typeof payload === 'object' ? payload : {};
-      return setCompareCardResult(card, model, {
+      const result = setCompareCardResult(card, model, {
         ...detail,
+        status: 'failed',
         error: response.status === 429
           ? '请求过于频繁（429），请稍后重试。'
           : detail.error || raw || `网关返回 ${response.status}`,
       }, performance.now() - startedAt);
+      updateLiveComparisonResult(result);
+      return result;
     }
-    return setCompareCardResult(card, model, payload, performance.now() - startedAt);
+    const detail = payload && typeof payload === 'object' ? payload : {};
+    const result = setCompareCardResult(card, model, {
+      ...detail,
+      status: detail.error ? 'failed' : 'completed',
+    }, performance.now() - startedAt);
+    updateLiveComparisonResult(result);
+    return result;
   } catch (error) {
     const message = error.name === 'AbortError'
       ? '模型请求超时，请稍后重试。'
       : (error instanceof TypeError ? '无法连接网关，请检查服务后重试。' : (error.message || '请求失败'));
-    return setCompareCardResult(card, model, { model_id: model.id, error: message }, performance.now() - startedAt);
+    const result = setCompareCardResult(card, model, { model_id: model.id, status: 'failed', error: message }, performance.now() - startedAt);
+    updateLiveComparisonResult(result);
+    return result;
   } finally {
     window.clearTimeout(timeoutID);
   }
@@ -488,9 +541,15 @@ function markdownContent(comparison) {
       : '不可用';
     const costSummary = formatReportedCost(result.estimated_cost_usd) || '未估算';
     const costBasis = result.cost_basis || '按已配置的输入、输出令牌单价估算';
-    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 首段响应：${result.first_response_ms ?? '—'} 毫秒`, `- 总耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}${result.estimated_cost_usd == null ? '' : `（${costBasis}）`}`);
-    if (result.error) {
-      lines.push(`- 状态：调用失败`, '', '错误信息：', '', markdownFence(result.error), result.error, markdownFence(result.error), '');
+    const status = compareResultStatus(result);
+    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 状态：${compareStatusLabel(status)}`, `- 首段响应：${result.first_response_ms ?? '—'} 毫秒`, `- 总耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}${result.estimated_cost_usd == null ? '' : `（${costBasis}）`}`);
+    if (status === 'failed') {
+      const error = result.error || '调用失败，未返回错误详情。';
+      lines.push('', '错误信息：', '', markdownFence(error), error, markdownFence(error), '');
+      continue;
+    }
+    if (status === 'pending' || status === 'running') {
+      lines.push('', status === 'pending' ? '尚未开始请求。' : '模型仍在生成回答。', '');
       continue;
     }
     lines.push('', '回答：', '', markdownFence(result.response), result.response || '（空回答）', markdownFence(result.response), '');
@@ -519,7 +578,7 @@ function csvCell(value) {
 
 function csvContent(comparison) {
   const columns = [
-    '导出时间', '问题', '系统提示', '模型名称', '服务商', '模型别名', '上游模型', '首段响应（毫秒）', '总耗时（毫秒）',
+    '导出时间', '问题', '系统提示', '模型名称', '服务商', '模型别名', '上游模型', '状态', '首段响应（毫秒）', '总耗时（毫秒）',
     '输入令牌', '输出令牌', '总令牌', '估算费用（USD）', '估价依据', '回答', '错误信息',
   ];
   const rows = comparison.results.map((result) => [
@@ -530,6 +589,7 @@ function csvContent(comparison) {
     result.provider,
     result.alias || result.model_id,
     result.upstream_model,
+    compareStatusLabel(compareResultStatus(result)),
     result.first_response_ms,
     result.latency_ms,
     result.usage?.prompt_tokens,
@@ -565,7 +625,6 @@ function displayComparison(comparison) {
     checkbox.checked = selectedIDs.has(checkbox.value);
   });
   compareResults.replaceChildren();
-  const failures = (comparison.results || []).filter((result) => result.error).length;
   (comparison.results || []).forEach((result) => {
     const model = compareModels.find((candidate) => candidate.id === result.model_id) || {
       id: result.model_id || result.alias || 'unknown',
@@ -584,9 +643,7 @@ function displayComparison(comparison) {
   compareSnapshot.hidden = false;
   compareExportButton.disabled = !(comparison.results || []).length;
   compareExportCSVButton.disabled = !(comparison.results || []).length;
-  compareResultsSummary.textContent = failures
-    ? `${comparison.results.length - failures} 个回答已完成，${failures} 个调用失败。`
-    : `${(comparison.results || []).length} 个回答均已完成。`;
+  updateComparisonSummary(comparison);
   updateCompareControls();
   compareRunStatus.textContent = '已打开本地对比记录。';
 }
@@ -601,9 +658,6 @@ async function runComparison(selected, prompt, systemPrompt) {
   }
 
   comparisonRunning = true;
-  lastComparison = null;
-  compareExportButton.disabled = true;
-  compareExportCSVButton.disabled = true;
   compareSnapshot.hidden = true;
   compareSnapshot.textContent = '';
   compareRunStatus.textContent = `正在同时请求 ${selected.length} 个模型…`;
@@ -611,16 +665,39 @@ async function runComparison(selected, prompt, systemPrompt) {
   compareResultsSummary.textContent = '回答会在各自完成后显示。';
   compareResults.replaceChildren();
   const cards = selected.map((model) => [model, makeResultCard(model)]);
+  lastComparison = {
+    prompt,
+    systemPrompt,
+    createdAt: new Date().toLocaleString('zh-CN'),
+    results: selected.map((model) => ({
+      model_id: model.id,
+      name: model.name || model.id,
+      provider: model.provider,
+      alias: model.alias || model.id,
+      upstream_model: model.upstream_model,
+      response: '',
+      error: '',
+      first_response_ms: null,
+      latency_ms: null,
+      usage: null,
+      estimated_cost_usd: null,
+      cost_basis: '',
+      status: 'pending',
+    })),
+  };
+  compareSnapshot.textContent = `本次问题：\n${prompt}${systemPrompt ? `\n\n系统提示：\n${systemPrompt}` : ''}\n\n所选模型：\n${selected.map((model) => `${model.provider || '服务商未知'} · ${model.alias || model.id}（${model.upstream_model || '上游名称未知'}）`).join('、')}`;
+  compareSnapshot.hidden = false;
+  compareExportButton.disabled = false;
+  compareExportCSVButton.disabled = false;
+  updateComparisonSummary(lastComparison);
   updateCompareControls();
 
   const results = await Promise.all(cards.map(([model, card]) => requestCompareModel(model, prompt, systemPrompt, card)));
   const failures = results.filter((result) => result.error).length;
-  lastComparison = { prompt, systemPrompt, createdAt: new Date().toLocaleString('zh-CN'), results };
-  displayComparison(lastComparison);
   compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
-  saveComparisonHistory(lastComparison);
   comparisonRunning = false;
   updateCompareControls();
+  saveComparisonHistory(lastComparison);
 }
 
 compareForm.addEventListener('submit', (event) => {

@@ -263,6 +263,28 @@ jobs:
         with:
           name: model-compare-browser-smoke
           path: ${{ runner.temp }}/model-compare-artifacts/
+      - name: Smoke test model comparison Markdown export
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export MODEL_COMPARE_ARTIFACT_DIR="$RUNNER_TEMP/router-comparison-markdown-artifacts"
+          python3 -B scripts/smoke_router_comparison_markdown.py
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/comparison-success-running.md"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/comparison-success-completed.md"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/partial/comparison-partial-completed.md"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/fenced_code/comparison-fenced_code-completed.md"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/validation.json"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/partial/validation.json"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/fenced_code/validation.json"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/validation.json"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/execution.json"
+          test -s "$MODEL_COMPARE_ARTIFACT_DIR/exit-code.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-comparison-markdown-browser-smoke
+          path: ${{ runner.temp }}/router-comparison-markdown-artifacts/
       - name: 核验调试页双模型对比
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

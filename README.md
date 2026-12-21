@@ -4,9 +4,49 @@
 
 从源码运行需要 Go 1.22 或更新版本。仓库附带 Ollama、OpenAI 和本地演示配置：可按[安装与一键启动](#安装与一键启动)连接 Ollama 或真实兼容服务，也可以先运行[无密钥双模型演示](#无密钥双模型演示)，在浏览器调试页并排查看两个本地端点的示例回答。双模型演示还需要 Python 3，不需要模型 API 密钥、外部服务或下载模型。
 
+只想在本机比较两个固定示例模型并保存报告，可直接按[本地双模型对比与导出报告](#本地双模型对比与导出报告)操作。
+
 如需检查模型路由顺序，可运行[路由经过浏览器验收](#路由经过浏览器验收)，同样不需要模型 API 密钥或下载模型。准备调用真实模型时，请参阅[真实提供方配置](#真实提供方配置)。
 
 已有 OpenAI 兼容聊天请求时，可在[主仪表盘从 cURL 导入](#主仪表盘从-curl-导入)，查看解析出的请求内容并手动发送。命令文本只用于导入，不会在网页中执行。
+
+## 本地双模型对比与导出报告
+
+可以用网关和两个本地演示端点并排比较模型回答，再从主仪表盘导出 Markdown。演示需要 Go 1.22 或更新版本和 Python 3，不需要服务商密钥，也不会连接真实模型或产生 API 费用。在仓库根目录打开三个终端。
+
+在终端 1 启动第一个演示端点：
+
+```sh
+python3 scripts/demo_provider.py --name 本地演示一 --port 9011 --latency-ms 30 --echo-prompt
+```
+
+在终端 2 启动第二个演示端点：
+
+```sh
+python3 scripts/demo_provider.py --name 本地演示二 --port 9012 --latency-ms 30 --echo-prompt
+```
+
+在终端 3 启动网关：
+
+```sh
+go run ./cmd/llm-router --config examples/demo.yaml
+```
+
+打开[主仪表盘的模型对照](http://127.0.0.1:8080/#model-compare)，选择 `budget` 和 `rapid`，输入一个共同问题，然后点击“开始对照”。核对确认框中的问题和模型后点击“确认并对照”。两个回答显示后，点击“导出对比结果”即可下载 Markdown 文件 `模型对照.md`。
+
+可以运行以下冒烟脚本，自动检查完整的 Markdown 导出流程：
+
+```sh
+python3 scripts/smoke_router_comparison_markdown.py
+```
+
+冒烟脚本需要已安装 Python Playwright，并会复用当前配置的 Chromium 浏览器；它会把脱敏截图、诊断记录和 Markdown 文件写入临时目录（遵循 `$TMPDIR`）。如需保留到指定临时目录，可运行：
+
+```sh
+artifact_dir="$(mktemp -d)"
+MODEL_COMPARE_ARTIFACT_DIR="$artifact_dir" python3 scripts/smoke_router_comparison_markdown.py
+printf '验收产物：%s\n' "$artifact_dir"
+```
 
 ## 快速开始
 
