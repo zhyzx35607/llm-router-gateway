@@ -822,7 +822,7 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
 
 ## 收藏常用模型并快速试问
 
-启动网关并打开仪表盘后，在“可用模型”列表点击模型旁的星标即可收藏，再次点击可取消收藏。收藏保存的是模型 ID，格式为 `provider/model_alias`，例如 `openai/gpt-4o`。点击“仅看常用”可筛选列表；“常用模型”面板会显示收藏数量和每个模型。已经收藏但当前未在配置中提供的模型仍会保留，并标记为“当前不可用”，可从面板移除。
+按[开发者快速试聊与本地验证](#开发者快速试聊与本地验证)启动网关并打开仪表盘后，在“可用模型”列表点击模型旁的星标即可收藏，再次点击可取消收藏。收藏保存的是模型 ID，格式为 `provider/model_alias`，例如 `openai/gpt-4o`。点击“仅看常用”可筛选列表；“常用模型”面板会显示收藏数量和每个模型。收藏后可刷新页面，确认星标、收藏列表及试问选择器仍包含该模型；也可从“常用模型”面板取消收藏，再刷新确认移除。已经收藏但当前未在配置中提供的模型仍会保留，并标记为“当前不可用”，可从面板移除。
 
 在“常用模型”面板选择可用收藏模型，输入问题并点击“发送试问”。页面会显示实际服务商和上游模型、耗时及回答，试问失败时会显示错误状态。试问通过仪表盘的 `/dashboard/api/model-compare/run` 接口创建真实上游请求，并沿用服务商凭据，因此会消耗上游令牌并可能产生费用。
 
@@ -1745,15 +1745,32 @@ bash scripts/smoke_ci_route_recovery.sh
 
 ### 模型收藏真实冒烟
 
-`smoke-model-favorites.sh` 会在仓库根目录创建 `.playground-smoke.XXXXXX` 临时目录，动态申请两个 `127.0.0.1` 端口，编译真实的 `llm-router` 网关，并启动 `scripts/demo_provider.py` 作为本地 OpenAI 兼容上游。脚本生成临时配置，将 `local-test/sample` 映射到 `sample-provider-model`，等待网关的 `/` 和 `/v1/models` 就绪后，下载真实仪表盘 HTML/JavaScript，检查收藏界面和事件绑定，再用 Node.js 加载实际前端处理函数并调用真实的 `/dashboard/api/model-favorites` 与 `/dashboard/api/model-compare/run` 接口。最后它核对 `/api/requests?range=all` 中的请求模型、服务商、上游模型、完成状态、HTTP 状态码和延迟。
+`smoke-model-favorites.sh` 默认在 `${TMPDIR:-/tmp}` 下创建临时目录，动态申请两个 `127.0.0.1` 端口，编译真实的 `llm-router` 网关，并启动 `scripts/demo_provider.py` 作为本地 OpenAI 兼容上游。脚本生成临时配置，将 `local-test/sample` 映射到 `sample-provider-model`，等待网关的 `/` 和 `/v1/models` 就绪后，下载真实仪表盘 HTML/JavaScript，检查收藏界面和事件绑定，再用 Node.js 加载实际前端处理函数并调用真实的 `/dashboard/api/model-favorites` 与 `/dashboard/api/model-compare/run` 接口。最后它核对 `/api/requests?range=all` 中的请求模型、服务商、上游模型、完成状态、HTTP 状态码和延迟。
 
-运行前需要 Go 1.22 或更新版本、Python 3、Bash、`curl` 和 Node.js。该脚本不需要预先启动网关或上游，不需要真实 API 密钥和外网服务，也不固定使用 8080 等端口。它直接执行页面 JavaScript 处理函数，不启动浏览器，不生成截图或持久化验收产物。运行命令如下：
+运行前需要 Go 1.22 或更新版本、Python 3、Bash、`curl` 和 Node.js。该脚本不需要预先启动网关或上游，不需要真实 API 密钥和外网服务，也不固定使用 8080 等端口；首次构建仍可能需要联网下载 Go 依赖。默认模式直接执行页面 JavaScript 处理函数，不启动浏览器、不生成截图，也不要求 Playwright；CI 的收藏冒烟继续使用此默认模式。运行命令如下：
 
 ```sh
 bash scripts/smoke-model-favorites.sh
 ```
 
-成功时会输出 `常用模型冒烟测试通过：仪表盘收藏、刷新读取、收藏试问和取消收藏均验证成功。`。脚本退出时会停止两个进程并删除临时目录。失败时先查看终端中的断言或 HTTP 错误；运行期间的网关日志位于临时目录的 `gateway.log`，本地上游日志位于 `provider.log`，网关未能就绪时脚本会将网关日志输出到错误流。由于退出清理会删除临时目录，若需进一步排查，应在脚本仍运行时复制这两个日志文件。
+成功时会输出 `常用模型冒烟测试通过：仪表盘收藏、刷新读取、收藏试问和取消收藏均验证成功。`。脚本退出时会停止两个进程；未指定产物目录时还会删除临时目录。失败时先查看终端中的断言或 HTTP 错误；运行期间的网关日志位于临时目录的 `gateway.log`，本地上游日志位于 `provider.log`，网关未能就绪时脚本会将网关日志输出到错误流。默认退出清理会删除临时日志，若需排查，可在运行前设置 `MODEL_FAVORITES_ARTIFACT_DIR` 保留产物，而不必在进程退出前复制日志：
+
+```sh
+MODEL_FAVORITES_ARTIFACT_DIR="${TMPDIR:-/tmp}/model-favorites-evidence/standard-smoke" \
+  bash scripts/smoke-model-favorites.sh
+```
+
+指定目录后，脚本会在其中创建唯一的 `run.XXXXXX` 子目录，保留完整标准输出与错误输出 `smoke.log`、退出状态 `exit-code.txt`，以及按实际执行阶段生成的 `gateway.log`、`provider.log`、`requests.json`、`ui-result.json` 等文件。每次运行的网关配置和收藏状态仍放在独立临时目录中，结束后清理，避免验收产物中的旧收藏污染下一次运行。排查时先看本次 `run.XXXXXX/exit-code.txt` 与 `run.XXXXXX/smoke.log`，再检查网关、上游日志和请求记录。
+
+如需真实浏览器验收，显式设置 `MODEL_FAVORITES_BROWSER=1`。该可选模式在默认检查之外，使用同一网关的正式仪表盘页面，通过 Python Playwright 和 Chromium 核对星标收藏、刷新后保留、收藏模型选择与试问，以及取消收藏后刷新。运行前须在当前 Python 环境中已有 Playwright 和可启动的 Chromium；脚本不会安装 Python 包或下载浏览器，默认复用 `PLAYWRIGHT_BROWSERS_PATH` 所指向的浏览器环境。已有其他 Chromium 可执行文件时，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定其路径。浏览器模式不属于默认收藏冒烟的依赖要求。
+
+```sh
+MODEL_FAVORITES_BROWSER=1 \
+MODEL_FAVORITES_ARTIFACT_DIR="${TMPDIR:-/tmp}/model-favorites-evidence/final-smoke" \
+  bash scripts/smoke-model-favorites.sh
+```
+
+浏览器产物会保存在指定目录，包含 `browser-events.json` 和 `favorites-saved.png`、`favorites-answer.png`、`favorites-removed.png`；具体文件取决于执行到的阶段。这些产物只对应本次本地运行，不代表历史 CI 失败的根因或远程工作流的当前状态。
 
 `smoke_gateway_startup.sh` 使用临时配置和隔离的数据目录启动真实 `llm-router` 网关入口，并请求 `/v1/models` 确认服务可用且返回配置的模型。此探测不访问上游，也不依赖凭据；CI 会与路由恢复冒烟一并运行。
 
