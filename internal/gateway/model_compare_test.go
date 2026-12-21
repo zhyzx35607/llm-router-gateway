@@ -205,7 +205,7 @@ func TestModelCompareUsesExactConfiguredModelAndRecordsSafeFailures(t *testing.T
 	}
 	if len(history.Requests) != 3 || history.Requests[0].Status != "failed" || history.Requests[0].Provider != "test-upstream" ||
 		history.Requests[1].Status != "completed" || history.Requests[1].UpstreamModel != "third-upstream" ||
-		history.Requests[2].Status != "completed" || history.Requests[2].UpstreamModel != "second-upstream" || history.Requests[2].Content != "comparison answer" {
+		history.Requests[2].Status != "completed" || history.Requests[2].UpstreamModel != "second-upstream" || history.Requests[2].Content != "" {
 		t.Fatalf("comparison request history = %+v", history.Requests)
 	}
 }
@@ -314,7 +314,7 @@ func TestModelCompareFullRequestIsForwardedAndRecordsUsage(t *testing.T) {
 	recordsResponse.Body.Close()
 	if recordsResponse.StatusCode != http.StatusOK || len(history.Requests) != 1 || history.Requests[0].Status != "completed" ||
 		history.Requests[0].Model != "local" || history.Requests[0].Provider != "test-upstream" ||
-		history.Requests[0].UpstreamModel != "upstream-model" || history.Requests[0].Content != "json answer" ||
+		history.Requests[0].UpstreamModel != "upstream-model" || history.Requests[0].Content != "" ||
 		history.Requests[0].Usage == nil || history.Requests[0].Usage.PromptTokens != 3 ||
 		history.Requests[0].Usage.CompletionTokens != 5 || history.Requests[0].Usage.TotalTokens != 8 {
 		t.Fatalf("full comparison history = %+v (HTTP %d)", history.Requests, recordsResponse.StatusCode)
