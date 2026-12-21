@@ -963,6 +963,59 @@ func TestStreamingUpstreamInterruptionPreservesPartialContentAsFailed(t *testing
 	}
 }
 
+func TestStreamingUpstreamIncompleteFinalEventIsFailed(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		tail string
+	}{
+		{name: "partial line", tail: "data: [DONE]"},
+		{name: "missing event delimiter", tail: "data: [DONE]\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n")
+				_, _ = io.WriteString(w, test.tail)
+			}))
+			defer upstream.Close()
+			server := httptest.NewServer(New(testConfig(upstream.URL, "")))
+			defer server.Close()
+
+			response, err := http.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"local","messages":[],"stream":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, readErr := io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+			if readErr != nil {
+				t.Fatalf("read downstream stream: %v", readErr)
+			}
+
+			historyResponse, err := http.Get(server.URL + "/api/requests?range=all")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer historyResponse.Body.Close()
+			var history struct {
+				Requests []RequestRecord `json:"requests"`
+			}
+			if err := json.NewDecoder(historyResponse.Body).Decode(&history); err != nil {
+				t.Fatal(err)
+			}
+			if len(history.Requests) != 1 {
+				t.Fatalf("request history = %+v", history.Requests)
+			}
+			request := history.Requests[0]
+			if request.Status != "failed" || request.Content != "answer" || len(request.Attempts) != 1 {
+				t.Fatalf("partial stream record = %+v", request)
+			}
+			if attempt := request.Attempts[0]; attempt.Outcome != "failed" || attempt.Reason != "上游响应读取失败" {
+				t.Fatalf("partial stream attempt = %+v", attempt)
+			}
+		})
+	}
+}
+
 func TestStreamingFirstContentLatencyAppearsInRequestHistory(t *testing.T) {
 	allowContent := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

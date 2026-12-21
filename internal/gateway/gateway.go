@@ -3434,6 +3434,9 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 	var usage *Usage
 	var firstTokenMS *int64
 	var firstContentAt time.Time
+	var eventData strings.Builder
+	var eventDataAt time.Time
+	eventHasData := false
 	status := "completed"
 	for {
 		if len(line) > 0 {
@@ -3444,17 +3447,32 @@ func (g *Gateway) forwardStream(w http.ResponseWriter, response *http.Response, 
 			if flusher != nil {
 				flusher.Flush()
 			}
-			if strings.HasPrefix(string(line), "data:") {
-				hasContent, _ := parseChunk(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &content, &usage)
-				if hasContent && firstTokenMS == nil {
-					elapsed := lineReadAt.Sub(started).Milliseconds()
-					firstTokenMS = &elapsed
-					firstContentAt = lineReadAt
+			if line[len(line)-1] == '\n' {
+				if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
+					if eventHasData {
+						hasContent, _ := parseChunk([]byte(eventData.String()), &content, &usage)
+						if hasContent && firstTokenMS == nil {
+							elapsed := eventDataAt.Sub(started).Milliseconds()
+							firstTokenMS = &elapsed
+							firstContentAt = eventDataAt
+						}
+					}
+					eventData.Reset()
+					eventDataAt = time.Time{}
+					eventHasData = false
+				} else if bytes.HasPrefix(line, []byte("data:")) {
+					if eventHasData {
+						eventData.WriteByte('\n')
+					} else {
+						eventDataAt = lineReadAt
+					}
+					eventData.Write(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))))
+					eventHasData = true
 				}
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
+			if err != io.EOF || len(line) > 0 && line[len(line)-1] != '\n' || eventHasData {
 				status = "failed"
 			}
 			break

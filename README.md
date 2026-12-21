@@ -38,7 +38,19 @@ go run ./cmd/llm-router --config examples/demo.yaml
 bash scripts/smoke_console_chat.sh
 ```
 
-脚本会使用临时端口启动网关和本地测试服务，不依赖上面手动启动的进程，也不会访问真实服务商或产生真实模型费用。还可运行 `python3 scripts/smoke_router_streaming_ci_recovery.py`，验证本地协议夹具返回上游错误后，控制台重新发送可逐段显示回答、正常结束并查看实际路由详情。该夹具只验证协议与页面链路，不代表真实模型质量或真实服务商验收；验证记录和浏览器截图保存在临时目录中。
+脚本会使用临时端口启动网关和本地测试服务，不依赖上面手动启动的进程，也不会访问真实服务商或产生真实模型费用。
+
+#### 流式失败后重试恢复冒烟
+
+可单独运行 CI 使用的恢复冒烟，验证控制台遇到首次上游 HTTP 503 后显示错误和实际路由详情，点击“重新发送”后逐段显示回答并正常结束。需要 Go 1.22 或更新版本、Python 3、当前 Python 环境中的 Playwright，以及该环境可启动的 Chromium；脚本自行构建网关并启动本地协议夹具，不需要预先启动服务或真实 API 密钥。在仓库根目录运行：
+
+```sh
+python3 -B scripts/smoke_router_streaming_ci_recovery.py
+```
+
+成功时终端会报告 `passed` 和产物目录；默认目录位于系统临时目录。可通过 `ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR` 指定产物目录，但该目录必须位于 `$TMPDIR`（未设置时为系统临时目录）之下。产物包括 `validation.json`（状态与逐项检查）、`browser-events.json`、`upstream-requests.json`、`gateway.log`、`exit-code.txt` 和 `upstream-error.png`、`recovery-partial.png`、`recovery-completed.png` 截图；失败时另有 `failure.log`，浏览器启动后还会保存 `final-page.png`。
+
+夹具固定按首次请求返回 503、重新发送后的请求返回本地 SSE 流，不覆盖其他上游错误、真实提供方行为或模型回答质量，因此这只是协议与页面恢复链路冒烟，不是模型质量或真实服务商验收。失败时先看终端输出和产物目录中的 `failure.log`，再结合 `validation.json`、`gateway.log`、浏览器及上游请求记录定位失败阶段；若提示缺少 Playwright，请在当前 Python 环境准备该包，若 Chromium 不可用，再在同一环境运行 `python3 -m playwright install chromium`。CI 下载的 `run.log` 和其他验收产物只对应其所属的那次工作流运行，不代表之后源码的结果；检查当前代码时请重新运行上述命令。
 
 ### 无密钥双模型演示
 
