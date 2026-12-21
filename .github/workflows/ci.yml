@@ -205,6 +205,37 @@ jobs:
         with:
           name: console-chat-browser-smoke
           path: ${{ runner.temp }}/console-chat-artifacts/
+      - name: Smoke test router streaming CI recovery
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export TMPDIR="$RUNNER_TEMP"
+          export ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR="$RUNNER_TEMP/router-streaming-ci-recovery-artifacts"
+          mkdir -p "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR"
+          set +e
+          python3 -B scripts/smoke_router_streaming_ci_recovery.py > "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log" 2>&1
+          smoke_status=$?
+          set -e
+          cat "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
+          printf '\nEXIT_CODE=%s\n' "$smoke_status" >> "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
+          if [[ "$smoke_status" -ne 0 ]]; then
+            exit "$smoke_status"
+          fi
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/browser-events.json"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/upstream-requests.json"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/validation.json"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/exit-code.txt"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/gateway.log"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/upstream-error.png"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/recovery-partial.png"
+          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/recovery-completed.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-streaming-ci-recovery-smoke
+          path: ${{ runner.temp }}/router-streaming-ci-recovery-artifacts/
       - name: Smoke test copied cURL for failed console chat
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
