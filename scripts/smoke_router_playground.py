@@ -13,7 +13,6 @@ import sys
 import tempfile
 import threading
 import time
-import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener
@@ -46,6 +45,12 @@ SCENARIOS = {
 DIAGNOSTIC_HEADER = "x-gateway-trial-route-details"
 STREAM_PREFIX = "本地演示："
 DEMO_KEYS = ("local-demo-primary-key", "local-demo-backup-key")
+DEMO_TEXTS = tuple(
+    text
+    for scenario in SCENARIOS.values()
+    for text in (scenario["prompt"], scenario["reply"])
+    if text
+)
 
 
 def write_json(path, value):
@@ -55,7 +60,66 @@ def write_json(path, value):
 def check(state, name, condition, detail):
     state["checks"].append({"name": name, "passed": bool(condition), "detail": detail})
     if not condition:
-        raise AssertionError(f"{name}：{detail}")
+        raise AssertionError(name)
+
+
+def upstream_evidence(state):
+    fields = ("sequence", "scenario", "role", "provider", "model", "stream", "status_code", "auth_matches", "duration_ms")
+    return [{key: request.get(key) for key in fields} for request in received_requests(state)]
+
+
+def browser_evidence(state):
+    return {
+        "console_types": [message["type"] for message in state["console"]],
+        "page_error_count": len(state["page_errors"]),
+        "browser_requests": [{"method": item["method"], "path": urlparse(item["url"]).path} for item in state["browser_requests"]],
+        "browser_responses": [{"method": item["method"], "path": urlparse(item["url"]).path, "status": item["status"]} for item in state["browser_responses"]],
+        "blocked_request_count": len(state["blocked_requests"]),
+        "request_failure_count": len(state["request_failures"]),
+    }
+
+
+def validation_evidence(state, exit_code):
+    scenarios = []
+    for result in state["scenarios"]:
+        attempts = [
+            {key: attempt.get(key) for key in ("attempt", "model", "upstream", "upstream_model", "status_code", "duration_ms", "result")}
+            for attempt in result["diagnostic_attempts"]
+        ]
+        final_attempt = attempts[-1] if attempts else {}
+        scenarios.append({
+            "scenario": result["scenario"],
+            "http_status": result["http_status"],
+            "outcome": "success" if result["http_status"] == 200 else "failed",
+            "total_elapsed_ms": result["total_elapsed_ms"],
+            "final_model": final_attempt.get("model"),
+            "final_upstream": final_attempt.get("upstream"),
+            "attempts": attempts,
+        })
+    return {
+        "description": "仅连接本机的本地演示，不使用真实服务商或真实密钥；验收 JSON 不保存提示词或回答正文。",
+        "status": "passed" if exit_code == 0 else "failed",
+        "exit_code": exit_code,
+        "gateway_url": state.get("gateway_url"),
+        "checks": [{"name": item["name"], "passed": item["passed"]} for item in state["checks"]],
+        "scenarios": scenarios,
+    }
+
+
+def redact_demo_text(text):
+    for marker in (*DEMO_TEXTS, *DEMO_KEYS):
+        text = text.replace(marker, "[本地演示内容已省略]")
+    return text
+
+
+def find_persisted_demo_content(state, evidence):
+    serialized = json.dumps(evidence, ensure_ascii=False)
+    artifact_text = "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for pattern in ("*.json", "*.log")
+        for path in state["artifacts"].glob(pattern)
+    )
+    return [marker for marker in (*DEMO_TEXTS, *DEMO_KEYS) if marker in serialized or marker in artifact_text]
 
 
 def received_requests(state):
@@ -252,10 +316,10 @@ def verify_no_key_leaks(state, page):
         {key: state[key] for key in ("console", "page_errors", "browser_requests", "browser_responses")},
         ensure_ascii=False,
     )
-    for key in DEMO_KEYS:
-        check(state, f"浏览器响应未泄露 {key}", all(key not in text for text in response_content), len(response_content))
-        check(state, f"页面 DOM 未泄露 {key}", key not in dom_text, dom_text)
-        check(state, f"日志与浏览器事件未泄露 {key}", all(key not in text for text in (*logs, browser_events)), ["gateway.log", "upstream.log", "build.log", "browser-events"])
+    for role, key in zip(("主上游", "备用上游"), DEMO_KEYS):
+        check(state, f"浏览器响应未泄露{role}认证密钥", all(key not in text for text in response_content), len(response_content))
+        check(state, f"页面 DOM 未泄露{role}认证密钥", key not in dom_text, dom_text)
+        check(state, f"日志与浏览器事件未泄露{role}认证密钥", all(key not in text for text in (*logs, browser_events)), ["gateway.log", "upstream.log", "build.log", "browser-events"])
 
 
 def run_browser(state, base_url):
@@ -366,8 +430,9 @@ def run_browser(state, base_url):
             expect(page.locator("#connection-check-incomplete")).to_be_visible()
             check(state, "全部失败后不显示上次成功回答", bool(old_reply) and page.locator("#connection-check-response").inner_text() == "", {"previous_reply": old_reply, "final_status": final_status})
         result = verify_attempts(state, page, response, scenario_id)
-        result.update({"scenario": scenario_id, "prompt": scenario["prompt"], "http_status": response.status,
-                       "waiting_status": waiting_status, "final_status": final_status, "reply": scenario["reply"]})
+        total_elapsed = re.search(r"本次请求总耗时：(\d+) 毫秒（发送至完成或失败）", final_status)
+        result.update({"scenario": scenario_id, "http_status": response.status,
+                       "total_elapsed_ms": int(total_elapsed.group(1)) if total_elapsed else None})
         state["scenarios"].append(result)
         page.locator("#connection-check").screenshot(path=str(state["artifacts"] / f"{scenario_id}-final.png"))
         old_reply = scenario["reply"]
@@ -423,8 +488,8 @@ def main():
             exit_code = error.code
         elif isinstance(error, KeyboardInterrupt):
             exit_code = 130
-        (artifacts / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
-        print(f"本地演示验收失败：{error}", file=sys.stderr, flush=True)
+        (artifacts / "failure.log").write_text(f"本地演示验收失败；异常类型：{type(error).__name__}\n", encoding="utf-8")
+        print(f"本地演示验收失败；异常类型：{type(error).__name__}", file=sys.stderr, flush=True)
         if state.get("page"):
             try:
                 state["page"].screenshot(path=str(artifacts / "failure.png"), full_page=True, timeout=5000)
@@ -470,9 +535,17 @@ def main():
             signal.signal(signum, previous)
         if cleanup_errors:
             exit_code = exit_code or 1
-        write_json(artifacts / "upstream-requests.json", received_requests(state))
-        write_json(artifacts / "browser-events.json", {key: state[key] for key in ("console", "page_errors", "browser_requests", "browser_responses", "blocked_requests", "request_failures")})
-        write_json(artifacts / "validation.json", {"description": "仅连接本机的本地演示，不使用真实服务商或真实密钥。", "status": "passed" if exit_code == 0 else "failed", "exit_code": exit_code, "gateway_url": state.get("gateway_url"), "checks": state["checks"], "scenarios": state["scenarios"]})
+        for log_path in artifacts.glob("*.log"):
+            log_path.write_text(redact_demo_text(log_path.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+        evidence = {"browser_events": browser_evidence(state), "upstream_requests": upstream_evidence(state)}
+        leaked_markers = find_persisted_demo_content(state, evidence)
+        state["checks"].append({"name": "持久化验收产物与文本日志不含提示词、回答或密钥", "passed": not leaked_markers})
+        if leaked_markers:
+            exit_code = exit_code or 1
+        evidence["validation"] = validation_evidence(state, exit_code)
+        write_json(artifacts / "upstream-requests.json", evidence["upstream_requests"])
+        write_json(artifacts / "browser-events.json", evidence["browser_events"])
+        write_json(artifacts / "validation.json", evidence["validation"])
         write_json(artifacts / "cleanup.json", {"temporary_root": str(temporary_root), "runtime_directory": str(runtime), "runtime_removed": not runtime.exists(), "browser_directory": str(browser_directory_path) if browser_directory_path else None, "browser_removed": browser_directory_path is None or not browser_directory_path.exists(), "gateway_stopped": gateway is None or gateway.poll() is not None, "fixture_threads_stopped": all(not thread.is_alive() for _server, thread in state["servers"]), "errors": cleanup_errors})
         (artifacts / "exit-code.txt").write_text(f"{exit_code}\n", encoding="utf-8")
         print(f"本地演示验收退出码：{exit_code}；日志、JSON 与截图：{artifacts}", flush=True)
