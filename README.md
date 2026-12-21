@@ -822,9 +822,11 @@ curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
 
 ## 收藏常用模型并快速试问
 
-启动网关并打开仪表盘后，在“可用模型”列表点击模型旁的星标即可收藏，再次点击可取消收藏。收藏项默认保存在 YAML 配置文件同目录下的 `model-favorites.json`，刷新页面或重启网关后仍可使用；也可在 YAML 顶层通过 `model_favorites` 指定其他路径，相对路径以配置文件所在目录为基准。
+启动网关并打开仪表盘后，在“可用模型”列表点击模型旁的星标即可收藏，再次点击可取消收藏。收藏保存的是模型 ID，格式为 `provider/model_alias`，例如 `openai/gpt-4o`。点击“仅看常用”可筛选列表；“常用模型”面板会显示收藏数量和每个模型。已经收藏但当前未在配置中提供的模型仍会保留，并标记为“当前不可用”，可从面板移除。
 
-在“常用模型”面板选择收藏的模型，输入问题并点击“发送试问”；回答、实际使用的模型和请求耗时会显示在页面中。试问通过仪表盘的 `/dashboard/api/model-compare/run` 接口调用已配置上游，并沿用服务商凭据，真实调用可能产生上游费用。
+在“常用模型”面板选择可用收藏模型，输入问题并点击“发送试问”。页面会显示实际服务商和上游模型、耗时及回答，试问失败时会显示错误状态。试问通过仪表盘的 `/dashboard/api/model-compare/run` 接口创建真实上游请求，并沿用服务商凭据，因此会消耗上游令牌并可能产生费用。
+
+收藏项默认保存在 YAML 配置文件同目录下的 `model-favorites.json`，刷新页面或重启网关后仍可使用；也可在 YAML 顶层通过 `model_favorites` 指定其他路径，相对路径以配置文件所在目录为基准。
 
 ```yaml
 model_favorites: model-favorites.json
@@ -1740,6 +1742,18 @@ bash scripts/smoke-routing-playground.sh
 ```sh
 bash scripts/smoke_ci_route_recovery.sh
 ```
+
+### 模型收藏真实冒烟
+
+`smoke-model-favorites.sh` 会在仓库根目录创建 `.playground-smoke.XXXXXX` 临时目录，动态申请两个 `127.0.0.1` 端口，编译真实的 `llm-router` 网关，并启动 `scripts/demo_provider.py` 作为本地 OpenAI 兼容上游。脚本生成临时配置，将 `local-test/sample` 映射到 `sample-provider-model`，等待网关的 `/` 和 `/v1/models` 就绪后，下载真实仪表盘 HTML/JavaScript，检查收藏界面和事件绑定，再用 Node.js 加载实际前端处理函数并调用真实的 `/dashboard/api/model-favorites` 与 `/dashboard/api/model-compare/run` 接口。最后它核对 `/api/requests?range=all` 中的请求模型、服务商、上游模型、完成状态、HTTP 状态码和延迟。
+
+运行前需要 Go 1.22 或更新版本、Python 3、Bash、`curl` 和 Node.js。该脚本不需要预先启动网关或上游，不需要真实 API 密钥和外网服务，也不固定使用 8080 等端口。它直接执行页面 JavaScript 处理函数，不启动浏览器，不生成截图或持久化验收产物。运行命令如下：
+
+```sh
+bash scripts/smoke-model-favorites.sh
+```
+
+成功时会输出 `常用模型冒烟测试通过：仪表盘收藏、刷新读取、收藏试问和取消收藏均验证成功。`。脚本退出时会停止两个进程并删除临时目录。失败时先查看终端中的断言或 HTTP 错误；运行期间的网关日志位于临时目录的 `gateway.log`，本地上游日志位于 `provider.log`，网关未能就绪时脚本会将网关日志输出到错误流。由于退出清理会删除临时目录，若需进一步排查，应在脚本仍运行时复制这两个日志文件。
 
 `smoke_gateway_startup.sh` 使用临时配置和隔离的数据目录启动真实 `llm-router` 网关入口，并请求 `/v1/models` 确认服务可用且返回配置的模型。此探测不访问上游，也不依赖凭据；CI 会与路由恢复冒烟一并运行。
 

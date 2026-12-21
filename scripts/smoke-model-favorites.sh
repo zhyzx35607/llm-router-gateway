@@ -180,12 +180,29 @@ async function main() {
   assert.deepEqual(calls.map((call) => call.method), ['PUT', 'POST']);
   const request = JSON.parse(calls[1].body);
   assert.deepEqual(request, { model_id: model.id, prompt });
+  const questionStatus = status.textContent;
+  const questionStatusIsError = status.isError;
+  await context.toggleModelFavorite(model.id);
+  const cancelStatus = status.textContent;
+  const cancelStatusIsError = status.isError;
+  const unfavoritedResponse = await fetch(new URL('/dashboard/api/model-favorites', gatewayURL));
+  assert.equal(unfavoritedResponse.ok, true, 'could not reload favorites after removing the model');
+  assert.deepEqual((await unfavoritedResponse.json()).models, [], 'the dashboard favorite handler did not remove the model');
+  assert.deepEqual(calls.map((call) => call.path), [
+    '/dashboard/api/model-favorites',
+    '/dashboard/api/model-compare/run',
+    '/dashboard/api/model-favorites',
+  ]);
+  assert.deepEqual(calls.map((call) => call.method), ['PUT', 'POST', 'PUT']);
+  assert.deepEqual(JSON.parse(calls[2].body), { models: [] });
   fs.writeFileSync(resultPath, JSON.stringify({
     calls,
     request,
     selectedModel: model,
-    status: status.textContent,
-    statusIsError: status.isError,
+    status: questionStatus,
+    statusIsError: questionStatusIsError,
+    cancelStatus,
+    cancelStatusIsError,
     result: {
       model: result.model.textContent,
       time: result.time.textContent,
@@ -211,6 +228,7 @@ import sys
 ui = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert ui["request"] == {"model_id": "local-test/sample", "prompt": "请回答：常用模型收藏冒烟测试成功。"}, ui
 assert ui["status"] == "试问已完成。" and not ui["statusIsError"], ui
+assert ui["cancelStatus"] == "已从常用模型中移除。" and not ui["cancelStatusIsError"], ui
 assert ui["result"]["answer"].startswith("local-test echo:"), ui
 assert "常用模型收藏冒烟测试成功" in ui["result"]["answer"], ui
 assert not ui["result"]["error"] and ui["result"]["errorHidden"], ui
@@ -226,4 +244,4 @@ assert record["upstream_model"] == "sample-provider-model", record
 assert record["status"] == "completed" and record["status_code"] == 200 and record["latency_ms"] > 0, record
 PY
 
-echo "常用模型冒烟测试通过：仪表盘收藏并重新读取模型，通过收藏试问表单处理函数收到真实网关回答。"
+echo "常用模型冒烟测试通过：仪表盘收藏、刷新读取、收藏试问和取消收藏均验证成功。"
