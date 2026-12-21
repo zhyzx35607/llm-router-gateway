@@ -2361,17 +2361,19 @@ function formatRequestCurlResponseMeta(replayed, route, elapsed, requestedModel,
     route?.provider ? `服务商：${route.provider}` : '',
     route?.upstreamModel ? `上游模型：${route.upstreamModel}` : '',
     formatUsage(replayed?.usage),
-    `耗时：${formatElapsed(elapsed)}`,
+    `本次请求总耗时：${formatElapsed(elapsed)}`,
   ].filter(Boolean);
   if (route?.attempts?.length) {
     const outcomes = route.attempts.map((attempt) => {
-      const labels = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+      const labels = { success: '成功', succeeded: '成功', streaming: '流式连接已建立', failure: '失败', failed: '失败', error: '失败' };
       const resultLabel = labels[attempt.result.toLowerCase()] || attempt.result;
       const upstream = attempt.upstream_model ? ` / ${attempt.upstream_model}` : '';
       const statusCode = Number.isFinite(attempt.status_code) ? `，HTTP ${attempt.status_code}` : '';
-      return `第 ${attempt.attempt} 次：${attempt.model} → ${attempt.upstream}${upstream}（${resultLabel}${statusCode}，${attempt.duration_ms} ms）`;
+      return `第 ${attempt.attempt} 次：${attempt.model} → ${attempt.upstream}${upstream}（${resultLabel}${statusCode}，${attempt.duration_ms} 毫秒）`;
     });
-    details.push(`路由尝试${streaming ? '（响应开始时记录）' : ''}：${outcomes.join('；')}`);
+    const snapshotLabel = streaming && route.attempts.some((attempt) => attempt.result.toLowerCase() === 'streaming')
+      ? '（响应开始时记录，不代表回答已完成）' : '';
+    details.push(`路由尝试${snapshotLabel}：${outcomes.join('；')}`);
   }
   return details.join('\n');
 }
@@ -2386,6 +2388,9 @@ function renderTrialRouteDetails(result) {
   connectionCheckRouteSummary.textContent = attempts.length === 1
     ? '本次请求仅尝试了 1 个上游，未尝试其他上游。'
     : `本次请求按以下顺序尝试了 ${attempts.length} 个上游。`;
+  if (attempts.some((attempt) => attempt.result.toLowerCase() === 'streaming')) {
+    connectionCheckRouteSummary.textContent += '流式连接的结果与耗时记录于响应开始时，不代表回答已完成。';
+  }
   for (const attempt of attempts) {
     const item = document.createElement('li');
     const heading = document.createElement('strong');
@@ -2393,7 +2398,7 @@ function renderTrialRouteDetails(result) {
     const upstream = document.createElement('span');
     upstream.textContent = `上游：${attempt.upstream || '未提供上游名称'}${attempt.upstream_model ? ` · 上游模型：${attempt.upstream_model}` : ''}`;
     const outcome = document.createElement('span');
-    const knownResults = { success: '成功', succeeded: '成功', failure: '失败', failed: '失败', error: '失败' };
+    const knownResults = { success: '成功', succeeded: '成功', streaming: '流式连接已建立', failure: '失败', failed: '失败', error: '失败' };
     const resultLabel = knownResults[attempt.result.toLowerCase()] || attempt.result;
     outcome.textContent = `结果：${resultLabel}${Number.isFinite(attempt.status_code) ? `（HTTP ${attempt.status_code}）` : ''} · 耗时：${attempt.duration_ms} 毫秒`;
     item.append(heading, upstream, outcome);
@@ -2523,6 +2528,7 @@ async function runConnectionCheck() {
   let receivedText = false;
   let responseReceived = false;
   let failed = false;
+  const startedAt = performance.now();
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
@@ -2595,6 +2601,7 @@ async function runConnectionCheck() {
     connectionCheckError.hidden = false;
   } finally {
     window.clearTimeout(timeoutID);
+    connectionCheckStatus.textContent += ` 本次请求总耗时：${Math.max(0, Math.round(performance.now() - startedAt))} 毫秒（发送至完成或失败）。`;
     connectionCheckBusy = false;
     connectionCheckIncomplete.hidden = !failed;
     connectionCheckCurlButton.hidden = !failed || !connectionCheckRequest;

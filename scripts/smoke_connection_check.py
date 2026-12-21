@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -345,7 +346,7 @@ def run_dashboard_smoke(context, base_url):
         expected_rows = [
             {
                 "heading": f"第 {index} 次 · {upstream_aliases.get(request['model'], request['model'])}",
-                "outcome": f"结果：{'streaming' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
+                "outcome": f"结果：{'流式连接已建立' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
             }
             for index, request in enumerate(fixture_attempts, start=1)
         ]
@@ -395,7 +396,7 @@ def run_dashboard_smoke(context, base_url):
         )
         status_text = page.locator("#connection-check-status")
         if expected_status == 200:
-            expect(status_text).to_have_text("回答完成。")
+            expect(status_text).to_have_text(re.compile(r"^回答完成。 本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
             expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
         else:
@@ -444,7 +445,7 @@ def run_dashboard_smoke(context, base_url):
     ) as pending_chat:
         page.locator("#connection-check-send").click(timeout=10000)
     verify(context, "dashboard final success response", pending_chat.value.status == 200, pending_chat.value.status)
-    expect(page.locator("#connection-check-status")).to_have_text("回答完成。")
+    expect(page.locator("#connection-check-status")).to_have_text(re.compile(r"^回答完成。 本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
     verify_route_details("connection-check-healthy-final", history_start)
     verify(
         context,

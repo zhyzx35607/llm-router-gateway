@@ -326,7 +326,7 @@ def run_interrupted_stream_retry(context, page, output_dir, model_select, prompt
     page.wait_for_function(
         "document.querySelector('[data-testid=\"console-chat-message-assistant\"]').textContent"
         f" === {json.dumps(expected_reply)}"
-        " && document.querySelector('#connection-check-status').textContent === '回答完成。'",
+        " && /^回答完成。 本次请求总耗时：\\d+ 毫秒（发送至完成或失败）。$/.test(document.querySelector('#connection-check-status').textContent)",
         timeout=15000,
     )
     verify(context, "interrupted manual retry completes with only the clean new answer",
@@ -449,7 +449,7 @@ def run_browser_scenarios(context, gateway_url, output_dir, retry_only=False):
     page.wait_for_function(
         "document.querySelector('[data-testid=\\\"console-chat-message-assistant\\\"]').textContent"
         f" === {json.dumps(PARTIAL_RESPONSE + FINAL_RESPONSE)}"
-        " && document.querySelector('#connection-check-status').textContent === '回答完成。'",
+        " && /^回答完成。 本次请求总耗时：\\d+ 毫秒（发送至完成或失败）。$/.test(document.querySelector('#connection-check-status').textContent)",
         timeout=15000,
     )
     verify(context, "assistant reply completes after the fixture releases the stream",
@@ -504,7 +504,7 @@ def run_browser_scenarios(context, gateway_url, output_dir, retry_only=False):
     page.wait_for_function(
         "document.querySelector('[data-testid=\\\"console-chat-message-assistant\\\"]').textContent"
         f" === {json.dumps(RETRY_PARTIAL_RESPONSE + RETRY_FINAL_RESPONSE)}"
-        " && document.querySelector('#connection-check-status').textContent === '回答完成。'",
+        " && /^回答完成。 本次请求总耗时：\\d+ 毫秒（发送至完成或失败）。$/.test(document.querySelector('#connection-check-status').textContent)",
         timeout=15000,
     )
     verify(context, "manual retry completes successfully with the original prompt",
