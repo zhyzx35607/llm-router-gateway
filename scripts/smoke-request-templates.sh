@@ -47,6 +47,25 @@ python3 scripts/demo_provider.py \
   --echo-prompt >"$tmp_dir/provider.log" 2>&1 &
 provider_pid=$!
 
+provider_ready=0
+for _ in $(seq 1 100); do
+  if curl --silent --fail --max-time 0.2 "http://127.0.0.1:$provider_port/health" >/dev/null; then
+    provider_ready=1
+    break
+  fi
+  if ! kill -0 "$provider_pid" 2>/dev/null; then
+    cat "$tmp_dir/provider.log" >&2
+    echo "Local request-template provider exited before becoming ready" >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+if [[ "$provider_ready" != 1 ]]; then
+  cat "$tmp_dir/provider.log" >&2
+  echo "Local request-template provider did not become ready" >&2
+  exit 1
+fi
+
 python3 - "$tmp_dir/gateway.yaml" "$gateway_port" "$provider_port" <<'PY'
 import sys
 from pathlib import Path
