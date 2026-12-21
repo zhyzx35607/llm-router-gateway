@@ -1,0 +1,862 @@
+[
+  {
+    "kind": "step",
+    "name": "open-dashboard"
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/curl-import.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/request-templates.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/v1/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-favorites",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-batches",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-aliases",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/chats",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/api/requests?range=all",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-insights?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-health-summary?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-health",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage/keys?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs/requests?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/request-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-latency/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-trends?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/project-usage?from=2026-11-22&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-usage-summary",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-fallbacks",
+    "status": 200
+  },
+  {
+    "kind": "step",
+    "name": "save-favorite"
+  },
+  {
+    "kind": "response",
+    "method": "PUT",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-favorites",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-insights?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/api/requests?range=all",
+    "status": 200
+  },
+  {
+    "kind": "step",
+    "name": "reload-saved-favorite"
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/request-templates.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/curl-import.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-aliases",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/v1/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-favorites",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/api/requests?range=all",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-insights?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/chats",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-batches",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/request-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage/keys?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs/requests?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-health-summary?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-usage-summary",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/project-usage?from=2026-11-22&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-latency/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-trends?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-health",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-fallbacks",
+    "status": 200
+  },
+  {
+    "kind": "step",
+    "name": "select-favorite-and-send-question"
+  },
+  {
+    "kind": "response",
+    "method": "POST",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/run",
+    "status": 200
+  },
+  {
+    "kind": "step",
+    "name": "remove-favorite"
+  },
+  {
+    "kind": "response",
+    "method": "PUT",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-favorites",
+    "status": 200
+  },
+  {
+    "kind": "step",
+    "name": "reload-and-confirm-removal"
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.css",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/curl-import.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/request-templates.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/model-compare.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/route-usage-summary.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/provider-latency.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/usage-trends.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/project-usage.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard.js",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-aliases",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-favorites",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/v1/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/api/requests?range=all",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-insights?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-presets",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/chats",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/prompt-batches",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-health-summary?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs/requests?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/request-templates",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/key-usage/keys?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-latency/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/provider-health",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-costs?from=2026-12-01&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-preview",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/route-usage-summary",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/project-usage?from=2026-11-22&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/usage-trends?from=2026-12-15&to=2026-12-21",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-fallbacks",
+    "status": 200
+  },
+  {
+    "kind": "response",
+    "method": "GET",
+    "url": "http://127.0.0.1:55585/dashboard/api/model-compare/models",
+    "status": 200
+  },
+  {
+    "kind": "passed",
+    "favorites_after_reload": {
+      "models": [
+        "local-test/sample"
+      ]
+    },
+    "favorites_after_removal": {
+      "models": []
+    },
+    "request": {
+      "id": "1797881113167270744",
+      "created_at": "2026-12-21T19:25:13.167282276Z",
+      "requested_model": "local-test/sample",
+      "model": "sample",
+      "provider": "local-test",
+      "upstream": "local-test (127.0.0.1:45767/v1)",
+      "upstream_model": "sample-provider-model",
+      "latency_ms": 60,
+      "estimated_cost_usd": null,
+      "fallback": false,
+      "status_code": 200,
+      "attempts": null,
+      "usage": {
+        "completion_tokens": 7,
+        "prompt_tokens": 18,
+        "total_tokens": 25
+      },
+      "content": "",
+      "status": "completed"
+    }
+  }
+]

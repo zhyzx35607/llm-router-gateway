@@ -359,11 +359,16 @@ try:
     reloaded_payload = reloaded.value.json()
     assert reloaded_payload["models"] == [model_id], reloaded_payload
     expect(page.locator("#model-favorites-count")).to_have_text("1")
+    expect(page.locator("#model-favorites-list .favorite-model-row")).to_have_count(1)
     expect(page.locator("#favorite-model-select")).to_have_value(model_id)
+    page.locator(".favorites-panel").screenshot(path=str(output / "favorites-reloaded.png"))
 
     event("step", name="select-favorite-and-send-question")
     page.locator("#favorite-model-select").select_option(model_id)
     page.locator("#favorite-prompt").fill(prompt)
+    expect(page.locator("#favorite-model-select")).to_have_value(model_id)
+    expect(page.locator("#favorite-prompt")).to_have_value(prompt)
+    page.locator(".favorites-panel").screenshot(path=str(output / "favorites-selected.png"))
     with page.expect_response(response_matches("/dashboard/api/model-compare/run", "POST")) as sent:
         page.locator("#favorite-send-button").click()
     result = sent.value.json()

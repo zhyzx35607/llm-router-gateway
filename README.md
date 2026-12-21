@@ -1770,7 +1770,7 @@ MODEL_FAVORITES_ARTIFACT_DIR="${TMPDIR:-/tmp}/model-favorites-evidence/final-smo
   bash scripts/smoke-model-favorites.sh
 ```
 
-浏览器产物会保存在指定目录，包含 `browser-events.json` 和 `favorites-saved.png`、`favorites-answer.png`、`favorites-removed.png`；具体文件取决于执行到的阶段。这些产物只对应本次本地运行，不代表历史 CI 失败的根因或远程工作流的当前状态。
+浏览器产物会保存在指定目录，包含 `browser-events.json` 和 `favorites-saved.png`、`favorites-reloaded.png`、`favorites-selected.png`、`favorites-answer.png`、`favorites-removed.png`；具体文件取决于执行到的阶段。这些产物只对应本次本地运行，不代表历史 CI 失败的根因或远程工作流的当前状态。
 
 `smoke_gateway_startup.sh` 使用临时配置和隔离的数据目录启动真实 `llm-router` 网关入口，并请求 `/v1/models` 确认服务可用且返回配置的模型。此探测不访问上游，也不依赖凭据；CI 会与路由恢复冒烟一并运行。
 

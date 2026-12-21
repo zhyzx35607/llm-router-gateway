@@ -1,0 +1,10 @@
+server:
+  address: "127.0.0.1:55585"
+
+providers:
+  - name: local-test
+    base_url: http://127.0.0.1:45767/v1
+    api_key: ""
+    models:
+      - alias: sample
+        model: sample-provider-model

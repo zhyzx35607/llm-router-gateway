@@ -1,0 +1,1595 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>模型网关</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/dashboard.css">
+    <link rel="stylesheet" href="/model-compare.css">
+    <link rel="stylesheet" href="/provider-latency.css">
+    <link rel="stylesheet" href="/usage-trends.css">
+    <link rel="stylesheet" href="/project-usage.css">
+    <link rel="stylesheet" href="/route-usage-summary.css">
+    <script src="/curl-import.js" defer></script>
+    <script src="/dashboard.js" defer></script>
+    <script src="/request-templates.js" defer></script>
+    <script src="/model-compare.js" defer></script>
+    <script src="/provider-latency.js" defer></script>
+    <script src="/usage-trends.js" defer></script>
+    <script src="/project-usage.js" defer></script>
+    <script src="/route-usage-summary.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="模型网关首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>relay<span class="brand-light"> / gateway</span></span>
+        </a>
+        <div class="topbar-tools">
+          <a class="health-link" href="#model-compare">模型对照</a>
+          <a class="health-link" href="#provider-latency">速度对比</a>
+          <a class="health-link" href="#connection-check">真实聊天试测</a>
+          <a class="health-link" href="#provider-live-probe">服务商实时探测</a>
+          <a class="health-link" href="/model-playground/">模型试用</a>
+          <a class="health-link" href="#chat-workspace">对话</a>
+          <a class="health-link" href="#request-curl">代码示例</a>
+          <a class="health-link request-templates-link" href="#request-templates">请求模板管理</a>
+          <a class="health-link" href="#prompt-templates">提示词模板</a>
+          <a class="health-link" href="#prompt-batches">批量提示词</a>
+          <a class="health-link" href="#playground">请求调试台</a>
+          <a class="health-link" href="#audio-speech">语音生成</a>
+          <a class="health-link" href="#audio-transcription">语音转写</a>
+          <a class="health-link" href="/stream-playground/">流式调试台</a>
+          <a class="health-link" href="/routing-playground/">请求路由规则</a>
+          <a class="health-link" href="#route-preview">路由预览</a>
+          <a class="health-link" href="#endpoint-check">路由目标检查</a>
+          <a class="health-link" href="#model-fallbacks">故障切换</a>
+          <a class="health-link" href="#model-aliases">模型别名</a>
+          <a class="health-link" href="#model-presets">模型预设</a>
+          <a class="health-link" href="#provider-health">服务商状态</a>
+          <a class="health-link" href="#key-usage">密钥用量</a>
+          <a class="health-link" href="#usage-trends">调用趋势</a>
+          <a class="health-link" href="#project-usage">项目用量</a>
+          <a class="health-link" href="#route-usage-summary">路由目标请求摘要</a>
+          <a class="health-link" href="#requests">请求用量</a>
+          <a class="health-link" href="/usage-calendar/">用量日历</a>
+          <a class="health-link" href="/usage-breakdown/">用量与费用</a>
+          <a class="health-link" href="/request-cost-estimator/">提示词费用估算</a>
+          <div class="connection"><span class="pulse" aria-hidden="true"></span><span id="connection-label">正在连接</span></div>
+        </div>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">兼容 OpenAI API 的模型路由网关</p>
+          <h1>一个接口，<br><span>连接所有模型。</span></h1>
+          <p class="intro-copy">与已配置的模型对话、保存会话，并随时切换其他模型继续交流。</p>
+        </div>
+        <div class="endpoint-card">
+          <span class="endpoint-label">API 接口</span>
+          <code>POST <b>/v1/chat/completions</b></code>
+          <span class="endpoint-note">请使用模型别名作为模型名称</span>
+        </div>
+      </section>
+
+      <section class="connection-check panel" id="connection-check" aria-labelledby="connection-check-heading" lang="zh-CN">
+        <div class="panel-heading connection-check-heading">
+          <div>
+            <p class="eyebrow">真实请求自检</p>
+            <h2 id="connection-check-heading">真实聊天试聊</h2>
+            <p class="connection-check-intro">选择已配置模型，发送一条消息并实时查看模型逐步生成的回答。</p>
+          </div>
+        </div>
+        <p class="connection-check-notice">注意：这会发送真实聊天请求，消耗令牌并可能产生费用。只想做轻量连通性检查时，请使用右侧“可用模型”中的检查功能。无需在此填写服务商 API 密钥。</p>
+        <form id="connection-check-form">
+          <div class="connection-check-controls">
+            <label class="connection-check-model" for="connection-check-model">
+              <span class="field-label">选择模型别名</span>
+            <select id="connection-check-model" name="model" data-testid="console-chat-model" disabled>
+                <option value="">请先读取模型列表</option>
+              </select>
+            </label>
+            <div class="connection-check-buttons">
+              <button id="connection-check-load" class="text-button" type="button">读取模型列表</button>
+            </div>
+          </div>
+          <label class="field-label connection-check-message-label" for="connection-check-message">发送消息</label>
+          <textarea id="connection-check-message" name="message" data-testid="console-chat-input" rows="3" required placeholder="输入一条消息，向所选模型发起真实请求。"></textarea>
+          <div class="connection-check-submit-row">
+            <p id="connection-check-status" class="connection-check-status" role="status" aria-live="polite">点击“读取模型列表”获取网关当前可用的模型别名。</p>
+            <div class="connection-check-buttons">
+              <button id="connection-check-copy-curl" class="text-button" data-testid="console-chat-copy-curl" type="button" hidden>复制请求 cURL</button>
+              <button id="connection-check-retry" class="text-button" data-testid="console-chat-retry" type="button" hidden disabled>重新发送</button>
+              <button id="connection-check-send" class="send-button" data-testid="console-chat-send" type="submit" disabled><span>发送消息</span><span aria-hidden="true">↗</span></button>
+              <span id="connection-check-copy-status" class="connection-check-copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </form>
+        <section id="connection-check-result" class="connection-check-result" data-testid="console-chat-transcript" aria-label="试聊内容" hidden>
+          <div class="connection-check-transcript">
+            <div class="connection-check-message">
+              <h3>你</h3>
+              <pre id="connection-check-prompt" data-testid="console-chat-message-user"></pre>
+            </div>
+            <div class="connection-check-message">
+              <h3>模型回答</h3>
+              <pre id="connection-check-response" data-testid="console-chat-message-assistant" aria-live="polite"></pre>
+            </div>
+          </div>
+          <p id="connection-check-incomplete" class="connection-check-error" data-testid="console-chat-incomplete" role="status" aria-live="polite" hidden>回答未完成</p>
+          <p id="connection-check-error" class="connection-check-error" data-testid="console-chat-error" role="alert" hidden></p>
+          <details id="connection-check-route-details" class="trial-route-details" hidden>
+            <summary>查看本次请求的路由详情</summary>
+            <p id="connection-check-route-summary" class="trial-route-summary"></p>
+            <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
+          </details>
+        </section>
+      </section>
+
+      <section class="provider-live-probe panel" id="provider-live-probe" aria-labelledby="provider-live-probe-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">手动上游调用</p>
+            <h2 id="provider-live-probe-heading">服务商实时探测</h2>
+            <p class="provider-live-probe-intro">选择具体服务商和模型，直接检查上游响应；仅在点击发送时发起调用。</p>
+          </div>
+        </div>
+        <p class="provider-live-probe-notice">真实上游调用可能产生费用。此工具仅手动触发，不会自动探测，也不会改变请求路由。服务商密钥保留在服务器端，本页面不会要求或传输密钥。</p>
+        <form id="provider-live-probe-form">
+          <div class="provider-live-probe-controls">
+            <label class="provider-live-probe-field" for="provider-live-probe-provider">
+              <span class="field-label">服务商</span>
+              <select id="provider-live-probe-provider" name="provider" required disabled>
+                <option value="">请先读取服务商模型</option>
+              </select>
+            </label>
+            <label class="provider-live-probe-field" for="provider-live-probe-model">
+              <span class="field-label">模型</span>
+              <select id="provider-live-probe-model" name="model" required disabled>
+                <option value="">请先选择服务商</option>
+              </select>
+            </label>
+            <label class="provider-live-probe-field provider-live-probe-mode" for="provider-live-probe-mode">
+              <span class="field-label">响应方式</span>
+              <select id="provider-live-probe-mode" name="mode">
+                <option value="regular">普通响应</option>
+                <option value="stream">流式响应</option>
+              </select>
+            </label>
+            <div class="provider-live-probe-buttons">
+              <button id="provider-live-probe-load" class="text-button" type="button">读取服务商模型</button>
+            </div>
+          </div>
+          <label class="field-label provider-live-probe-message-label" for="provider-live-probe-message">测试消息</label>
+          <textarea id="provider-live-probe-message" name="message" rows="3" required placeholder="输入要发送给所选上游模型的消息。"></textarea>
+          <div class="provider-live-probe-submit-row">
+            <p id="provider-live-probe-status" class="provider-live-probe-status" role="status" aria-live="polite">点击“读取服务商模型”加载可选项；不会自动发送探测请求。</p>
+            <button id="provider-live-probe-send" class="send-button" type="submit" disabled><span>发送探测</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+        <section id="provider-live-probe-result" class="provider-live-probe-result" aria-label="探测结果" hidden>
+          <div class="provider-live-probe-result-heading">
+            <h3>上游响应</h3>
+            <p id="provider-live-probe-meta" class="provider-live-probe-meta"></p>
+          </div>
+          <pre id="provider-live-probe-response" aria-live="polite"></pre>
+          <p id="provider-live-probe-error" class="provider-live-probe-error" role="alert" hidden></p>
+        </section>
+      </section>
+
+      <section class="request-curl panel" id="request-curl" aria-labelledby="request-curl-heading" lang="zh-CN">
+        <div class="panel-heading request-curl-heading">
+          <div>
+            <p class="eyebrow">API 请求示例</p>
+            <h2 id="request-curl-heading">生成调用代码</h2>
+            <p class="request-curl-intro">选择已配置模型和参数，生成 cURL、Python 与 JavaScript 示例。生成不会调用上游；试运行或运行复制的代码会发送真实请求，可能产生费用。示例从环境变量读取网关客户端标识，不要填入服务商密钥。</p>
+          </div>
+        </div>
+
+        <form id="request-curl-form" class="request-curl-form">
+          <div class="request-curl-fields">
+            <label class="request-curl-field" for="request-curl-model">
+              <span class="field-label">模型别名</span>
+              <select id="request-curl-model" name="model" required disabled>
+                <option value="">正在加载模型…</option>
+              </select>
+              <span class="request-curl-help">使用网关已配置的模型别名。</span>
+            </label>
+            <label class="request-curl-field" for="request-curl-temperature">
+              <span class="field-label">温度（temperature）</span>
+              <input id="request-curl-temperature" name="temperature" type="number" min="0" max="2" step="any" value="0.7" required>
+              <span class="request-curl-help">控制随机性，常用范围为 0 到 2。</span>
+            </label>
+            <label class="request-curl-field" for="request-curl-max-tokens">
+              <span class="field-label">最大输出令牌（max_tokens）</span>
+              <input id="request-curl-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
+              <span class="request-curl-help">设置本次回答的最大令牌数。</span>
+            </label>
+            <label class="request-curl-stream" for="request-curl-stream">
+              <input id="request-curl-stream" name="stream" type="checkbox">
+              <span>启用流式响应</span>
+              <span class="request-curl-help">逐步接收回答内容。</span>
+            </label>
+          </div>
+
+          <label class="field-label request-curl-system-label" for="request-curl-system">系统提示 <span class="request-curl-optional">可选</span></label>
+          <textarea id="request-curl-system" name="system" rows="2" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
+          <label class="field-label request-curl-message-label" for="request-curl-message">用户消息</label>
+          <textarea id="request-curl-message" name="message" rows="3" placeholder="输入要发送给模型的内容…" required></textarea>
+          <div class="request-curl-actions">
+            <p id="request-curl-status" class="request-curl-status" role="status" aria-live="polite">填写用户消息后生成代码示例。</p>
+            <button id="request-curl-generate" class="send-button" type="submit" disabled><span>生成示例</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <section id="request-curl-result" class="request-curl-result" aria-label="请求代码示例" hidden>
+          <div class="request-curl-result-heading">
+            <div class="request-curl-tabs" role="tablist" aria-label="代码语言">
+              <button class="request-curl-tab active" id="request-curl-tab-curl" type="button" role="tab" aria-selected="true" aria-controls="request-curl-code" data-request-curl-language="curl">cURL</button>
+              <button class="request-curl-tab" id="request-curl-tab-python" type="button" role="tab" aria-selected="false" aria-controls="request-curl-code" tabindex="-1" data-request-curl-language="python">Python</button>
+              <button class="request-curl-tab" id="request-curl-tab-javascript" type="button" role="tab" aria-selected="false" aria-controls="request-curl-code" tabindex="-1" data-request-curl-language="javascript">JavaScript</button>
+            </div>
+            <button id="request-curl-run" class="text-button request-curl-run" type="button" disabled>试运行</button>
+            <button id="request-curl-stop" class="text-button request-curl-stop" type="button" hidden>停止试运行</button>
+            <button id="request-curl-copy" class="text-button request-curl-copy" type="button" disabled>复制代码</button>
+          </div>
+          <pre id="request-curl-code" class="request-curl-code" role="tabpanel" aria-labelledby="request-curl-tab-curl"><code></code></pre>
+          <section id="request-curl-response" class="request-curl-response" aria-label="试运行结果" hidden>
+            <div class="request-curl-response-heading">
+              <h3>模型响应</h3>
+              <p id="request-curl-response-status" class="request-curl-status" role="status" aria-live="polite"></p>
+            </div>
+            <pre id="request-curl-response-code" class="request-curl-response-code"><code></code></pre>
+            <p id="request-curl-response-meta" class="request-curl-response-meta"></p>
+          </section>
+        </section>
+      </section>
+
+      <section class="usage-trends panel" id="usage-trends" aria-labelledby="usage-trends-heading" lang="zh-CN">
+        <div class="panel-heading usage-trends-heading">
+          <div>
+            <p class="eyebrow">近期真实请求</p>
+            <h2 id="usage-trends-heading">调用、错误、耗时与令牌趋势</h2>
+            <p class="usage-trends-intro">根据网关请求记录汇总，可按日期范围和模型筛选。</p>
+          </div>
+          <a id="usage-trends-export" class="text-button usage-trends-export" href="/dashboard/api/usage-trends/export.csv">下载 CSV</a>
+        </div>
+
+        <form id="usage-trends-filters" class="usage-trends-filters">
+          <label class="usage-trends-field" for="usage-trends-from">开始日期<input id="usage-trends-from" name="from" type="date" required></label>
+          <span class="usage-trends-separator" aria-hidden="true">—</span>
+          <label class="usage-trends-field" for="usage-trends-to">结束日期<input id="usage-trends-to" name="to" type="date" required></label>
+          <label class="usage-trends-field usage-trends-model" for="usage-trends-model">模型<select id="usage-trends-model" name="model"><option value="">全部模型</option></select></label>
+          <button class="send-button usage-trends-submit" type="submit"><span>查询趋势</span><span aria-hidden="true">↗</span></button>
+          <div class="usage-trends-ranges" aria-label="快捷日期范围">
+            <button class="text-button" type="button" data-usage-range="7">近 7 天</button>
+            <button class="text-button" type="button" data-usage-range="30">近 30 天</button>
+            <button class="text-button" type="button" data-usage-range="90">近 90 天</button>
+          </div>
+        </form>
+
+        <p id="usage-trends-status" class="usage-trends-status" role="status" aria-live="polite">正在读取调用记录…</p>
+        <div class="usage-trends-results" id="usage-trends-results" hidden>
+          <div class="usage-trends-metrics" aria-label="所选范围汇总">
+            <article class="usage-trends-metric"><span>调用次数</span><strong id="usage-trends-requests">—</strong><small>包含已记录的成功与失败请求</small></article>
+            <article class="usage-trends-metric usage-trends-metric-error"><span>失败请求</span><strong id="usage-trends-failed">—</strong><small>网关记录为失败的请求</small></article>
+            <article class="usage-trends-metric usage-trends-metric-error"><span>错误率</span><strong id="usage-trends-error-rate">—</strong><small>失败请求占调用次数的比例</small></article>
+            <article class="usage-trends-metric"><span>平均响应耗时</span><strong id="usage-trends-latency">—</strong><small>只统计有耗时记录的请求</small></article>
+            <article class="usage-trends-metric"><span>输入令牌</span><strong id="usage-trends-input">—</strong><small>来自上游返回用量</small></article>
+            <article class="usage-trends-metric"><span>输出令牌</span><strong id="usage-trends-output">—</strong><small>来自上游返回用量</small></article>
+          </div>
+
+          <div class="usage-trends-charts">
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-calls-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-calls-title">调用次数</h3><p>按日与模型汇总</p></div><span>次 / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-calls" aria-label="调用次数趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-calls-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-errors-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-errors-title">错误率趋势</h3><p>每日错误率，悬停可查看失败请求数</p></div><span>% / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-errors" aria-label="错误率趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-errors-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-latency-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-latency-title">响应耗时</h3><p>每日平均响应耗时</p></div><span>毫秒</span></div>
+              <div class="usage-trends-plot" id="usage-trends-latency-chart" aria-label="响应耗时趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-latency-legend" aria-label="模型图例"></div>
+            </section>
+            <section class="usage-trends-chart" aria-labelledby="usage-trends-tokens-title">
+              <div class="usage-trends-chart-heading"><div><h3 id="usage-trends-tokens-title">令牌用量</h3><p>每日总令牌用量（优先使用上游总量）</p></div><span>令牌 / 日</span></div>
+              <div class="usage-trends-plot" id="usage-trends-tokens" aria-label="令牌用量趋势图"></div>
+              <div class="usage-trends-legend" id="usage-trends-tokens-legend" aria-label="模型图例"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="route-usage-summary panel" id="route-usage-summary" aria-labelledby="route-usage-summary-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">已保存请求统计</p>
+            <h2 id="route-usage-summary-heading">路由目标请求摘要</h2>
+            <p class="route-usage-summary-intro">仅展示当前配置目标，按记录顶层 provider + model 与配置的服务商名称 + 模型别名精确匹配。每条已保存请求计一次（含失败请求），不拆分故障切换尝试，也不访问上游。</p>
+          </div>
+          <button id="route-usage-summary-refresh" class="text-button" type="button">刷新摘要</button>
+        </div>
+        <p id="route-usage-summary-status" class="route-usage-summary-status" role="status" aria-live="polite">正在读取路由目标请求摘要…</p>
+        <div id="route-usage-summary-results" class="route-usage-summary-results" hidden>
+          <div class="route-usage-summary-table-wrap">
+            <table class="route-usage-summary-table">
+              <thead><tr><th scope="col">服务商</th><th scope="col">配置模型别名</th><th scope="col">上游模型</th><th scope="col">请求次数</th><th scope="col">最近调用时间（UTC）</th><th scope="col">记录状态</th></tr></thead>
+              <tbody id="route-usage-summary-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="project-usage panel" id="project-usage" aria-labelledby="project-usage-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">团队项目统计</p>
+            <h2 id="project-usage-heading">项目用量</h2>
+            <p class="project-usage-intro">按项目、日期和模型汇总网关请求及上游实际报告的令牌数。</p>
+          </div>
+        </div>
+
+        <form id="project-usage-filters" class="project-usage-filters">
+          <label class="project-usage-field" for="project-usage-from">开始日期<input id="project-usage-from" name="from" type="date" required></label>
+          <label class="project-usage-field" for="project-usage-to">结束日期<input id="project-usage-to" name="to" type="date" required></label>
+          <label class="project-usage-field project-usage-project" for="project-usage-project">项目<select id="project-usage-project" name="project"><option value="">全部项目</option></select></label>
+          <button class="send-button project-usage-submit" type="submit"><span>查询用量</span><span aria-hidden="true">↗</span></button>
+        </form>
+
+        <p id="project-usage-status" class="project-usage-status" role="status" aria-live="polite">正在读取项目用量…</p>
+        <div id="project-usage-results" class="project-usage-results" hidden>
+          <div class="project-usage-metrics" aria-label="所选范围汇总">
+            <article class="project-usage-metric"><span>请求次数</span><strong id="project-usage-requests">—</strong><small>包括所有已记录请求</small></article>
+            <article class="project-usage-metric"><span>令牌总数</span><strong id="project-usage-tokens">—</strong><small>只有每次请求都返回 total_tokens 才显示总数；0 表示上游明确报告零令牌</small></article>
+            <article class="project-usage-metric"><span>含用量字段</span><strong id="project-usage-reported">—</strong><small>上游返回了令牌用量字段，包含缺少 total_tokens 的请求</small></article>
+            <article class="project-usage-metric"><span>缺少 total_tokens</span><strong id="project-usage-unknown-total">—</strong><small>有用量字段，但上游没有返回总令牌数</small></article>
+            <article class="project-usage-metric"><span>未报告 usage</span><strong id="project-usage-unreported">—</strong><small>上游没有返回用量字段</small></article>
+          </div>
+          <div class="project-usage-table-wrap">
+            <table class="project-usage-table">
+              <thead><tr><th scope="col">日期（UTC）</th><th scope="col">项目</th><th scope="col">模型</th><th scope="col">请求</th><th scope="col">含用量字段</th><th scope="col">缺少 total_tokens</th><th scope="col">未报告 usage</th><th scope="col">令牌总数</th></tr></thead>
+              <tbody id="project-usage-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="model-fallbacks panel" id="model-fallbacks" aria-labelledby="model-fallbacks-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">请求可靠性</p>
+            <h2 id="model-fallbacks-heading">模型故障切换</h2>
+            <p class="fallback-intro">首选模型请求失败时，网关会按此顺序尝试备用模型。客户端仍使用首选模型别名。</p>
+          </div>
+        </div>
+        <div class="fallback-settings">
+          <div>
+            <label class="field-label" for="fallback-primary">首选模型</label>
+            <select id="fallback-primary" disabled><option value="">正在加载模型…</option></select>
+          </div>
+          <div>
+            <label class="field-label" for="fallback-add-model">添加备用模型</label>
+            <div class="model-row">
+              <select id="fallback-add-model" disabled><option value="">请先选择首选模型</option></select>
+              <button id="fallback-add" class="text-button" type="button" disabled>添加</button>
+            </div>
+          </div>
+          <div class="fallback-order-wrap">
+            <span class="field-label">备用顺序</span>
+            <ol id="fallback-order" class="fallback-order"><li class="fallback-empty">尚未设置备用模型。</li></ol>
+          </div>
+          <div class="fallback-actions">
+            <p id="fallback-status" class="fallback-status" role="status" aria-live="polite">选择首选模型以设置备用顺序。</p>
+            <button id="fallback-save" class="send-button" type="button" disabled><span>保存设置</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="model-compare panel" id="model-compare" aria-labelledby="model-compare-heading" lang="zh-CN">
+        <div class="panel-heading model-compare-heading">
+          <div>
+            <p class="eyebrow">多模型对照</p>
+            <h2 id="model-compare-heading">同一个问题，并排看回答</h2>
+            <p class="model-compare-intro">选择两个已配置模型，输入一次问题后同时发送两次请求；回答、用量和记录保存在当前浏览器，可重新打开或导出。</p>
+          </div>
+          <div class="compare-export-actions">
+            <button id="compare-export-csv" class="text-button" type="button" disabled>导出 CSV</button>
+            <button id="compare-export-markdown" class="text-button" type="button" disabled>保存为 Markdown</button>
+          </div>
+        </div>
+
+        <div class="compare-history" aria-label="本地对比记录">
+          <div class="compare-history-actions">
+            <label class="field-label" for="compare-history-select">本地记录</label>
+            <select id="compare-history-select" disabled aria-label="选择已保存的对比记录">
+              <option value="">暂无本地记录</option>
+            </select>
+            <button id="compare-history-open" class="text-button" type="button" disabled>重新打开</button>
+            <button id="compare-history-save" class="text-button" type="button" disabled>保存本次记录</button>
+            <button id="compare-history-delete" class="text-button" type="button" disabled>删除记录</button>
+          </div>
+          <p id="compare-history-status" class="compare-status" role="status" aria-live="polite">完成对比后可保存记录；数据保存在此浏览器中。</p>
+        </div>
+
+        <div class="model-compare-select-heading">
+          <span id="compare-models-label" class="field-label">选择模型</span>
+          <span id="compare-model-count" class="count-pill">正在加载模型…</span>
+        </div>
+        <div id="compare-models" class="compare-model-list" aria-labelledby="compare-models-label" aria-describedby="compare-model-status"></div>
+        <p id="compare-model-status" class="compare-status" role="status" aria-live="polite">正在读取网关中已配置的模型…</p>
+
+        <form id="model-compare-form" class="model-compare-form">
+          <label class="field-label" for="compare-system-prompt">系统提示 <span class="compare-optional">可选</span></label>
+          <textarea id="compare-system-prompt" rows="2" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
+          <label class="field-label compare-prompt-label" for="compare-prompt">共同问题</label>
+          <textarea id="compare-prompt" rows="4" placeholder="输入你想让模型回答的问题…" required></textarea>
+          <div class="model-compare-actions">
+            <span id="compare-run-status" class="compare-status" role="status" aria-live="polite">至少选择两个模型并输入问题。</span>
+            <button id="compare-run" class="send-button" type="submit" disabled><span>开始对照</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <div class="compare-results-heading">
+          <div>
+            <p class="eyebrow">回答结果</p>
+            <h3>模型回答</h3>
+          </div>
+          <span id="compare-results-summary" class="compare-status" aria-live="polite">提交问题后，回答会显示在这里。</span>
+        </div>
+        <pre id="compare-snapshot" class="compare-snapshot" hidden></pre>
+        <div id="compare-results" class="compare-results" aria-live="polite">
+          <div class="compare-empty">选择模型并提交问题，即可并排查看回答。</div>
+        </div>
+      </section>
+
+      <section class="provider-latency panel" id="provider-latency" aria-labelledby="provider-latency-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">真实网关请求</p>
+            <h2 id="provider-latency-heading">模型响应速度对比</h2>
+            <p class="provider-latency-intro">使用当前网关和网络环境分别请求所选模型，记录首字延迟、总耗时及返回内容。</p>
+          </div>
+          <button id="provider-latency-copy" class="text-button" type="button" disabled>复制对比结果</button>
+        </div>
+
+        <div class="provider-latency-model-heading">
+          <span id="provider-latency-models-label" class="field-label">选择至少两个模型</span>
+          <span id="provider-latency-model-count" class="count-pill">正在加载模型…</span>
+        </div>
+        <div id="provider-latency-models" class="provider-latency-model-list" aria-labelledby="provider-latency-models-label" aria-describedby="provider-latency-model-status"></div>
+        <p id="provider-latency-model-status" class="provider-latency-status" role="status" aria-live="polite">正在读取网关中已配置的模型…</p>
+
+        <form id="provider-latency-form" class="provider-latency-form">
+          <label class="field-label" for="provider-latency-prompt">共同问题</label>
+          <textarea id="provider-latency-prompt" rows="3" placeholder="输入一段适合比较响应速度的问题…" required></textarea>
+          <div class="provider-latency-actions">
+            <span id="provider-latency-run-status" class="provider-latency-status" role="status" aria-live="polite">选择至少两个模型并输入问题。</span>
+            <button id="provider-latency-run" class="send-button" type="submit" disabled><span>开始测速</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <div class="provider-latency-results-heading">
+          <div>
+            <p class="eyebrow">测量结果</p>
+            <h3>首字延迟与总耗时</h3>
+          </div>
+          <span id="provider-latency-results-summary" class="provider-latency-status" aria-live="polite">提交问题后，实际请求结果会显示在这里。</span>
+        </div>
+        <div id="provider-latency-results" class="provider-latency-results" aria-live="polite">
+          <div class="provider-latency-empty">选择模型并开始测速，即可查看真实请求耗时和回答。</div>
+        </div>
+      </section>
+
+      <section class="prompt-templates panel" id="prompt-templates" aria-label="提示词模板">
+        <div class="panel-heading template-heading">
+          <div>
+            <p class="eyebrow">重复使用提示词</p>
+            <h2>提示词模板</h2>
+            <p class="template-intro">填写模板字段并选择已配置模型，可先预览提示词，也可直接发送并查看回答。</p>
+          </div>
+          <div class="template-toolbar">
+            <input id="template-import-file" type="file" accept=".json,application/json" hidden>
+            <button id="template-import" class="text-button" type="button">导入 JSON</button>
+            <button id="template-export" class="text-button" type="button">导出 JSON</button>
+            <button id="template-new" class="send-button" type="button"><span>新建模板</span><span aria-hidden="true">＋</span></button>
+          </div>
+        </div>
+        <div class="template-layout">
+          <aside class="template-library">
+            <div class="template-library-heading">
+              <h3>模板库</h3>
+              <span id="template-count" class="count-pill">—</span>
+            </div>
+            <p id="template-list-status" class="template-list-status" role="status" aria-live="polite">正在加载模板…</p>
+            <div id="template-list" class="template-list"></div>
+          </aside>
+          <div class="template-workbench">
+            <p id="template-message" class="template-message" role="status" aria-live="polite"></p>
+            <div id="template-empty" class="template-empty">
+              <h3>选择一个模板</h3>
+              <p>保存的提示词会显示在这里。</p>
+            </div>
+            <section id="template-builder" class="template-builder" hidden>
+              <div class="template-selected-heading">
+                <div>
+                  <p class="eyebrow">当前模板</p>
+                  <h3 id="template-selected-name"></h3>
+                  <p id="template-selected-description" class="template-description"></p>
+                </div>
+                <div class="template-item-actions">
+                  <button id="template-edit" class="text-button" type="button">编辑</button>
+                  <button id="template-duplicate" class="text-button" type="button">复制</button>
+                  <button id="template-delete" class="text-button" type="button">删除</button>
+                </div>
+              </div>
+              <div class="template-run-settings">
+                <div>
+                  <label class="field-label" for="template-model">已配置的模型</label>
+                  <select id="template-model" disabled><option value="">正在加载已配置的模型…</option></select>
+                </div>
+                <div id="template-fields" class="template-fields"></div>
+              </div>
+              <div class="template-actions">
+                <span class="template-action-help">字段内容会按原样插入。</span>
+                <button id="template-render" class="send-button" type="button"><span>生成预览</span><span aria-hidden="true">↻</span></button>
+                <button id="template-send" class="send-button" type="button" disabled><span>发送给模型</span><span aria-hidden="true">↗</span></button>
+              </div>
+              <section id="template-preview" class="template-preview" aria-label="生成的提示词" hidden>
+                <div class="template-preview-heading"><h4>生成的提示词</h4><span id="template-preview-count" class="count-pill"></span></div>
+                <pre id="template-preview-text" class="template-preview-text"></pre>
+                <div class="template-preview-actions">
+                  <span id="template-render-status" class="template-render-status" role="status" aria-live="polite"></span>
+                  <button id="template-open-chat" class="send-button" type="button" disabled><span>在对话中使用</span><span aria-hidden="true">↗</span></button>
+                </div>
+              </section>
+              <section id="template-result" class="template-result" aria-label="模型回答" aria-live="polite" hidden>
+                <div class="template-result-heading">
+                  <div><p class="eyebrow">请求结果</p><h4>模型回答</h4></div>
+                  <div class="template-result-tools">
+                    <span id="template-result-model" class="template-result-model"></span>
+                    <button id="template-copy-result" class="text-button" type="button" disabled>复制回答</button>
+                  </div>
+                </div>
+                <p id="template-result-status" class="template-result-status" role="status" aria-live="polite"></p>
+                <pre id="template-result-text" class="template-result-text"></pre>
+              </section>
+            </section>
+            <form id="template-editor" class="template-editor" hidden>
+              <div class="template-editor-heading">
+                <div>
+                  <p class="eyebrow">模板详情</p>
+                  <h3 id="template-editor-title">新建模板</h3>
+                </div>
+                <button id="template-cancel" class="text-button" type="button">取消</button>
+              </div>
+              <label class="field-label" for="template-name">名称</label>
+              <input id="template-name" name="name" type="text" maxlength="120" required placeholder="产品简报">
+              <label class="field-label" for="template-description">说明</label>
+              <input id="template-description" name="description" type="text" maxlength="500" placeholder="将素材整理成清晰的简报">
+              <label class="field-label" for="template-prompt">提示词 <span class="template-hint">使用 {{field_name}} 添加填写字段</span></label>
+              <textarea id="template-prompt" name="prompt" rows="10" required placeholder="编写指令，并添加 {{audience}}、{{source_text}} 等占位符。"></textarea>
+              <p id="template-editor-message" class="template-message" role="status" aria-live="polite"></p>
+              <div class="template-editor-actions">
+                <span class="template-action-help">每个命名占位符都会生成一个填写字段。</span>
+                <button id="template-save" class="send-button" type="submit"><span>保存模板</span><span aria-hidden="true">✓</span></button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section class="chat-workspace panel" id="chat-workspace" aria-label="已保存的对话">
+        <aside class="conversation-sidebar">
+          <div class="conversation-sidebar-heading">
+            <div><p class="eyebrow">工作区</p><h2>对话</h2></div>
+            <button id="new-chat" class="text-button" type="button">新建对话</button>
+          </div>
+          <p id="conversation-list-status" class="conversation-list-status" role="status" aria-live="polite">正在加载已保存的对话…</p>
+          <div id="conversation-list" class="conversation-list"></div>
+        </aside>
+
+        <div class="conversation-main">
+          <div class="conversation-heading">
+            <input id="conversation-title" class="conversation-title" type="text" value="新建对话" aria-label="对话标题" maxlength="120">
+            <div class="conversation-tools">
+              <button id="export-chat-markdown" class="text-button" type="button" disabled>Markdown</button>
+              <button id="export-chat-json" class="text-button" type="button" disabled>JSON</button>
+            </div>
+          </div>
+          <div class="conversation-settings">
+            <div>
+              <label class="field-label" for="conversation-model">下一条回复使用的模型</label>
+              <select id="conversation-model" disabled><option value="">正在加载模型…</option></select>
+            </div>
+            <div class="system-instruction">
+              <label class="field-label" for="system-instruction">系统提示词</label>
+              <textarea id="system-instruction" rows="2" placeholder="可选：输入给助手的指令"></textarea>
+            </div>
+          </div>
+          <div id="conversation-messages" class="conversation-messages" aria-live="polite">
+            <p class="conversation-empty">选择已配置的模型，开始对话。</p>
+          </div>
+          <form id="conversation-form" class="conversation-composer">
+            <label class="field-label" for="conversation-prompt">你的消息</label>
+            <textarea id="conversation-prompt" rows="3" placeholder="输入消息…" required></textarea>
+            <div class="composer-footer">
+              <span id="conversation-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
+              <div class="composer-actions">
+                <button id="stop-generation" class="text-button" type="button" hidden>停止</button>
+                <button id="send-conversation" class="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="prompt-batches panel" id="prompt-batches" aria-label="批量提示词">
+        <div class="panel-heading batch-heading">
+          <div>
+            <p class="eyebrow">表格批量处理</p>
+            <h2>批量提示词</h2>
+            <p class="batch-intro">上传提示词表格，检查将要发送的内容，然后保存并下载回答。</p>
+          </div>
+        </div>
+        <div class="batch-layout">
+          <form id="batch-form" class="batch-form">
+            <label class="field-label" for="batch-file">CSV 文件</label>
+            <input id="batch-file" type="file" accept=".csv,text/csv" required>
+            <div class="batch-map-fields">
+              <div>
+                <label class="field-label" for="batch-prompt-column">提示词列</label>
+                <select id="batch-prompt-column" required disabled><option value="">请先选择 CSV 文件</option></select>
+              </div>
+              <div>
+                <label class="field-label" for="batch-id-column">标识列</label>
+                <select id="batch-id-column" disabled><option value="">使用行号</option></select>
+              </div>
+            </div>
+            <label class="field-label" for="batch-model">已配置的模型</label>
+            <select id="batch-model" required disabled><option value="">正在加载已配置的模型…</option></select>
+            <label class="field-label" for="batch-name">批次名称 <span class="batch-optional">可选</span></label>
+            <input id="batch-name" type="text" maxlength="120" placeholder="产品问题">
+            <p id="batch-message" class="batch-message" role="status" aria-live="polite">请选择 CSV 文件并映射列。</p>
+            <button id="batch-run" class="send-button" type="submit" disabled><span>运行批次</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="batch-preview-wrap">
+            <div class="batch-preview-heading"><h3>提示词预览</h3><span id="batch-preview-count" class="count-pill">无数据行</span></div>
+            <div class="batch-preview-table-wrap">
+              <table class="batch-table">
+                <thead><tr><th>行号</th><th>标识</th><th>将要发送的提示词</th></tr></thead>
+                <tbody id="batch-preview-body"><tr><td class="batch-empty" colspan="3">选择 CSV 文件以查看提示词。</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="batch-saved">
+          <div class="batch-saved-heading"><div><p class="eyebrow">已保存的运行记录</p><h3>批次历史</h3></div><button id="refresh-batches" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button></div>
+          <div id="batch-list" class="batch-list"><p class="batch-empty-note">正在加载已保存的批次…</p></div>
+        </div>
+        <section id="batch-results" class="batch-results" aria-label="批次结果" hidden>
+          <div class="batch-results-heading">
+            <div><p class="eyebrow">已保存的批次</p><h3 id="batch-results-title">批次结果</h3><p id="batch-results-meta" class="batch-results-meta"></p></div>
+            <div class="batch-result-actions">
+              <button id="batch-rerun" class="text-button" type="button" disabled>重试所选失败项</button>
+              <a id="batch-export-csv" class="batch-download" href="#">CSV</a>
+              <a id="batch-export-jsonl" class="batch-download" href="#">JSONL</a>
+            </div>
+          </div>
+          <p id="batch-results-message" class="batch-message" role="status" aria-live="polite"></p>
+          <div class="batch-results-table-wrap">
+            <table class="batch-table batch-result-table">
+              <thead><tr><th><span class="visually-hidden">选择失败的行</span></th><th>标识</th><th>状态</th><th>耗时</th><th>令牌</th><th>估算费用</th><th>提示词与回答</th></tr></thead>
+              <tbody id="batch-results-body"><tr><td class="batch-empty" colspan="7">选择已保存的批次以查看回答。</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="workspace" id="playground" aria-label="模型请求调试台">
+        <div class="playground panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">请求调试台</p>
+              <h2>开始对话</h2>
+            </div>
+            <label class="stream-toggle" for="stream-mode">
+              <input id="stream-mode" type="checkbox" checked>
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>流式输出</span>
+            </label>
+          </div>
+
+          <section class="curl-import" aria-labelledby="curl-import-title">
+            <div class="curl-import-heading">
+              <div>
+                <p class="eyebrow">快速填入请求</p>
+                <h3 id="curl-import-title">从 cURL 导入</h3>
+              </div>
+              <button id="curl-import-button" class="copy-request-button" type="button">解析并导入</button>
+            </div>
+            <p class="curl-import-target"><span>实际发送目标</span><code id="gateway-target">POST /v1/chat/completions</code></p>
+            <label class="field-label" for="curl-import-input">cURL 命令</label>
+            <textarea id="curl-import-input" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在此粘贴 cURL 命令" aria-describedby="curl-import-help"></textarea>
+            <p id="curl-import-help" class="curl-import-help">导入仅解析支持的模型、消息与流式选项，不会执行命令、连接粘贴的地址或发送请求。粘贴的地址与认证头会被忽略，解析后会清空粘贴框；实际发送使用本页同源网关，认证沿用网关配置。请核对并编辑后，再手动发送。</p>
+            <p id="curl-import-status" class="curl-import-status" role="status" aria-live="polite">尚未导入请求。</p>
+          </section>
+
+          <form id="chat-form">
+            <label class="field-label" for="model-select">模型别名</label>
+            <div class="model-row">
+              <select id="model-select" name="model" required disabled>
+                <option value="">正在加载可用模型…</option>
+              </select>
+              <button class="icon-button refresh-models" id="refresh-models" type="button" aria-label="刷新模型列表" title="刷新模型">↻</button>
+            </div>
+            <p id="chat-no-models" class="chat-no-models" role="status" hidden>尚未配置可用模型。请先在网关配置中添加服务商和模型，然后刷新此页面。</p>
+
+            <div class="chat-preset-picker">
+              <label class="field-label" for="chat-preset-select">调用预设</label>
+              <select id="chat-preset-select" name="preset">
+                <option value="">不使用预设</option>
+              </select>
+              <p id="chat-preset-summary" class="chat-preset-summary" aria-live="polite">选择预设后会自动填入模型、温度、最大输出长度和系统提示词。</p>
+            </div>
+
+            <div class="image-attachment">
+              <div class="image-picker-row">
+                <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+                <button id="attach-image" class="image-picker" type="button">添加图片</button>
+                <span class="image-hint">视觉模型 · PNG、JPEG、GIF、WebP · 最大 5 MB</span>
+              </div>
+              <div id="image-preview" class="image-preview" hidden>
+                <img id="image-preview-img" alt="所选图片预览">
+                <div class="image-preview-details">
+                  <span id="image-name" class="image-name"></span>
+                  <button id="remove-image" class="text-button" type="button">移除</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="chat-messages-field" class="chat-messages-field" hidden>
+              <label class="field-label" for="chat-messages">消息列表（JSON）</label>
+              <textarea id="chat-messages" name="messages" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="chat-messages-help"></textarea>
+              <p id="chat-messages-help" class="chat-messages-help">保留每条消息的角色、内容与顺序。可直接编辑 JSON 数组，再核对模型和流式选项后手动发送。</p>
+              <button id="chat-messages-exit" class="text-button" type="button">改用单条消息</button>
+            </div>
+
+            <label class="field-label prompt-label" for="prompt">你的消息</label>
+            <textarea id="prompt" name="prompt" rows="4" placeholder="输入问题…" required></textarea>
+            <div class="composer-footer">
+              <div class="composer-statuses">
+                <span id="chat-status" class="chat-status" role="status" aria-live="polite">准备就绪</span>
+                <span id="playground-compare-status" class="chat-status" role="status" aria-live="polite"></span>
+              </div>
+              <div class="composer-actions">
+                <button class="copy-request-button" id="copy-request" type="button" disabled>复制 curl</button>
+                <button class="copy-request-button" id="export-request" type="button" disabled>导出请求参数</button>
+                <button class="copy-request-button" id="playground-compare" type="button">对照两个模型</button>
+                <button class="copy-request-button" id="stop-stream-button" type="button" hidden>停止生成</button>
+                <button class="send-button" id="send-button" type="submit"><span>发送消息</span><span aria-hidden="true">↗</span></button>
+              </div>
+            </div>
+          </form>
+
+          <section id="provider-comparison" class="provider-comparison" aria-labelledby="provider-comparison-heading">
+            <div class="compare-results-heading">
+              <div>
+                <p class="eyebrow">服务商模型对比</p>
+                <h3 id="provider-comparison-heading">并排比较当前请求</h3>
+              </div>
+            </div>
+            <p class="model-compare-intro">使用上方调试台当前的完整请求内容，同时发送给所选的两个已配置模型；每次比较会发送两次请求，实际请求可能产生费用。</p>
+            <div class="model-compare-select-heading">
+              <span id="provider-comparison-model-label" class="field-label">选择服务商模型</span>
+              <span id="provider-comparison-selection-status" class="compare-status" role="status" aria-live="polite">正在读取模型列表…</span>
+            </div>
+            <div id="provider-comparison-models" class="compare-model-list" role="group" aria-labelledby="provider-comparison-model-label">
+              <p class="compare-empty">正在读取已配置模型…</p>
+            </div>
+            <div class="model-compare-actions">
+              <p id="provider-comparison-status" class="compare-status" role="status" aria-live="polite">填写有效请求并选择两个模型后即可比较。</p>
+              <button id="provider-comparison-run" class="send-button" type="button" disabled><span>并排比较</span><span aria-hidden="true">↗</span></button>
+            </div>
+            <section id="provider-comparison-results-wrap" aria-label="服务商模型比较结果" hidden>
+              <div class="compare-results-heading">
+                <div>
+                  <p class="eyebrow">比较结果</p>
+                  <h3>各模型响应</h3>
+                </div>
+              </div>
+              <div id="provider-comparison-results" class="compare-results"></div>
+            </section>
+          </section>
+
+          <dialog id="provider-comparison-confirmation" class="compare-confirmation" aria-labelledby="provider-comparison-confirmation-title" lang="zh-CN">
+            <div class="compare-confirmation-heading">
+              <p class="eyebrow">发送前确认</p>
+              <h2 id="provider-comparison-confirmation-title">确认双模型对照</h2>
+              <p>确认后会向以下两个模型并行发送上方完整请求，可能产生费用。</p>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">将请求以下模型</span>
+              <ul id="provider-comparison-confirmation-models" class="compare-confirmation-models"></ul>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">共同请求内容</span>
+              <pre id="provider-comparison-confirmation-request"></pre>
+            </div>
+            <div class="compare-confirmation-actions">
+              <button id="provider-comparison-confirmation-cancel" class="text-button" type="button">返回修改</button>
+              <button id="provider-comparison-confirmation-submit" class="send-button" type="button"><span>确认并对照</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </dialog>
+
+          <dialog id="compare-confirmation" class="compare-confirmation" aria-labelledby="compare-confirmation-title" lang="zh-CN">
+            <div class="compare-confirmation-heading">
+              <p class="eyebrow">发送前确认</p>
+              <h2 id="compare-confirmation-title">确认双模型对照</h2>
+              <p>确认后会向这两个模型发送请求，可能产生费用。</p>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">共同问题</span>
+              <pre id="compare-confirmation-prompt"></pre>
+            </div>
+            <div id="compare-confirmation-system-wrap" class="compare-confirmation-field" hidden>
+              <span class="field-label">系统提示</span>
+              <pre id="compare-confirmation-system"></pre>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">将请求以下模型</span>
+              <ul id="compare-confirmation-models" class="compare-confirmation-models"></ul>
+            </div>
+            <div class="compare-confirmation-actions">
+              <button id="compare-confirmation-cancel" class="text-button" type="button">返回修改</button>
+              <button id="compare-confirmation-submit" class="send-button" type="button"><span>确认并对照</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </dialog>
+
+          <section class="response-wrap" aria-live="polite" aria-label="模型回答">
+            <div class="response-heading">
+              <span class="response-dot" aria-hidden="true"></span>
+              <span>回答</span>
+              <span id="response-model" class="response-model"></span>
+              <span id="response-meta" class="response-meta"></span>
+              <span id="response-time" class="response-time" aria-label="响应耗时" title="网关请求的浏览器观测值，不代表服务商内部耗时"></span>
+            </div>
+            <p id="response-error" class="response-error" role="alert" hidden></p>
+            <div id="response" class="response-content"><span class="response-placeholder">模型回答会显示在这里。</span></div>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="panel models-panel">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">配置</p><h2>可用模型</h2></div>
+              <div class="model-list-heading-actions">
+                <button id="model-list-favorites-filter" class="text-button model-list-favorites-filter" type="button" aria-pressed="false">仅看常用</button>
+                <span class="count-pill" id="model-count">—</span>
+              </div>
+            </div>
+            <div id="model-list" class="model-list"><p class="empty-state">正在加载已配置的模型别名…</p></div>
+            <section class="model-health-check" aria-labelledby="model-health-check-heading">
+              <div class="model-health-check-heading">
+                <h3 id="model-health-check-heading">轻量上游连通性检查</h3>
+                <p>仅查询上游模型列表，不发送聊天提示词；是否计费取决于服务商策略。</p>
+              </div>
+              <label class="model-health-check-model" for="model-health-check-model">
+                <span class="field-label">选择模型别名</span>
+                <select id="model-health-check-model" name="model" disabled>
+                  <option value="">正在加载模型…</option>
+                </select>
+              </label>
+              <button id="model-health-check-button" class="send-button model-health-check-button" type="button" disabled><span>检查连通性</span><span aria-hidden="true">↗</span></button>
+              <p id="model-health-check-status" class="model-health-check-status" role="status" aria-live="polite">正在读取可用模型…</p>
+              <section id="model-health-check-result" class="model-health-check-result" aria-label="模型连通性检查结果" hidden>
+                <div class="model-health-check-result-heading">
+                  <strong id="model-health-check-result-model"></strong>
+                  <span id="model-health-check-result-badge" class="model-health-check-badge"></span>
+                </div>
+                <dl class="model-health-check-details">
+                  <dt>检查耗时</dt>
+                  <dd id="model-health-check-result-duration"></dd>
+                </dl>
+                <p id="model-health-check-result-message" class="model-health-check-result-message"></p>
+              </section>
+            </section>
+          </section>
+
+          <section class="panel favorites-panel" aria-labelledby="model-favorites-heading">
+            <div class="panel-heading compact-heading">
+              <div><p class="eyebrow">快捷试问</p><h2 id="model-favorites-heading">常用模型</h2></div>
+              <span class="count-pill" id="model-favorites-count">0</span>
+            </div>
+            <div id="model-favorites-list" class="model-favorites-list">
+              <p class="empty-state">点击模型旁的星标，将它加入常用列表。</p>
+            </div>
+            <form id="model-favorite-question-form" class="favorite-question-form">
+              <label class="field-label" for="favorite-model-select">选择常用模型</label>
+              <select id="favorite-model-select" name="model" required disabled>
+                <option value="">请先收藏一个模型</option>
+              </select>
+              <label class="field-label favorite-prompt-label" for="favorite-prompt">试问内容</label>
+              <textarea id="favorite-prompt" name="prompt" rows="3" placeholder="输入问题…" required></textarea>
+              <button class="send-button favorite-send-button" id="favorite-send-button" type="submit" disabled><span>发送试问</span><span aria-hidden="true">↗</span></button>
+              <p id="model-favorites-status" class="favorites-status" role="status" aria-live="polite"></p>
+            </form>
+            <section id="model-favorites-result" class="favorite-result" aria-label="试问结果" aria-live="polite" hidden>
+              <div class="favorite-result-heading">
+                <span>最近一次试问</span>
+                <span id="model-favorites-result-model" class="favorite-result-model"></span>
+                <span id="model-favorites-result-time" class="favorite-result-time"></span>
+              </div>
+              <p id="model-favorites-error" class="favorite-result-error" role="alert" hidden></p>
+              <div id="model-favorites-answer" class="favorite-result-answer"></div>
+            </section>
+          </section>
+
+          <section class="panel info-panel">
+            <span class="info-glyph" aria-hidden="true">↗</span>
+            <h2>连接自己的客户端</h2>
+            <p>将任何兼容 OpenAI API 的应用指向此网关，并在 <code>model</code> 字段中选择已配置的模型别名。</p>
+            <div class="code-sample"><span class="code-muted">base_url</span> = <span>http://localhost:8080/v1</span></div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="audio-speech panel" id="audio-speech" aria-labelledby="audio-speech-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">语音生成</p>
+            <h2 id="audio-speech-heading">把文字变成可试听语音</h2>
+            <p class="audio-speech-intro">选择已配置且支持语音合成的模型和音色，生成 MP3 并可直接下载。</p>
+          </div>
+        </div>
+        <p id="audio-speech-availability" class="audio-speech-status" role="status" aria-live="polite">正在读取语音模型…</p>
+        <form id="audio-speech-form" class="audio-speech-form">
+          <div class="audio-speech-fields">
+            <div>
+              <label class="field-label" for="audio-speech-model">上游与模型</label>
+              <select id="audio-speech-model" name="model" required disabled>
+                <option value="">正在加载模型…</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="audio-speech-voice">音色</label>
+              <select id="audio-speech-voice" name="voice">
+                <option selected>alloy</option>
+                <option>ash</option>
+                <option>ballad</option>
+                <option>coral</option>
+                <option>echo</option>
+                <option>fable</option>
+                <option>marin</option>
+                <option>nova</option>
+                <option>onyx</option>
+                <option>sage</option>
+                <option>shimmer</option>
+                <option>verse</option>
+                <option>cedar</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label audio-speech-input-label" for="audio-speech-input">试听文本</label>
+          <textarea id="audio-speech-input" name="input" rows="5" maxlength="4096" required>清晨的风吹过窗边，街道慢慢热闹起来。今天也从一件小事开始，带着好奇，走向新的发现。</textarea>
+          <div class="audio-speech-actions">
+            <p id="audio-speech-status" class="audio-speech-status" role="status" aria-live="polite">选择模型后即可生成语音。</p>
+            <button id="audio-speech-submit" class="send-button" type="submit" disabled><span>生成语音</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+        <div class="audio-speech-output">
+          <audio id="audio-speech-player" controls preload="metadata" hidden></audio>
+          <a id="audio-speech-download" class="batch-download audio-speech-download" hidden download="语音生成.mp3">下载 MP3</a>
+        </div>
+        <div class="audio-speech-curl">
+          <div class="audio-speech-curl-heading">
+            <label class="field-label" for="audio-speech-curl-code">对应的 curl 命令</label>
+            <button id="audio-speech-copy-curl" class="text-button" type="button" disabled>复制 curl</button>
+          </div>
+          <pre id="audio-speech-curl-code" class="audio-speech-curl-code"><code>请选择支持语音合成的模型后生成 curl 示例。</code></pre>
+        </div>
+      </section>
+
+      <section class="audio-transcription panel" id="audio-transcription" aria-labelledby="audio-transcription-heading" lang="zh-CN">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">语音转写</p>
+            <h2 id="audio-transcription-heading">把短录音转成文字</h2>
+            <p class="audio-transcription-intro">选择已配置的转写模型并上传音频。录音只用于本次请求，不会保存到网关。</p>
+          </div>
+        </div>
+        <form id="audio-transcription-form" class="audio-transcription-form">
+          <div class="audio-transcription-fields">
+            <div>
+              <label class="field-label" for="audio-transcription-model">转写模型</label>
+              <select id="audio-transcription-model" name="model" required disabled>
+                <option value="">正在加载模型…</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="audio-transcription-language">语言 <span>可选</span></label>
+              <select id="audio-transcription-language" name="language">
+                <option value="">自动识别</option>
+                <option value="zh">中文</option>
+                <option value="en">英语</option>
+                <option value="ja">日语</option>
+                <option value="ko">韩语</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label audio-file-label" for="audio-transcription-file">录音文件</label>
+          <div class="audio-transcription-file-picker">
+            <input id="audio-transcription-file" class="audio-transcription-file-input" name="file" type="file" accept="audio/*" aria-label="录音文件" required>
+            <label class="audio-transcription-file-button" for="audio-transcription-file">选择录音</label>
+            <span id="audio-transcription-file-name" class="audio-transcription-file-name" aria-live="polite">尚未选择录音</span>
+          </div>
+          <audio id="audio-transcription-player" controls preload="metadata" hidden></audio>
+          <div class="audio-transcription-actions">
+            <p id="audio-transcription-status" class="audio-transcription-status" role="status" aria-live="polite">请选择录音文件并提交。</p>
+            <button id="audio-transcription-submit" class="send-button audio-transcription-submit" type="submit" disabled><span>开始转写</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+        <div class="audio-transcription-result">
+          <label class="field-label" for="audio-transcription-text">转写文本</label>
+          <textarea id="audio-transcription-text" rows="7" placeholder="转写结果会显示在这里…" readonly></textarea>
+          <div class="audio-transcription-result-actions">
+            <button id="audio-transcription-copy" class="text-button" type="button" disabled>复制文本</button>
+            <button id="audio-transcription-download" class="text-button" type="button" disabled>下载 TXT</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="route-preview panel" id="route-preview" aria-label="路由预览">
+        <div class="panel-heading route-preview-heading">
+          <div>
+            <p class="eyebrow">发送前检查</p>
+            <h2>路由预览</h2>
+            <p class="route-preview-intro">预览只根据模型和路由配置选择路由，不会联系服务商。示例消息仅用于生成 curl；运行复制的 curl 会实际发起请求并联系服务商。</p>
+          </div>
+        </div>
+        <form id="route-preview-form" class="route-preview-form">
+          <div class="route-preview-fields">
+            <div id="route-preview-single-model-field">
+              <label class="field-label" for="route-preview-model">请求的模型</label>
+              <input id="route-preview-model" name="model" list="route-preview-models" placeholder="budget" autocomplete="off" required>
+              <datalist id="route-preview-models"></datalist>
+            </div>
+            <div>
+              <label class="field-label" for="route-preview-profile">路由配置</label>
+              <select id="route-preview-profile" name="router_profile" aria-describedby="route-preview-profile-help">
+                <option value="">直接选择模型</option>
+              </select>
+              <span id="route-preview-profile-help" class="route-preview-field-help" hidden>比较模式会分别评估全部已配置策略，此选择会被忽略。</span>
+            </div>
+            <div>
+              <label class="field-label" for="route-preview-provider">固定服务商（可选）</label>
+              <select id="route-preview-provider" name="provider" aria-describedby="route-preview-provider-help" disabled>
+                <option value="">按路由配置选择</option>
+              </select>
+              <span id="route-preview-provider-help" class="route-preview-field-help" hidden>比较模式会使用各策略的正常路由，不固定服务商。</span>
+            </div>
+          </div>
+          <label class="route-preview-mode-toggle" for="route-preview-compare-profiles">
+            <input id="route-preview-compare-profiles" type="checkbox">
+            <span>比较全部已配置的路由策略</span>
+          </label>
+          <p id="route-preview-compare-help" class="route-preview-field-help">比较模式仅检查路由配置，不会联系服务商；可输入多个模型别名（每行一个，也可用逗号分隔）。</p>
+          <div id="route-preview-model-set-field" hidden>
+            <label class="field-label route-preview-model-set-label" for="route-preview-models-set">请求模型（每行一个）</label>
+            <textarea id="route-preview-models-set" name="models" rows="4" aria-describedby="route-preview-model-set-help" placeholder="budget&#10;fast"></textarea>
+            <span id="route-preview-model-set-help" class="route-preview-field-help">启用比较后会针对每个模型分别比较所有策略。</span>
+          </div>
+          <label class="field-label route-preview-message-label" for="route-preview-message">示例消息（仅用于生成 curl）</label>
+          <textarea id="route-preview-message" name="message" rows="3" required>你好！</textarea>
+          <div class="route-preview-actions">
+            <span id="route-preview-status" class="route-preview-status" role="status" aria-live="polite">预览使用当前的路由配置。</span>
+            <div class="route-preview-buttons">
+              <button class="copy-request-button" id="copy-route-preview-request" type="button" disabled>复制 curl</button>
+              <button class="send-button" id="preview-route-button" type="submit"><span>预览路由</span><span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+        </form>
+        <section id="route-preview-result" class="route-preview-result" aria-live="polite" hidden>
+          <div class="route-preview-outcome">
+            <div>
+              <span class="route-preview-label">匹配规则</span>
+              <strong id="route-preview-rule">—</strong>
+            </div>
+            <div id="route-preview-selected-wrap">
+              <span class="route-preview-label">选中的路由</span>
+              <strong id="route-preview-selected">—</strong>
+              <span id="route-preview-upstream" class="route-preview-upstream"></span>
+            </div>
+          </div>
+          <div id="route-preview-reason-wrap" class="route-preview-reason-wrap" hidden>
+            <span id="route-preview-reason-label" class="route-preview-label">选择原因</span>
+            <p id="route-preview-reason" class="route-preview-reason"></p>
+          </div>
+          <div id="route-preview-fallback-wrap" class="route-preview-fallback-wrap">
+            <span class="route-preview-label">备用路由顺序</span>
+            <ol id="route-preview-fallback" class="route-preview-fallback"></ol>
+          </div>
+          <div class="route-preview-request-wrap">
+            <span class="route-preview-label">请求详情</span>
+            <pre id="route-preview-curl" class="route-preview-curl"></pre>
+          </div>
+        </section>
+        <section id="route-preview-comparisons-result" class="route-preview-comparisons-result" aria-label="路由策略比较结果" aria-live="polite" hidden>
+          <div id="route-preview-comparisons"></div>
+        </section>
+      </section>
+
+      <section class="endpoint-check panel" id="endpoint-check" aria-labelledby="endpoint-check-heading" lang="zh-CN">
+        <div class="panel-heading endpoint-check-heading">
+          <div>
+            <p class="eyebrow">服务商诊断</p>
+            <h2 id="endpoint-check-heading">检查路由目标连通性</h2>
+            <p class="endpoint-check-intro">直接检查已配置服务商的 API 端点，不会发送模型请求或产生令牌费用。</p>
+          </div>
+        </div>
+        <div class="endpoint-check-controls">
+          <label class="endpoint-check-provider" for="endpoint-check-provider">
+            <span class="field-label">检查目标</span>
+            <select id="endpoint-check-provider" name="provider">
+              <option value="">全部目标</option>
+            </select>
+          </label>
+          <button id="endpoint-check-button" class="send-button" type="button"><span>检查连通性</span><span aria-hidden="true">↗</span></button>
+        </div>
+        <p id="endpoint-check-status" class="endpoint-check-status" role="status" aria-live="polite">正在读取已配置服务商…</p>
+        <div id="endpoint-check-results" class="endpoint-check-results" aria-live="polite" hidden></div>
+      </section>
+
+      <section class="model-aliases panel" id="model-aliases" aria-labelledby="model-aliases-heading" lang="zh-CN">
+        <div class="panel-heading aliases-heading">
+          <div>
+            <p class="eyebrow">按用途快速选择</p>
+            <h2 id="model-aliases-heading">模型别名</h2>
+            <p class="aliases-intro">为已配置模型设置易记名称。客户端使用别名发起请求，网关会转发到对应的服务商和模型。</p>
+          </div>
+        </div>
+        <p id="model-alias-message" class="alias-message" role="status" aria-live="polite"></p>
+        <div class="aliases-layout">
+          <form id="model-alias-form" class="alias-form">
+            <div class="alias-form-heading">
+              <h3 id="model-alias-form-title">新建别名</h3>
+              <button id="model-alias-cancel" class="text-button" type="button" hidden>取消编辑</button>
+            </div>
+            <label class="field-label" for="model-alias-name">中文别名</label>
+            <input id="model-alias-name" name="name" type="text" maxlength="64" autocomplete="off" placeholder="例如：快速写作" required>
+
+            <label class="field-label" for="model-alias-target">映射到已配置模型</label>
+            <select id="model-alias-target" name="target" required disabled>
+              <option value="">正在加载模型…</option>
+            </select>
+
+            <label class="alias-enabled-field"><input id="model-alias-enabled" name="enabled" type="checkbox" checked> 启用此别名</label>
+            <p id="model-alias-no-models" class="alias-no-models" role="status" hidden>尚未配置模型。请先添加服务商和模型，再创建别名。</p>
+            <button id="model-alias-save" class="send-button alias-save" type="submit" disabled><span>新建别名</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="alias-list-wrap">
+            <div class="alias-list-heading">
+              <h3>已配置的别名</h3>
+              <span id="model-alias-count" class="count-pill">—</span>
+            </div>
+            <div id="model-alias-list" class="alias-list"><p class="empty-state">正在加载模型别名…</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="model-presets panel" id="model-presets" aria-label="模型预设" lang="zh-CN">
+        <div class="panel-heading presets-heading">
+          <div>
+            <p class="eyebrow">重复使用调用参数</p>
+            <h2>模型预设</h2>
+            <p class="presets-intro">保存模型、服务商和生成参数，在 Playground 中快速切换并发送请求。</p>
+          </div>
+          <div class="preset-file-actions">
+            <input id="preset-import-file" type="file" accept="application/json,.json" hidden>
+            <button id="preset-import" class="text-button" type="button">导入 JSON</button>
+            <button id="preset-export" class="text-button" type="button">导出 JSON</button>
+          </div>
+        </div>
+        <p id="preset-message" class="preset-message" role="status" aria-live="polite"></p>
+        <div class="presets-layout">
+          <form id="preset-form" class="preset-form">
+            <div class="preset-form-heading">
+              <h3 id="preset-form-title">新建预设</h3>
+              <button id="preset-cancel" class="text-button" type="button" hidden>取消编辑</button>
+            </div>
+            <label class="field-label" for="preset-name">预设名称</label>
+            <input id="preset-name" name="name" type="text" placeholder="writing-fast" autocomplete="off" required>
+
+            <label class="field-label" for="preset-provider">服务商</label>
+            <select id="preset-provider" name="provider" required disabled>
+              <option value="">正在加载已配置的模型…</option>
+            </select>
+
+            <label class="field-label" for="preset-model">已配置的模型别名</label>
+            <select id="preset-model" name="model" required disabled>
+              <option value="">请先选择服务商</option>
+            </select>
+
+            <div class="preset-defaults">
+              <div>
+                <label class="field-label" for="preset-temperature">温度</label>
+                <input id="preset-temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required>
+              </div>
+              <div>
+                <label class="field-label" for="preset-max-tokens">最大输出长度</label>
+                <input id="preset-max-tokens" name="max_tokens" type="number" min="1" step="1" value="1024" required>
+              </div>
+            </div>
+            <label class="field-label" for="preset-system-prompt">系统提示词（可选）</label>
+            <textarea id="preset-system-prompt" name="system_prompt" rows="4" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
+            <p id="preset-no-models" class="preset-no-models" role="status" hidden>尚未配置可用模型。请先在网关配置中添加服务商和模型，再创建预设。</p>
+            <button id="preset-save" class="send-button preset-save" type="submit" disabled><span>新建预设</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="preset-list-wrap">
+            <div class="preset-list-heading">
+              <h3>已保存的预设</h3>
+              <span id="preset-count" class="count-pill">—</span>
+            </div>
+            <div id="preset-list" class="preset-list"><p class="empty-state">正在加载已保存的预设…</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="provider-health panel" id="provider-health" aria-label="服务商状态面板">
+        <div class="panel-heading health-heading">
+          <div><p class="eyebrow">实时检查</p><h2>服务商状态</h2><p class="health-intro">查看已配置模型的连通性、响应时间和能力。</p></div>
+          <button id="refresh-provider-health" class="text-button health-refresh" type="button">立即检查 <span aria-hidden="true">↻</span></button>
+        </div>
+        <div class="health-summary" aria-label="模型可用性概览">
+          <div><strong id="health-provider-count">—</strong><span>服务商</span></div>
+          <div><strong id="health-healthy-count">—</strong><span>正常</span></div>
+          <div><strong id="health-degraded-count">—</strong><span>降级</span></div>
+          <div><strong id="health-unavailable-count">—</strong><span>不可用</span></div>
+        </div>
+        <div class="health-toolbar">
+        <div class="health-filters" aria-label="按状态筛选模型">
+          <span>状态</span>
+          <button class="health-filter active" type="button" data-filter="status" data-value="all" aria-pressed="true">全部</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="healthy" aria-pressed="false">正常</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="degraded" aria-pressed="false">降级</button>
+          <button class="health-filter" type="button" data-filter="status" data-value="unavailable" aria-pressed="false">不可用</button>
+          </div>
+        <div class="health-filters" aria-label="按能力筛选模型">
+          <span>能力</span>
+          <button class="health-filter active" type="button" data-filter="capability" data-value="all" aria-pressed="true">全部</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="text" aria-pressed="false">文本</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="vision" aria-pressed="false">视觉</button>
+          <button class="health-filter" type="button" data-filter="capability" data-value="tools" aria-pressed="false">工具</button>
+          </div>
+        <span id="health-last-checked" class="health-last-checked">上次检查：从未</span>
+        </div>
+        <p id="health-message" class="health-message" role="status" aria-live="polite"></p>
+        <div id="provider-health-list" class="provider-health-list"></div>
+      </section>
+
+      <section class="request-templates panel" id="request-templates" aria-labelledby="request-templates-heading" lang="zh-CN">
+        <div class="panel-heading request-template-heading">
+          <div>
+            <p class="eyebrow">保存、检查与复用完整请求</p>
+            <h2 id="request-templates-heading">请求模板</h2>
+            <p class="request-template-intro">管理聊天请求 JSON 模板。载入后可在请求重放编辑器中核对、修改，再决定是否发送。</p>
+          </div>
+          <div class="request-template-toolbar">
+            <button id="request-template-new" class="send-button" type="button"><span>新建模板</span><span aria-hidden="true">＋</span></button>
+          </div>
+        </div>
+        <p class="request-template-warning" role="note"><strong>安全与费用提醒</strong> 模板不会保存服务商密钥或其他凭据。保存前请仔细检查请求内容；凭据字段会在保存前清理。载入后发送会发起真实模型请求，可能产生服务商费用。</p>
+        <div class="request-template-layout">
+          <aside class="request-template-library" aria-labelledby="request-template-library-heading">
+            <div class="request-template-library-heading">
+              <h3 id="request-template-library-heading">已保存的模板</h3>
+              <span id="request-template-count" class="count-pill">—</span>
+            </div>
+            <p id="request-template-list-status" class="request-template-list-status" role="status" aria-live="polite">正在加载请求模板…</p>
+            <div id="request-template-list" class="request-template-list" aria-label="请求模板列表"></div>
+          </aside>
+          <form id="request-template-form" class="request-template-editor">
+            <p id="request-template-status" class="request-template-status" role="status" aria-live="polite"></p>
+            <label class="request-template-field" for="request-template-name">
+              <span class="field-label">模板名称</span>
+              <input id="request-template-name" name="name" type="text" maxlength="120" placeholder="例如：客服对话（流式）" required>
+            </label>
+            <label class="request-template-field" for="request-template-description">
+              <span class="field-label">说明 <span class="request-template-optional">可选</span></span>
+              <textarea id="request-template-description" name="description" rows="2" maxlength="1000" placeholder="记录这个请求模板的用途"></textarea>
+            </label>
+            <label class="request-template-field" for="request-template-json">
+              <span class="field-label">请求 JSON</span>
+              <textarea id="request-template-json" name="request" rows="16" spellcheck="false" aria-describedby="request-template-variable-help" placeholder="{
+  &quot;model&quot;: &quot;模型别名&quot;,
+  &quot;messages&quot;: [{ &quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;你好&quot; }]
+}" required></textarea>
+              <span class="request-template-help">请输入完整请求对象；保存前请确认模型、消息和参数符合预期。</span>
+            </label>
+            <div class="request-template-variable-editor">
+              <p id="request-template-variable-help" class="request-template-variable-help">在 JSON 字符串值中使用双花括号声明变量，例如 <code>{{用户问题}}</code>。填写生成的变量输入框后，即可查看替换结果。</p>
+              <div id="request-template-variables" class="request-template-variables" role="group" aria-label="模板变量" hidden></div>
+            </div>
+            <details class="request-template-preview template-preview">
+              <summary class="request-template-preview-summary">替换后的完整 JSON 预览</summary>
+              <p id="request-template-preview-empty" class="request-template-preview-empty">填写模板中所有变量的值后，这里会显示完整预览。</p>
+              <pre id="request-template-preview" class="request-template-preview-code" hidden></pre>
+            </details>
+            <div class="request-template-actions">
+              <button id="request-template-delete" class="text-button request-template-delete" type="button" disabled>删除</button>
+              <div class="request-template-primary-actions">
+                <button id="request-template-load" class="text-button" type="button" disabled>载入到请求重放</button>
+                <button id="request-template-view-curl" class="text-button" type="button" disabled>查看命令</button>
+                <button id="request-template-save" class="send-button" type="submit"><span>保存模板</span><span aria-hidden="true">✓</span></button>
+              </div>
+            </div>
+            <section id="request-template-curl" class="request-template-curl template-preview" aria-label="请求 curl 命令" hidden>
+              <div class="request-template-curl-heading template-preview-heading">
+                <h4>请求 curl 命令</h4>
+                <button id="request-template-copy-curl" class="text-button" type="button" disabled>复制 curl</button>
+              </div>
+              <label class="request-template-field" for="request-template-curl-text">
+                <span class="field-label">curl 命令</span>
+                <textarea id="request-template-curl-text" rows="8" spellcheck="false" readonly aria-describedby="request-template-curl-help"></textarea>
+                <span id="request-template-curl-help" class="request-template-help">如果复制失败，可在此文本框中选择命令并手动复制。</span>
+              </label>
+              <p id="request-template-curl-status" class="request-template-status" role="status" aria-live="polite"></p>
+            </section>
+          </form>
+        </div>
+        <section id="request-template-replay" class="request-template-replay" aria-label="模板请求重放" hidden></section>
+      </section>
+
+      <section class="activity panel" id="requests" aria-label="最近请求">
+        <div class="panel-heading activity-heading">
+        <div><p class="eyebrow">网关活动</p><h2>最近请求</h2></div>
+          <div class="activity-tools">
+          <span id="request-count" class="activity-count">等待请求</span>
+          <button id="refresh-requests" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+        <form id="request-insights-filters" class="usage-filters" aria-label="请求用量筛选">
+          <label for="request-insights-from">开始日期</label>
+          <input id="request-insights-from" type="date" required>
+          <label for="request-insights-to">结束日期</label>
+          <input id="request-insights-to" type="date" required>
+          <label for="request-insights-model">模型</label>
+          <select id="request-insights-model" aria-label="按模型筛选请求">
+            <option value="">全部模型</option>
+          </select>
+          <label for="request-insights-status">状态</label>
+          <select id="request-insights-status" aria-label="按请求状态筛选">
+            <option value="all">全部状态</option>
+            <option value="success">成功</option>
+            <option value="failure">失败</option>
+          </select>
+          <label for="request-insights-keyword">关键词</label>
+          <input id="request-insights-keyword" type="search" placeholder="请求 ID、模型或服务商">
+          <button id="request-insights-apply" class="text-button" type="submit">应用筛选</button>
+          <div class="usage-actions">
+            <a id="request-insights-csv" class="text-button" href="/dashboard/api/usage-insights/export.csv">导出 CSV</a>
+            <a id="request-insights-markdown" class="text-button" href="/dashboard/api/usage-insights/export.md">导出 Markdown</a>
+          </div>
+        </form>
+        <p id="request-insights-message" class="usage-message" role="status" aria-live="polite"></p>
+        <div class="usage-summary" aria-label="请求用量摘要">
+          <div><span>请求次数</span><strong id="request-insights-total">—</strong><small id="request-insights-outcomes">成功 — · 失败 —</small></div>
+          <div><span>成功率</span><strong id="request-insights-success-rate">—</strong><small>按筛选结果计算</small></div>
+          <div><span>平均总延迟</span><strong id="request-insights-average-latency">—</strong><small id="request-insights-latency-range">最小 — · 最大 —</small></div>
+          <div><span>平均首 Token 延迟</span><strong id="request-insights-average-first-token">—</strong><small id="request-insights-first-token-range">最小 — · 最大 —</small></div>
+        </div>
+        <div class="usage-requests-heading">
+          <div><h3>按模型延迟中位数</h3><p class="usage-request-count">仅受日期和模型筛选影响，不受状态和关键词筛选影响；每项仅统计有效测量值</p></div>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table request-insights-model-table">
+            <thead><tr><th>模型</th><th>首 Token 中位数</th><th>有效样本</th><th>总延迟中位数</th><th>有效样本</th></tr></thead>
+            <tbody id="request-insights-model-timings"><tr><td colspan="5" class="table-empty">暂无请求数据。</td></tr></tbody>
+          </table>
+        </div>
+        <div class="usage-requests-heading">
+          <div><h3>失败明细 <span id="request-insights-failure-count" class="usage-request-count"></span></h3><p class="usage-request-count">当前筛选范围内的失败请求</p></div>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table usage-request-table">
+            <thead><tr><th>时间</th><th>请求 ID</th><th>模型</th><th>服务商</th><th>状态码</th><th>总延迟</th><th>首 Token</th><th>后续输出耗时</th></tr></thead>
+            <tbody id="request-insights-failures"><tr><td colspan="8" class="table-empty">暂无失败请求。</td></tr></tbody>
+          </table>
+        </div>
+        <section class="request-health" aria-labelledby="request-health-title">
+          <div class="usage-requests-heading request-health-heading">
+            <div><h3 id="request-health-title">近期上游调用表现</h3><p class="usage-request-count">按 UTC 日期汇总实际上游尝试（非最终请求结果），并按上游服务商和模型统计；模型与服务商筛选作用于单次上游尝试。</p></div>
+          </div>
+          <form id="request-health-filters" class="request-health-filters" aria-label="上游尝试筛选">
+            <label for="request-health-from">开始日期</label>
+            <input id="request-health-from" type="date" required>
+            <label for="request-health-to">结束日期</label>
+            <input id="request-health-to" type="date" required>
+            <label for="request-health-model">上游模型</label>
+            <input id="request-health-model" type="search" placeholder="全部上游模型">
+            <label for="request-health-provider">上游服务商</label>
+            <input id="request-health-provider" type="search" placeholder="全部上游服务商">
+            <button class="text-button" type="submit">应用筛选</button>
+          </form>
+          <p id="request-health-message" class="usage-message" role="status" aria-live="polite"></p>
+          <div class="request-health-summary" aria-label="所选范围内的上游尝试汇总">
+            <div><span>上游尝试次数</span><strong id="request-health-requests">—</strong></div>
+            <div><span>成功</span><strong id="request-health-successes">—</strong></div>
+            <div><span>失败</span><strong id="request-health-failures">—</strong></div>
+            <div><span>成功率</span><strong id="request-health-success-rate">—</strong></div>
+            <div><span>平均延迟</span><strong id="request-health-average-latency">—</strong></div>
+            <div><span>中位延迟</span><strong id="request-health-median-latency">—</strong></div>
+            <div><span>最小延迟</span><strong id="request-health-min-latency">—</strong></div>
+            <div><span>最大延迟</span><strong id="request-health-max-latency">—</strong></div>
+            <div><span>有效延迟样本</span><strong id="request-health-latency-samples">—</strong></div>
+          </div>
+          <div class="usage-table-wrap request-health-table-wrap">
+            <table class="usage-table request-health-table">
+              <thead><tr><th>上游服务商</th><th>上游模型</th><th>尝试次数</th><th>成功</th><th>失败</th><th>成功率</th><th>平均延迟</th><th>中位延迟</th><th>最小延迟</th><th>最大延迟</th><th>有效延迟样本</th><th>关联请求</th></tr></thead>
+              <tbody id="request-health-models"><tr><td colspan="12" class="table-empty">正在加载上游尝试数据…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <div class="requests-table-wrap">
+          <table class="requests-table">
+        <thead><tr><th>时间</th><th>配置</th><th>请求模型</th><th>服务商</th><th>路由模型</th><th>总延迟</th><th>首 Token</th><th>后续输出耗时</th><th>令牌</th><th>估算费用</th><th>备用路由</th><th>状态</th><th></th></tr></thead>
+        <tbody id="requests-body"><tr><td colspan="13" class="table-empty">暂无请求。发送一条消息即可开始。</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="key-usage panel" id="key-usage" aria-label="API 密钥用量">
+        <div class="panel-heading key-usage-heading">
+          <div>
+            <p class="eyebrow">请求统计</p>
+            <h2>API 密钥用量</h2>
+            <p class="key-usage-intro">按 UTC 日期比较各密钥的请求数、令牌和估算费用。费用按当前模型单价回算。界面只显示匿名标识，不显示密钥原文。</p>
+          </div>
+          <div class="usage-actions">
+            <button id="key-usage-export" class="text-button" type="button" disabled>下载此密钥 CSV</button>
+            <button id="key-usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+
+        <div class="key-usage-filters">
+          <label for="key-usage-key">API 密钥</label>
+          <select id="key-usage-key" aria-label="按 API 密钥筛选">
+            <option value="">全部密钥</option>
+          </select>
+          <label for="key-usage-from">开始日期</label>
+          <input id="key-usage-from" type="date">
+          <label for="key-usage-to">结束日期</label>
+          <input id="key-usage-to" type="date">
+          <button id="key-usage-apply" class="text-button" type="button">应用筛选</button>
+          <button id="key-usage-reset" class="text-button" type="button">重置筛选</button>
+        </div>
+        <p id="key-usage-message" class="key-usage-message" role="status" aria-live="polite"></p>
+
+        <div class="key-usage-summary" aria-label="密钥请求统计">
+          <div><span>请求次数</span><strong id="key-usage-request-count">—</strong></div>
+          <div><span>输入令牌</span><strong id="key-usage-input-tokens">—</strong></div>
+          <div><span>输出令牌</span><strong id="key-usage-output-tokens">—</strong></div>
+          <div><span>总令牌</span><strong id="key-usage-total-tokens">—</strong></div>
+          <div class="key-usage-cost"><span>估算费用（USD）</span><strong id="key-usage-cost">—</strong><small id="key-usage-cost-detail" class="usage-unknown"></small></div>
+        </div>
+
+        <section class="key-usage-details" aria-label="各密钥用量对比">
+          <div class="key-usage-details-heading">
+            <h3>各密钥用量对比</h3>
+            <span class="key-usage-detail-count">按所选日期内的请求数降序排列，点击密钥查看明细</span>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table key-usage-table">
+              <thead><tr><th>API 密钥</th><th>请求数</th><th>请求占比</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+              <tbody id="key-usage-comparison"><tr><td colspan="7" class="table-empty">正在加载…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="key-usage-grid">
+          <section class="key-usage-subsection" aria-label="模型分布">
+            <h3>模型分布</h3>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>模型</th><th>服务商</th><th>请求数</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+                <tbody id="key-usage-models"><tr><td colspan="5" class="table-empty">正在加载…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="key-usage-subsection" aria-label="每日用量">
+            <h3>每日用量</h3>
+            <div class="usage-table-wrap">
+              <table class="usage-table key-usage-table">
+                <thead><tr><th>日期（UTC）</th><th>请求数</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+                <tbody id="key-usage-days"><tr><td colspan="6" class="table-empty">正在加载…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section class="key-usage-details" aria-label="密钥请求明细">
+          <div class="key-usage-details-heading">
+            <h3>请求明细</h3>
+            <span id="key-usage-detail-label" class="key-usage-detail-count">选择密钥后显示明细</span>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table key-usage-table">
+              <thead><tr><th>时间（UTC）</th><th>模型</th><th>服务商</th><th>状态码</th><th>输入令牌</th><th>输出令牌</th><th>总令牌</th><th>估算费用（USD）</th></tr></thead>
+              <tbody id="key-usage-request-rows"><tr><td colspan="8" class="table-empty">选择一个密钥查看请求明细。</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="usage-costs panel" id="usage-costs" aria-label="用量账单">
+        <div class="panel-heading usage-heading">
+          <div>
+            <p class="eyebrow">费用统计</p>
+            <h2>用量账单</h2>
+            <p class="usage-intro">按 UTC 日期和模型汇总输入、输出与缓存令牌，并用你填写的单价估算费用。币种：美元（USD）。</p>
+          </div>
+          <div class="usage-actions">
+            <button id="usage-export" class="text-button" type="button">导出汇总 CSV</button>
+            <button id="usage-refresh" class="text-button" type="button">刷新 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+
+        <div class="usage-summary" aria-label="费用概览">
+          <div><span>今天</span><strong id="usage-today-cost">—</strong><small id="usage-today-detail">等待统计</small></div>
+          <div><span>本月</span><strong id="usage-month-cost">—</strong><small id="usage-month-detail">等待统计</small></div>
+          <div><span>所选日期</span><strong id="usage-range-cost">—</strong><small id="usage-range-detail">等待统计</small></div>
+        </div>
+
+        <div class="usage-filters">
+          <label for="usage-from">开始日期</label>
+          <input id="usage-from" type="date">
+          <label for="usage-to">结束日期</label>
+          <input id="usage-to" type="date">
+          <label for="usage-model">模型</label>
+          <select id="usage-model"><option value="">全部模型</option></select>
+          <button id="usage-apply" class="text-button" type="button">筛选</button>
+        </div>
+        <p id="usage-message" class="usage-message" role="status" aria-live="polite"></p>
+        <p id="usage-pricing-basis" class="usage-pricing-basis">费用按当前填写的单价回算；缓存单价留空时按输入单价计。</p>
+
+        <div class="usage-table-wrap">
+          <table class="usage-table">
+            <thead><tr><th>日期</th><th>模型</th><th>输入令牌</th><th>输出令牌</th><th>缓存输入</th><th>请求数</th><th>用量未知</th><th>估算费用（USD）</th></tr></thead>
+            <tbody id="usage-summary-body"><tr><td class="table-empty" colspan="8">正在加载用量账单…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="usage-requests-heading">
+          <div><h3>单次请求明细</h3><p id="usage-request-count" class="usage-request-count">正在加载请求记录…</p></div>
+          <button id="usage-request-export" class="text-button" type="button">导出请求 CSV</button>
+        </div>
+        <div class="usage-table-wrap">
+          <table class="usage-table usage-request-table">
+            <thead><tr><th>时间（UTC）</th><th>模型 / 服务商</th><th>状态</th><th>总延迟</th><th>首 Token</th><th>后续输出耗时</th><th>输入令牌</th><th>输出令牌</th><th>估算费用（USD）</th><th>详情</th></tr></thead>
+            <tbody id="usage-request-body"><tr><td class="table-empty" colspan="10">正在加载请求记录…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="usage-prices">
+          <div class="usage-prices-heading">
+            <div><h3>模型单价</h3><p>每 1,000 个令牌的价格；留空表示未设置。缓存输入单价可选。</p></div>
+          </div>
+          <div class="usage-table-wrap">
+            <table class="usage-table price-table">
+              <thead><tr><th>模型</th><th>输入单价（USD / 1K）</th><th>输出单价（USD / 1K）</th><th>缓存输入单价（USD / 1K）</th><th></th></tr></thead>
+              <tbody id="usage-prices-body"><tr><td class="table-empty" colspan="5">正在加载模型单价…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+<footer class="footer"><span>通过一个兼容 OpenAI API 的接口，调用本地和云端模型。</span><span id="last-updated"> </span></footer>
+    </main>
+  </body>
+</html>
