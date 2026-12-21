@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -318,5 +319,78 @@ func TestModelCompareFullRequestIsForwardedAndRecordsUsage(t *testing.T) {
 		history.Requests[0].Usage == nil || history.Requests[0].Usage.PromptTokens != 3 ||
 		history.Requests[0].Usage.CompletionTokens != 5 || history.Requests[0].Usage.TotalTokens != 8 {
 		t.Fatalf("full comparison history = %+v (HTTP %d)", history.Requests, recordsResponse.StatusCode)
+	}
+}
+
+func TestModelCompareFullRequestForwardsOnlySelectedModelHistory(t *testing.T) {
+	const alphaMessages = `[{"role":"system","content":"alpha system"},{"role":"user","content":[{"type":"text","text":"alpha question"},{"type":"image_url","image_url":{"url":"data:image/png;base64,alpha-image"}}]},{"role":"assistant","content":null,"tool_calls":[{"id":"alpha-call","type":"function","function":{"name":"lookup","arguments":"{\"key\":\"alpha\"}"}}]},{"role":"tool","tool_call_id":"alpha-call","content":"alpha result"}]`
+	const betaMessages = `[{"role":"system","content":"beta system"},{"role":"user","content":"beta question"},{"role":"assistant","content":"beta prior answer"}]`
+	expectedMessages := map[string]string{
+		"upstream-alpha": alphaMessages,
+		"upstream-beta":  betaMessages,
+	}
+	seen := make(map[string]int, len(expectedMessages))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model    string          `json:"model"`
+			Messages json.RawMessage `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode full comparison request: %v", err)
+			return
+		}
+		wantMessages, ok := expectedMessages[request.Model]
+		if !ok {
+			t.Errorf("full comparison request model = %q, want one of %v", request.Model, []string{"upstream-alpha", "upstream-beta"})
+		} else {
+			var got, want any
+			if err := json.Unmarshal(request.Messages, &got); err != nil {
+				t.Errorf("decode forwarded messages for %q: %v", request.Model, err)
+			} else if err := json.Unmarshal([]byte(wantMessages), &want); err != nil {
+				t.Errorf("decode expected messages for %q: %v", request.Model, err)
+			} else if !reflect.DeepEqual(got, want) {
+				t.Errorf("messages for %q = %s, want only its own history %s", request.Model, request.Messages, wantMessages)
+			}
+			seen[request.Model]++
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"model":"actual-upstream-model","choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer upstream.Close()
+
+	config := testConfig(upstream.URL, "")
+	config.Providers[0].Models = []ModelConfig{
+		{Alias: "alpha", Model: "upstream-alpha"},
+		{Alias: "beta", Model: "upstream-beta"},
+	}
+	gateway := New(config)
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+
+	for _, testCase := range []struct {
+		modelID  string
+		messages string
+	}{
+		{modelID: modelCompareID(gateway.modelList[0]), messages: alphaMessages},
+		{modelID: modelCompareID(gateway.modelList[1]), messages: betaMessages},
+	} {
+		body := fmt.Sprintf(`{"model_id":%q,"request":{"model":"client-model","messages":%s,"temperature":0.42}}`, testCase.modelID, testCase.messages)
+		response, err := http.Post(server.URL+"/dashboard/api/model-compare/run", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result modelCompareResult
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			response.Body.Close()
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || result.StatusCode != http.StatusOK || result.Error != "" {
+			t.Fatalf("full comparison result for %q = %+v (HTTP %d)", testCase.modelID, result, response.StatusCode)
+		}
+	}
+
+	if seen["upstream-alpha"] != 1 || seen["upstream-beta"] != 1 {
+		t.Fatalf("upstream requests by model = %v, want one isolated request for each model", seen)
 	}
 }

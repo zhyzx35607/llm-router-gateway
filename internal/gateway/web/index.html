@@ -436,17 +436,35 @@
           </div>
         </form>
 
-        <div class="compare-results-heading">
-          <div>
-            <p class="eyebrow">回答结果</p>
-            <h3>模型回答</h3>
+        <div id="compare-turns" class="compare-turns" role="region" aria-label="对照轮次">
+          <section class="compare-turn" aria-labelledby="compare-first-turn-heading">
+            <div class="compare-results-heading">
+              <div>
+                <p class="eyebrow">第 1 轮</p>
+                <h3 id="compare-first-turn-heading">模型回答</h3>
+              </div>
+              <span id="compare-results-summary" class="compare-status" aria-live="polite">提交问题后，回答会显示在这里。</span>
+            </div>
+            <pre id="compare-snapshot" class="compare-snapshot" hidden></pre>
+            <div id="compare-results" class="compare-results compare-turn-results" aria-live="polite">
+              <div class="compare-empty">选择模型并提交问题，即可并排查看回答。</div>
+            </div>
+          </section>
+        </div>
+
+        <form id="compare-followup-form" class="compare-followup-form" aria-labelledby="compare-followup-heading">
+          <div class="compare-followup-heading">
+            <p class="eyebrow">继续对照</p>
+            <h3 id="compare-followup-heading">继续追问</h3>
+            <p>针对已有回答补充问题，继续查看所选模型的回答。</p>
           </div>
-          <span id="compare-results-summary" class="compare-status" aria-live="polite">提交问题后，回答会显示在这里。</span>
-        </div>
-        <pre id="compare-snapshot" class="compare-snapshot" hidden></pre>
-        <div id="compare-results" class="compare-results" aria-live="polite">
-          <div class="compare-empty">选择模型并提交问题，即可并排查看回答。</div>
-        </div>
+          <label class="field-label" for="compare-followup-prompt">后续问题</label>
+          <textarea id="compare-followup-prompt" name="prompt" rows="3" placeholder="输入要继续追问的问题…" disabled></textarea>
+          <div class="compare-followup-actions">
+            <p id="compare-followup-status" class="compare-status" role="status" aria-live="polite">完成首轮对照后可继续追问。</p>
+            <button id="compare-followup-run" class="send-button" type="submit" disabled><span>发送追问</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
       </section>
 
       <section class="provider-latency panel" id="provider-latency" aria-labelledby="provider-latency-heading" lang="zh-CN">

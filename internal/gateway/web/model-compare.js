@@ -4,6 +4,11 @@ const compareModelStatus = document.querySelector('#compare-model-status');
 const compareForm = document.querySelector('#model-compare-form');
 const comparePrompt = document.querySelector('#compare-prompt');
 const compareSystemPrompt = document.querySelector('#compare-system-prompt');
+const compareFollowupForm = document.querySelector('#compare-followup-form');
+const compareFollowupPrompt = document.querySelector('#compare-followup-prompt');
+const compareFollowupRunButton = document.querySelector('#compare-followup-run');
+const compareFollowupStatus = document.querySelector('#compare-followup-status');
+const compareTurns = document.querySelector('#compare-turns');
 const compareRunButton = document.querySelector('#compare-run');
 const compareRunStatus = document.querySelector('#compare-run-status');
 const compareResults = document.querySelector('#compare-results');
@@ -50,6 +55,15 @@ function updateCompareControls() {
   compareRunButton.disabled = comparisonRunning || selected !== 2 || !hasPrompt;
   comparePrompt.disabled = comparisonRunning;
   compareSystemPrompt.disabled = comparisonRunning;
+  if (compareFollowupPrompt && compareFollowupRunButton) {
+    const canFollowup = Boolean(lastComparison);
+    compareFollowupPrompt.disabled = comparisonRunning || !canFollowup;
+    compareFollowupRunButton.disabled = comparisonRunning || !canFollowup || !compareFollowupPrompt.value.trim();
+    if (compareFollowupStatus && !comparisonRunning) {
+      compareFollowupStatus.textContent = canFollowup ? '追问会分别发送给这两个模型。' : '完成一轮对照后可以继续追问。';
+      compareFollowupStatus.classList.remove('error');
+    }
+  }
   compareRunButton.querySelector('span:first-child').textContent = comparisonRunning ? '正在对照…' : '开始对照';
   if (!comparisonRunning && compareModels.length) {
     compareRunStatus.textContent = selected < 2
@@ -71,6 +85,7 @@ function invalidateComparison() {
   if (!lastComparison) return;
   lastComparison = null;
   compareResults.replaceChildren();
+  clearPreviousComparisonTurns();
   compareResultsSummary.textContent = '请求或模型已更改，请重新执行对照。';
   compareSnapshot.hidden = true;
   compareSnapshot.textContent = '';
@@ -294,6 +309,65 @@ function updateComparisonSummary(comparison) {
   compareResultsSummary.textContent = summary.length ? `${summary.join('，')}。` : '暂无模型结果。';
 }
 
+function comparisonTurns(comparison) {
+  if (Array.isArray(comparison.turns) && comparison.turns.length) return comparison.turns;
+  return [{ prompt: comparison.prompt || '', results: comparison.results || [] }];
+}
+
+function comparisonLatestResults(comparison) {
+  const turns = comparisonTurns(comparison);
+  return Array.isArray(comparison.results) ? comparison.results : (turns[turns.length - 1]?.results || []);
+}
+
+function clearPreviousComparisonTurns() {
+  compareTurns?.querySelectorAll('.compare-turn-history').forEach((turn) => turn.remove());
+}
+
+function modelForCompareResult(result) {
+  return compareModels.find((candidate) => candidate.id === result.model_id) || {
+    id: result.model_id || result.alias || 'unknown',
+    name: result.name || result.model_id,
+    provider: result.provider,
+    alias: result.alias,
+    upstream_model: result.upstream_model,
+  };
+}
+
+function renderPreviousComparisonTurns(comparison) {
+  if (!compareTurns) return;
+  clearPreviousComparisonTurns();
+  const turns = comparisonTurns(comparison);
+  const currentTurn = compareResults.closest('.compare-turn');
+  const currentHeading = currentTurn?.querySelector('.compare-results-heading .eyebrow');
+  if (currentHeading) currentHeading.textContent = `第 ${turns.length} 轮`;
+  turns.slice(0, -1).forEach((turn, index) => {
+    const section = document.createElement('section');
+    section.className = 'compare-turn compare-turn-history';
+    const heading = document.createElement('div');
+    heading.className = 'compare-results-heading';
+    const headingCopy = document.createElement('div');
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'eyebrow';
+    eyebrow.textContent = `第 ${index + 1} 轮`;
+    const title = document.createElement('h3');
+    title.textContent = '模型回答';
+    headingCopy.append(eyebrow, title);
+    heading.append(headingCopy);
+    const prompt = document.createElement('pre');
+    prompt.className = 'compare-snapshot compare-turn-prompt';
+    prompt.textContent = turn.prompt || '';
+    const results = document.createElement('div');
+    results.className = 'compare-results compare-turn-results';
+    section.append(heading, prompt, results);
+    compareTurns.insertBefore(section, currentTurn);
+    (turn.results || []).forEach((result) => {
+      const model = modelForCompareResult(result);
+      const card = makeResultCard(model, results);
+      setCompareCardResult(card, model, result, null);
+    });
+  });
+}
+
 function updateLiveComparisonResult(result) {
   if (!lastComparison) return;
   const index = lastComparison.results.findIndex((candidate) => candidate.model_id === result.model_id);
@@ -302,7 +376,7 @@ function updateLiveComparisonResult(result) {
   updateComparisonSummary(lastComparison);
 }
 
-function makeResultCard(model) {
+function makeResultCard(model, container = compareResults) {
   const card = document.createElement('article');
   card.className = 'compare-result-card is-pending';
   card.dataset.modelId = model.id;
@@ -355,7 +429,7 @@ function makeResultCard(model) {
   actions.append(copy);
 
   card.append(heading, meta, error, response, actions);
-  compareResults.append(card);
+  container.append(card);
   return card;
 }
 
@@ -461,7 +535,7 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   };
 }
 
-async function requestCompareModel(model, prompt, systemPrompt, card) {
+async function requestCompareModel(model, requestPayload, card) {
   const startedAt = performance.now();
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), compareRequestTimeoutMS);
@@ -473,7 +547,7 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
     const response = await fetch('/dashboard/api/model-compare/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ model_id: model.id, prompt, system_prompt: systemPrompt }),
+      body: JSON.stringify({ model_id: model.id, ...requestPayload }),
       signal: controller.signal,
     });
     const raw = await response.text();
@@ -510,6 +584,32 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
   }
 }
 
+function buildFollowupRequest(comparison, model, prompt) {
+  const messages = [];
+  if (comparison.systemPrompt) messages.push({ role: 'system', content: comparison.systemPrompt });
+  messages.push({ role: 'user', content: comparison.prompt });
+  const turns = comparisonTurns(comparison);
+  const initialResult = (turns[0]?.results || []).find((candidate) => candidate.model_id === model.id);
+  if (initialResult && compareResultStatus(initialResult) === 'completed' && !initialResult.error) {
+    messages.push({ role: 'assistant', content: typeof initialResult.response === 'string' ? initialResult.response : '' });
+  }
+  turns.slice(1).forEach((turn) => {
+    const result = (turn.results || []).find((candidate) => candidate.model_id === model.id);
+    if (!result || compareResultStatus(result) !== 'completed' || result.error) return;
+    messages.push({ role: 'user', content: turn.prompt || '' });
+    messages.push({ role: 'assistant', content: typeof result.response === 'string' ? result.response : '' });
+  });
+  messages.push({ role: 'user', content: prompt });
+  return {
+    request: {
+      model: model.upstream_model || model.alias || model.id,
+      messages,
+      stream: true,
+      stream_options: { include_usage: true },
+    },
+  };
+}
+
 function markdownFence(value) {
   const fences = String(value || '').match(/`+/g) || [];
   const longest = fences.reduce((maximum, fence) => Math.max(maximum, fence.length), 0);
@@ -517,23 +617,16 @@ function markdownFence(value) {
 }
 
 function markdownContent(comparison) {
-  const lines = [
-    '# 模型对照结果',
-    '',
-    `- 导出时间：${comparison.createdAt}`,
-    '',
-    '## 问题',
-    '',
-    markdownFence(comparison.prompt),
-    comparison.prompt,
-    markdownFence(comparison.prompt),
-    '',
-  ];
+  const turns = comparisonTurns(comparison);
+  const lines = ['# 模型对照结果', '', `- 导出时间：${comparison.createdAt}`, ''];
+  if (turns.length === 1) {
+    lines.push('## 问题', '', markdownFence(comparison.prompt), comparison.prompt, markdownFence(comparison.prompt), '');
+  }
   if (comparison.systemPrompt) {
     const fence = markdownFence(comparison.systemPrompt);
     lines.push('## 系统提示', '', fence, comparison.systemPrompt, fence, '');
   }
-  for (const result of comparison.results) {
+  const appendResult = (result, heading = '##') => {
     const details = [result.provider, result.alias || result.model_id, result.upstream_model].filter(Boolean).join(' · ');
     const usage = result.usage;
     const usageSummary = usage && ['prompt_tokens', 'completion_tokens', 'total_tokens'].some((key) => usage[key] !== undefined && usage[key] !== null)
@@ -542,18 +635,25 @@ function markdownContent(comparison) {
     const costSummary = formatReportedCost(result.estimated_cost_usd) || '未估算';
     const costBasis = result.cost_basis || '按已配置的输入、输出令牌单价估算';
     const status = compareResultStatus(result);
-    lines.push(`## ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 状态：${compareStatusLabel(status)}`, `- 首段响应：${result.first_response_ms ?? '—'} 毫秒`, `- 总耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}${result.estimated_cost_usd == null ? '' : `（${costBasis}）`}`);
+    lines.push(`${heading} ${result.name || result.model_id}`, '', `- 模型：${details || result.model_id}`, `- 状态：${compareStatusLabel(status)}`, `- 首段响应：${result.first_response_ms ?? '—'} 毫秒`, `- 总耗时：${result.latency_ms ?? '—'} 毫秒`, `- 用量：${usageSummary}`, `- 估算费用：${costSummary}${result.estimated_cost_usd == null ? '' : `（${costBasis}）`}`);
     if (status === 'failed') {
       const error = result.error || '调用失败，未返回错误详情。';
       lines.push('', '错误信息：', '', markdownFence(error), error, markdownFence(error), '');
-      continue;
+      return;
     }
     if (status === 'pending' || status === 'running') {
       lines.push('', status === 'pending' ? '尚未开始请求。' : '模型仍在生成回答。', '');
-      continue;
+      return;
     }
     lines.push('', '回答：', '', markdownFence(result.response), result.response || '（空回答）', markdownFence(result.response), '');
-  }
+  };
+  turns.forEach((turn, index) => {
+    if (turns.length > 1) {
+      const fence = markdownFence(turn.prompt);
+      lines.push(`## 第 ${index + 1} 轮`, '', '### 问题', '', fence, turn.prompt || '', fence, '');
+    }
+    (turn.results || []).forEach((result) => appendResult(result, turns.length > 1 ? '###' : '##'));
+  });
   return lines.join('\n');
 }
 
@@ -618,37 +718,38 @@ function saveCompareCSV() {
 
 function displayComparison(comparison) {
   lastComparison = comparison;
+  const turns = comparisonTurns(comparison);
+  const latestResults = comparisonLatestResults(comparison);
+  comparison.results = latestResults;
+  if (!Array.isArray(comparison.turns)) comparison.turns = turns;
   comparePrompt.value = comparison.prompt || '';
   compareSystemPrompt.value = comparison.systemPrompt || '';
-  const selectedIDs = new Set((comparison.results || []).map((result) => result.model_id).filter(Boolean));
+  const selectedIDs = new Set(latestResults.map((result) => result.model_id).filter(Boolean));
   compareModelList.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
     checkbox.checked = selectedIDs.has(checkbox.value);
   });
   compareResults.replaceChildren();
-  (comparison.results || []).forEach((result) => {
-    const model = compareModels.find((candidate) => candidate.id === result.model_id) || {
-      id: result.model_id || result.alias || 'unknown',
-      name: result.name || result.model_id,
-      provider: result.provider,
-      alias: result.alias,
-      upstream_model: result.upstream_model,
-    };
+  latestResults.forEach((result) => {
+    const model = modelForCompareResult(result);
     const card = makeResultCard(model);
     setCompareCardResult(card, model, result, null);
   });
-  const snapshotLines = [`本次问题：\n${comparison.prompt || ''}`];
+  renderPreviousComparisonTurns(comparison);
+  const currentTurn = turns[turns.length - 1] || { prompt: comparison.prompt || '' };
+  const snapshotLines = [`${turns.length > 1 ? '初始问题' : '本次问题'}：\n${comparison.prompt || ''}`];
   if (comparison.systemPrompt) snapshotLines.push(`系统提示：\n${comparison.systemPrompt}`);
-  snapshotLines.push(`所选模型：\n${(comparison.results || []).map((result) => `${result.provider || '服务商未知'} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
+  if (turns.length > 1) snapshotLines.push(`本轮追问：\n${currentTurn.prompt || ''}`);
+  snapshotLines.push(`所选模型：\n${latestResults.map((result) => `${result.provider || '服务商未知'} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
   compareSnapshot.textContent = snapshotLines.join('\n\n');
   compareSnapshot.hidden = false;
-  compareExportButton.disabled = !(comparison.results || []).length;
-  compareExportCSVButton.disabled = !(comparison.results || []).length;
+  compareExportButton.disabled = !latestResults.length;
+  compareExportCSVButton.disabled = !latestResults.length;
   updateComparisonSummary(comparison);
   updateCompareControls();
   compareRunStatus.textContent = '已打开本地对比记录。';
 }
 
-async function runComparison(selected, prompt, systemPrompt) {
+async function runComparison(selected, prompt, systemPrompt, isFollowup = false) {
   if (comparisonRunning) return;
   if (selected.length !== 2) {
     const message = '请先在模型对照区选择两个模型，再发起对照。';
@@ -660,16 +761,13 @@ async function runComparison(selected, prompt, systemPrompt) {
   comparisonRunning = true;
   compareSnapshot.hidden = true;
   compareSnapshot.textContent = '';
-  compareRunStatus.textContent = `正在同时请求 ${selected.length} 个模型…`;
+  compareRunStatus.textContent = isFollowup
+    ? `正在同时向 ${selected.length} 个模型发送追问…`
+    : `正在同时请求 ${selected.length} 个模型…`;
   compareRunStatus.classList.remove('error');
   compareResultsSummary.textContent = '回答会在各自完成后显示。';
   compareResults.replaceChildren();
-  const cards = selected.map((model) => [model, makeResultCard(model)]);
-  lastComparison = {
-    prompt,
-    systemPrompt,
-    createdAt: new Date().toLocaleString('zh-CN'),
-    results: selected.map((model) => ({
+  const resultsForTurn = selected.map((model) => ({
       model_id: model.id,
       name: model.name || model.id,
       provider: model.provider,
@@ -683,19 +781,42 @@ async function runComparison(selected, prompt, systemPrompt) {
       estimated_cost_usd: null,
       cost_basis: '',
       status: 'pending',
-    })),
-  };
-  compareSnapshot.textContent = `本次问题：\n${prompt}${systemPrompt ? `\n\n系统提示：\n${systemPrompt}` : ''}\n\n所选模型：\n${selected.map((model) => `${model.provider || '服务商未知'} · ${model.alias || model.id}（${model.upstream_model || '上游名称未知'}）`).join('、')}`;
+  }));
+  if (isFollowup && lastComparison) {
+    lastComparison.turns = comparisonTurns(lastComparison);
+    lastComparison.turns.push({ prompt, results: resultsForTurn });
+    lastComparison.results = resultsForTurn;
+  } else {
+    lastComparison = {
+      prompt,
+      systemPrompt,
+      createdAt: new Date().toLocaleString('zh-CN'),
+      turns: [{ prompt, results: resultsForTurn }],
+      results: resultsForTurn,
+    };
+  }
+  const cards = selected.map((model) => [model, makeResultCard(model)]);
+  renderPreviousComparisonTurns(lastComparison);
+  const latestTurnNumber = lastComparison.turns.length;
+  compareSnapshot.textContent = `${latestTurnNumber > 1 ? '初始问题' : '本次问题'}：\n${lastComparison.prompt}${lastComparison.systemPrompt ? `\n\n系统提示：\n${lastComparison.systemPrompt}` : ''}${latestTurnNumber > 1 ? `\n\n本轮追问：\n${prompt}` : ''}\n\n所选模型：\n${selected.map((model) => `${model.provider || '服务商未知'} · ${model.alias || model.id}（${model.upstream_model || '上游名称未知'}）`).join('、')}`;
   compareSnapshot.hidden = false;
   compareExportButton.disabled = false;
   compareExportCSVButton.disabled = false;
   updateComparisonSummary(lastComparison);
   updateCompareControls();
 
-  const results = await Promise.all(cards.map(([model, card]) => requestCompareModel(model, prompt, systemPrompt, card)));
+  const results = await Promise.all(cards.map(([model, card]) => requestCompareModel(
+    model,
+    isFollowup ? buildFollowupRequest(lastComparison, model, prompt) : { prompt, system_prompt: systemPrompt },
+    card,
+  )));
   const failures = results.filter((result) => result.error).length;
-  compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
+  compareRunStatus.textContent = failures
+    ? (isFollowup ? '追问已完成，部分模型调用失败。' : '对照已完成，部分模型调用失败。')
+    : (isFollowup ? '两个模型均已完成追问。' : '所有模型均已完成回答。');
   comparisonRunning = false;
+  renderPreviousComparisonTurns(lastComparison);
+  compareSnapshot.hidden = false;
   updateCompareControls();
   saveComparisonHistory(lastComparison);
 }
@@ -704,6 +825,22 @@ compareForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (comparisonRunning) return;
   showCompareConfirmation(comparePrompt.value, compareSystemPrompt.value, 'compare-form');
+});
+
+compareFollowupForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (comparisonRunning || !lastComparison) return;
+  const prompt = compareFollowupPrompt.value.trim();
+  if (!prompt) return;
+  const selected = comparisonLatestResults(lastComparison).map(modelForCompareResult);
+  if (selected.length !== 2) {
+    compareFollowupStatus.textContent = '当前记录未包含两个模型结果，无法继续追问。';
+    compareFollowupStatus.classList.add('error');
+    return;
+  }
+  await runComparison(selected, prompt, lastComparison.systemPrompt || '', true);
+  compareFollowupPrompt.value = '';
+  updateCompareControls();
 });
 
 compareConfirmationCancel.addEventListener('click', () => compareConfirmation.close());
@@ -745,6 +882,7 @@ window.addEventListener('model-compare:playground', (event) => {
 
 comparePrompt.addEventListener('input', handleCompareEdit);
 compareSystemPrompt.addEventListener('input', handleCompareEdit);
+compareFollowupPrompt?.addEventListener('input', updateCompareControls);
 compareHistorySelect.addEventListener('change', updateCompareHistoryControls);
 compareHistoryOpenButton.addEventListener('click', () => {
   const comparison = comparisonHistory.find((record) => record.id === compareHistorySelect.value);
