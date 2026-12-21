@@ -30,21 +30,27 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 “真实聊天试聊”会发送聊天请求并消耗令牌。如果使用连接真实模型服务的配置，服务商可能会据此收费；演示页不需要填写服务商 API 密钥。
 
-上游返回 HTTP 拒绝时，页面会保留本轮问题并显示错误；流中断时会保留问题和已收到的部分回答，并标记本轮未完成。手动重试会使用当前选中的模型和原问题发起一条新请求，不会续传或恢复上一次请求；连接真实模型服务时，重试也可能消耗令牌并产生费用。
+上游返回 HTTP 错误或流式响应中断时，页面会显示错误；流中断时会保留本轮问题和已收到的部分回答，并标记回答未完成。失败后可点击“重新发送”，按表单中当前选择的模型和消息发起一条新的完整流式请求；它不会续传上一次请求，且会清除之前的部分回答。连接真实模型服务时，每次重新发送都可能消耗令牌并产生费用。
 
-单独验证控制台手动重试：
-
-```sh
-bash scripts/smoke_console_chat_retry.sh
-```
-
-要自动验证控制台试聊的流式回答、上游错误反馈和手动重试，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
+要自动验证控制台试聊的流式回答、上游错误反馈、流中断和手动重新发送，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
 
 ```sh
 bash scripts/smoke_console_chat.sh
 ```
 
 脚本会使用临时端口启动网关和本地测试服务，不依赖上面手动启动的进程，也不会访问真实服务商或产生真实模型费用。
+
+#### 流式失败后重试恢复冒烟
+
+可单独运行 CI 使用的恢复冒烟，验证控制台遇到首次上游 HTTP 503 后显示错误和实际路由详情，点击“重新发送”后逐段显示回答并正常结束。需要 Go 1.22 或更新版本、Python 3、当前 Python 环境中的 Playwright，以及该环境可启动的 Chromium；脚本自行构建网关并启动本地协议夹具，不需要预先启动服务或真实 API 密钥。在仓库根目录运行：
+
+```sh
+python3 -B scripts/smoke_router_streaming_ci_recovery.py
+```
+
+成功时终端会报告 `passed` 和产物目录；默认目录位于系统临时目录。可通过 `ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR` 指定产物目录，但该目录必须位于 `$TMPDIR`（未设置时为系统临时目录）之下。产物包括 `validation.json`（状态与逐项检查）、`browser-events.json`、`upstream-requests.json`、`gateway.log`、`exit-code.txt` 和 `upstream-error.png`、`recovery-partial.png`、`recovery-completed.png` 截图；失败时另有 `failure.log`，浏览器启动后还会保存 `final-page.png`。
+
+夹具固定按首次请求返回 503、重新发送后的请求返回本地 SSE 流，不覆盖其他上游错误、真实提供方行为或模型回答质量，因此这只是协议与页面恢复链路冒烟，不是模型质量或真实服务商验收。失败时先看终端输出和产物目录中的 `failure.log`，再结合 `validation.json`、`gateway.log`、浏览器及上游请求记录定位失败阶段；若提示缺少 Playwright，请在当前 Python 环境准备该包，若 Chromium 不可用，再在同一环境运行 `python3 -m playwright install chromium`。CI 下载的 `run.log` 和其他验收产物只对应其所属的那次工作流运行，不代表之后源码的结果；检查当前代码时请重新运行上述命令。
 
 ### 无密钥双模型演示
 
