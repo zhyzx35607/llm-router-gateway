@@ -78,6 +78,8 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 该操作按所选模型分别建立独立的 `POST /v1/chat/completions` 请求。选择 `budget` 和 `rapid` 时，网关会向 9011 和 9012 各发起一次请求，共两次；请求并行执行，结果和上游用量分别显示。两个端点只返回本地示例回答，演示请求留在本机，不连接外部服务商。页面会按 `examples/demo.yaml` 中的单价计算费用估算。
 
+真实 Chromium 浏览器验收、实际请求模型与上游模型映射、回答归属、耗时以及单侧 HTTP 429/504 错误的脱敏截图和 JSON 摘要见[`双模型本地浏览器验收证据`](docs/acceptance-artifacts/two-model-playground/README.md)。可直接运行 `python3 scripts/smoke_two_model_playground.py` 重现这三条路径；该脚本会自行启动两个本地 OpenAI 兼容上游和临时网关，不需要 API 密钥。
+
 `examples/demo.yaml` 为 `budget` 配置输入 `$0.00015 / 1K tokens`、输出 `$0.0006 / 1K tokens`，为 `rapid` 配置输入 `$0.001 / 1K tokens`、输出 `$0.002 / 1K tokens`。费用按输入和输出令牌分别计算后相加：
 
 ```text

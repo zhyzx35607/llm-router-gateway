@@ -1,0 +1,221 @@
+{
+  "validation": "passed",
+  "check_count": 86,
+  "checks_failed": 0,
+  "execution": {
+    "real_browser": true,
+    "browser": "Chromium via Playwright",
+    "entrypoint": "#playground",
+    "local_openai_compatible_upstreams": true,
+    "shared_prompt": "请原样回答：本地双模型冒烟测试成功。",
+    "browser_model_selection": [
+      "playground-smoke-a/smoke-a",
+      "playground-smoke-b/smoke-b"
+    ],
+    "upstreams": [
+      {
+        "provider": "playground-smoke-a",
+        "endpoint": "/v1/chat/completions",
+        "configured_model": "smoke-a-upstream",
+        "answer": "本地模型 A 的固定回答。",
+        "authorization_present": true,
+        "authentication_matches": true
+      },
+      {
+        "provider": "playground-smoke-b",
+        "endpoint": "/v1/chat/completions",
+        "configured_model": "smoke-b-upstream",
+        "answer": "本地模型 B 的固定回答。",
+        "authorization_present": true,
+        "authentication_matches": true
+      }
+    ]
+  },
+  "observed_request_model_note": "浏览器捕获的两个比较请求均为 request.model=smoke-a；第二个请求的 model_id 仍是 playground-smoke-b/smoke-b，并实际到达 playground-smoke-b，上游实际收到 smoke-b-upstream。",
+  "scenarios": [
+    {
+      "name": "success",
+      "result": "passed",
+      "browser_calls": [
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-a/smoke-a",
+          "request_model": "smoke-a",
+          "stream": false
+        },
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-b/smoke-b",
+          "request_model": "smoke-a",
+          "stream": false
+        }
+      ],
+      "upstream_requests": [
+        {
+          "provider": "playground-smoke-a",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-a-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        },
+        {
+          "provider": "playground-smoke-b",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-b-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        }
+      ],
+      "results": [
+        {
+          "model_id": "playground-smoke-a/smoke-a",
+          "http_status": 200,
+          "upstream_status_code": 200,
+          "actual_model": "smoke-a-upstream-actual",
+          "latency_ms": 188,
+          "response": "本地模型 A 的固定回答。"
+        },
+        {
+          "model_id": "playground-smoke-b/smoke-b",
+          "http_status": 200,
+          "upstream_status_code": 200,
+          "actual_model": "smoke-b-upstream-actual",
+          "latency_ms": 2206,
+          "response": "本地模型 B 的固定回答。"
+        }
+      ],
+      "answer_attribution": {
+        "playground-smoke-a/smoke-a": "本地模型 A 的固定回答。",
+        "playground-smoke-b/smoke-b": "本地模型 B 的固定回答。"
+      }
+    },
+    {
+      "name": "rate_limit",
+      "result": "passed",
+      "browser_calls": [
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-a/smoke-a",
+          "request_model": "smoke-a",
+          "stream": false
+        },
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-b/smoke-b",
+          "request_model": "smoke-a",
+          "stream": false
+        }
+      ],
+      "upstream_requests": [
+        {
+          "provider": "playground-smoke-a",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-a-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        },
+        {
+          "provider": "playground-smoke-b",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-b-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        }
+      ],
+      "results": [
+        {
+          "model_id": "playground-smoke-a/smoke-a",
+          "http_status": 200,
+          "upstream_status_code": 200,
+          "actual_model": "smoke-a-upstream-actual",
+          "latency_ms": 375,
+          "response": "本地模型 A 的固定回答。"
+        },
+        {
+          "model_id": "playground-smoke-b/smoke-b",
+          "http_status": 200,
+          "upstream_status_code": 429,
+          "actual_model": "smoke-b-upstream",
+          "latency_ms": 1836,
+          "response": "",
+          "error": "服务商限流（HTTP 429）：上游请求过于频繁，请稍后重试（HTTP 429）"
+        }
+      ],
+      "answer_attribution": {
+        "playground-smoke-a/smoke-a": "本地模型 A 的固定回答。",
+        "playground-smoke-b/smoke-b": "未返回回答；单侧错误卡片保留 HTTP 429。"
+      }
+    },
+    {
+      "name": "timeout",
+      "result": "passed",
+      "browser_calls": [
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-a/smoke-a",
+          "request_model": "smoke-a",
+          "stream": false
+        },
+        {
+          "path": "/dashboard/api/model-compare/run",
+          "method": "POST",
+          "model_id": "playground-smoke-b/smoke-b",
+          "request_model": "smoke-a",
+          "stream": false
+        }
+      ],
+      "upstream_requests": [
+        {
+          "provider": "playground-smoke-a",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-a-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        },
+        {
+          "provider": "playground-smoke-b",
+          "path": "/v1/chat/completions",
+          "request_model": "smoke-b-upstream",
+          "authorization_present": true,
+          "authentication_matches": true
+        }
+      ],
+      "results": [
+        {
+          "model_id": "playground-smoke-a/smoke-a",
+          "http_status": 200,
+          "upstream_status_code": 200,
+          "actual_model": "smoke-a-upstream-actual",
+          "latency_ms": 199,
+          "response": "本地模型 A 的固定回答。"
+        },
+        {
+          "model_id": "playground-smoke-b/smoke-b",
+          "http_status": 200,
+          "upstream_status_code": 504,
+          "actual_model": "smoke-b-upstream",
+          "latency_ms": 10076,
+          "response": "",
+          "error": "请求超时（HTTP 504）：上游请求超时，请稍后重试"
+        }
+      ],
+      "answer_attribution": {
+        "playground-smoke-a/smoke-a": "本地模型 A 的固定回答。",
+        "playground-smoke-b/smoke-b": "未返回回答；单侧错误卡片保留 HTTP 504。"
+      }
+    }
+  ],
+  "screenshots": [
+    "success-waiting.png",
+    "success-result.png",
+    "rate-limit-waiting.png",
+    "rate-limit-result.png",
+    "timeout-waiting.png",
+    "timeout-result.png"
+  ]
+}
