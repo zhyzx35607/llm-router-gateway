@@ -485,6 +485,21 @@ def run():
         ] and table_rows == displayed_csv_rows, {"headers": headers, "rows": table_rows})
         page.locator("#requests").screenshot(path=str(artifacts / "filtered-requests.png"))
         check("only the nonempty filtered CSV was downloaded", len(browser_downloads) == 1, browser_downloads)
+
+        date_from_input.fill(date_from)
+        date_to_input.fill(date_to)
+        model_select.select_option("")
+        status_select.select_option("all")
+        keyword_input.fill("")
+        cleared_insights = apply_filters("clearing model, status, and keyword filters restores all four requests",
+                                        list(ALL_MODEL_ALIASES))
+        cleared_query = parse_qs(urlsplit(page.url).query)
+        check("cleared filters leave only the selected date range in the URL", cleared_query == {
+            "from": [date_from], "to": [date_to],
+        }, {"query": cleared_query, "request_ids": sorted(
+            record["id"] for record in cleared_insights["requests"]
+        )})
+        page.locator("#requests").screenshot(path=str(artifacts / "cleared-filters.png"))
         check("browser reported no console or page errors", not browser_errors, browser_errors)
         check("browser received no unexpected HTTP 5xx responses", not unexpected_responses, unexpected_responses)
         validation["csv_rows"] = rows
