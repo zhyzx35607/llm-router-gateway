@@ -85,6 +85,7 @@ jobs:
             source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
           fi
           python3 -B scripts/smoke_router_request_history.py
+          python3 -B scripts/smoke_router_provider_latency.py
       - name: 核验控制台试聊三条路径
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
