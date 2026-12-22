@@ -10,7 +10,100 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zhyzx35607/llm-router-gateway/gateway/usage_costs"
 )
+
+func TestRequestDetailWithoutReplaySnapshot(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		replayRequest json.RawMessage
+		usageOnly     bool
+	}{
+		{name: "recent nil snapshot"},
+		{name: "recent empty snapshot", replayRequest: json.RawMessage{}},
+		{name: "usage store record", usageOnly: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			gateway := New(Config{})
+			record := RequestRecord{
+				ID: "without-snapshot", CreatedAt: "2026-12-22T12:00:00Z", Model: "local",
+				ReplayRequest: testCase.replayRequest,
+			}
+			if testCase.usageOnly {
+				if err := gateway.usageCosts.Append(usage_costs.Record{
+					ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				gateway.recent = []RequestRecord{record}
+			}
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/requests/"+record.ID, nil))
+			if response.Code != http.StatusOK {
+				t.Fatalf("request detail status = %d: %s", response.Code, response.Body)
+			}
+			var detail struct {
+				Request               RequestRecord   `json:"request"`
+				ReplayRequest         json.RawMessage `json:"replay_request"`
+				ReplayRequestCurlJSON string          `json:"replay_request_curl_json"`
+			}
+			if err := json.NewDecoder(response.Body).Decode(&detail); err != nil {
+				t.Fatal(err)
+			}
+			if detail.Request.ID != record.ID || string(detail.ReplayRequest) != "null" || detail.ReplayRequestCurlJSON != "" {
+				t.Fatalf("request detail without replay snapshot = %+v", detail)
+			}
+		})
+	}
+}
+
+func TestRequestDetailCurlSnapshotSanitizesCredentialsAndPreservesNumbers(t *testing.T) {
+	snapshot := json.RawMessage(`{"model":"local","router_provider":"alternate","seed":9007199254740993,"messages":[{"role":"user","content":"Keep this prompt."}],"metadata":{"sequence":9007199254740995,"api_key":"nested-api-secret","headers":{"Authorization":"Bearer header-secret","X-Trace":"keep-trace","X-Custom-Token":"custom-header-secret"},"items":[{"client_secret":"array-secret","count":9007199254740997}]},"endpoint":"https://user:password@example.test/path?api_key=query-secret&keep=value"}`)
+	gateway := New(Config{})
+	gateway.recent = []RequestRecord{{ID: "sanitized-export", Model: "local", ReplayRequest: snapshot}}
+	response := httptest.NewRecorder()
+	gateway.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/requests/sanitized-export", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("request detail status = %d: %s", response.Code, response.Body)
+	}
+	var detail struct {
+		ReplayRequest         json.RawMessage `json:"replay_request"`
+		ReplayRequestCurlJSON string          `json:"replay_request_curl_json"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if string(detail.ReplayRequest) != string(snapshot) || string(gateway.recent[0].ReplayRequest) != string(snapshot) {
+		t.Fatal("export changed the compatible replay request snapshot")
+	}
+	var exported struct {
+		Model    string      `json:"model"`
+		Seed     json.Number `json:"seed"`
+		Metadata struct {
+			Sequence json.Number       `json:"sequence"`
+			Headers  map[string]string `json:"headers"`
+			Items    []struct {
+				Count json.Number `json:"count"`
+			} `json:"items"`
+		} `json:"metadata"`
+		Endpoint string `json:"endpoint"`
+	}
+	if err := json.Unmarshal([]byte(detail.ReplayRequestCurlJSON), &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported.Model != "local" || exported.Seed.String() != "9007199254740993" || exported.Metadata.Sequence.String() != "9007199254740995" || len(exported.Metadata.Items) != 1 || exported.Metadata.Items[0].Count.String() != "9007199254740997" || exported.Metadata.Headers["X-Trace"] != "keep-trace" || exported.Endpoint != "https://example.test/path?keep=value" || !strings.Contains(detail.ReplayRequestCurlJSON, "Keep this prompt.") {
+		t.Fatalf("curl snapshot lost safe inputs or numeric precision: %s", detail.ReplayRequestCurlJSON)
+	}
+	for _, forbidden := range []string{
+		`"router_provider"`, "nested-api-secret", "header-secret", "custom-header-secret", "array-secret", "query-secret", "user:password",
+	} {
+		if strings.Contains(detail.ReplayRequestCurlJSON, forbidden) {
+			t.Fatalf("curl snapshot contains %q: %s", forbidden, detail.ReplayRequestCurlJSON)
+		}
+	}
+}
 
 func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	type completionRequest struct {
@@ -23,7 +116,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		Temperature     float64           `json:"temperature"`
 		TopP            float64           `json:"top_p"`
 		MaxTokens       int               `json:"max_tokens"`
-		Seed            int               `json:"seed"`
+		Seed            int64             `json:"seed"`
 		PresencePenalty float64           `json:"presence_penalty"`
 		LogitBias       map[string]int    `json:"logit_bias"`
 		Functions       []json.RawMessage `json:"functions"`
@@ -69,7 +162,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 	gateway := httptest.NewServer(New(config))
 	defer gateway.Close()
 
-	originalBody := `{"model":"local","user":"replay-smoke","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":42,"presence_penalty":0.3,"logit_bias":{"50256":-100},"functions":[{"name":"lookup","parameters":{"type":"object"}}],"function_call":{"name":"lookup"},"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`
+	originalBody := `{"model":"local","user":"replay-smoke","messages":[{"role":"system","content":"Keep answers concise."},{"role":"user","content":"Compare these two approaches."}],"temperature":0.2,"top_p":0.7,"max_tokens":120,"seed":9007199254740993,"presence_penalty":0.3,"logit_bias":{"50256":-100},"functions":[{"name":"lookup","parameters":{"type":"object"}}],"function_call":{"name":"lookup"},"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`
 	originalResponse := postReplayTestRequest(t, gateway.URL+"/v1/chat/completions", originalBody, "alternate")
 	if originalResponse.StatusCode != http.StatusOK || !strings.Contains(originalResponse.Body, "answer at 0.2") {
 		t.Fatalf("original request = %d %s", originalResponse.StatusCode, originalResponse.Body)
@@ -108,13 +201,17 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 		t.Fatalf("original detail status = %d", detailResponse.StatusCode)
 	}
 	var detail struct {
-		ReplayRequest completionRequest `json:"replay_request"`
+		ReplayRequest         completionRequest `json:"replay_request"`
+		ReplayRequestCurlJSON string            `json:"replay_request_curl_json"`
 	}
 	if err := json.NewDecoder(detailResponse.Body).Decode(&detail); err != nil {
 		t.Fatal(err)
 	}
-	if replay := detail.ReplayRequest; replay.Model != "local" || replay.RouterProvider != "alternate" || replay.User != "replay-smoke" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 42 || replay.PresencePenalty != 0.3 || replay.LogitBias["50256"] != -100 || len(replay.Functions) != 1 || string(replay.FunctionCall) != `{"name":"lookup"}` || len(replay.Modalities) != 2 || replay.Audio["voice"] != "alloy" || replay.Audio["format"] != "wav" {
+	if replay := detail.ReplayRequest; replay.Model != "local" || replay.RouterProvider != "alternate" || replay.User != "replay-smoke" || len(replay.Messages) != 2 || replay.Messages[0].Role != "system" || replay.Messages[0].Content != "Keep answers concise." || replay.Messages[1].Role != "user" || replay.Messages[1].Content != "Compare these two approaches." || replay.Temperature != 0.2 || replay.TopP != 0.7 || replay.MaxTokens != 120 || replay.Seed != 9007199254740993 || replay.PresencePenalty != 0.3 || replay.LogitBias["50256"] != -100 || len(replay.Functions) != 1 || string(replay.FunctionCall) != `{"name":"lookup"}` || len(replay.Modalities) != 2 || replay.Audio["voice"] != "alloy" || replay.Audio["format"] != "wav" {
 		t.Fatalf("restored request did not preserve model, messages, or generation parameters: %+v", replay)
+	}
+	if !strings.Contains(detail.ReplayRequestCurlJSON, `"seed":9007199254740993`) || strings.Contains(detail.ReplayRequestCurlJSON, `"router_provider"`) {
+		t.Fatalf("curl replay snapshot did not retain exact safe JSON: %s", detail.ReplayRequestCurlJSON)
 	}
 
 	modified := detail.ReplayRequest
@@ -144,7 +241,7 @@ func TestRequestReplayRestoresInputsRoutesAndRecordsNewHistory(t *testing.T) {
 			wantTemperature = 0.8
 			wantPrompt = "Explain the trade-offs in one sentence."
 		}
-		if call.Model != "alternate-upstream" || call.User != "replay-smoke" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != wantPrompt || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 42 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
+		if call.Model != "alternate-upstream" || call.User != "replay-smoke" || len(call.Messages) != 2 || call.Messages[0].Content != "Keep answers concise." || call.Messages[1].Content != wantPrompt || call.Temperature != wantTemperature || call.TopP != 0.7 || call.MaxTokens != 120 || call.Seed != 9007199254740993 || call.PresencePenalty != 0.3 || call.LogitBias["50256"] != -100 || len(call.Functions) != 1 || string(call.FunctionCall) != `{"name":"lookup"}` || len(call.Modalities) != 2 || call.Audio["voice"] != "alloy" || call.Audio["format"] != "wav" {
 			t.Fatalf("routed provider request %d = %+v", index+1, call)
 		}
 	}
