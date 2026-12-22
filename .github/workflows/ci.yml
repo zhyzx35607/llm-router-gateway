@@ -19,9 +19,6 @@ jobs:
   go:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
-    env:
-      TMPDIR: ${{ runner.temp }}
-      ROUTER_HISTORY_CURL_ARTIFACT_DIR: ${{ runner.temp }}/router-history-curl
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,6 +78,9 @@ jobs:
             python3 -m playwright install --with-deps --only-shell chromium
           fi
       - name: Smoke test failed-request cURL export and replay
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ROUTER_HISTORY_CURL_ARTIFACT_DIR: ${{ runner.temp }}/router-history-curl
         run: |
           unset OPENAI_API_KEY
           if [[ -f "$RUNNER_TEMP/history-curl-playwright/bin/activate" ]]; then
@@ -88,6 +88,8 @@ jobs:
           fi
           python3 -B scripts/smoke_router_history_curl.py
       - name: Check diff and retained evidence for secrets
+        env:
+          ROUTER_HISTORY_CURL_ARTIFACT_DIR: ${{ runner.temp }}/router-history-curl
         run: |
           git diff --check
           test -s "$ROUTER_HISTORY_CURL_ARTIFACT_DIR/validation.json"
