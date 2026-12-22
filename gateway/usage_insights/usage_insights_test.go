@@ -1,6 +1,7 @@
 package usage_insights
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,96 @@ func TestQueryFiltersAndSummarizesRequests(t *testing.T) {
 	}
 	if len(unfiltered.LatencyByModel) != 2 || unfiltered.LatencyByModel[0].Model != "alpha" || unfiltered.LatencyByModel[1].Model != "beta" || unfiltered.LatencyByModel[1].LatencySamples != 0 || unfiltered.LatencyByModel[1].MedianLatencyMS != nil {
 		t.Fatalf("model total-latency summaries without samples = %+v", unfiltered.LatencyByModel)
+	}
+}
+
+func TestRequestErrorSummaryUsesOnlySafeFailureDetails(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		status     string
+		statusCode int
+		attempts   []route_journey.Attempt
+		want       string
+	}{
+		{
+			name: "network failure", status: "failed", statusCode: 502,
+			attempts: []route_journey.Attempt{{Outcome: "failed", Reason: "上游网络请求失败"}},
+			want:     "上游网络请求失败",
+		},
+		{
+			name: "response read failure", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 200, Reason: "上游响应读取失败"}},
+			want:     "上游响应读取失败",
+		},
+		{
+			name: "HTTP status from attempt", status: "failed", statusCode: 502,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 429, Reason: "上游返回 HTTP 429"}},
+			want:     "上游返回 HTTP 429",
+		},
+		{
+			name: "HTTP status without raw reason", status: "failed", statusCode: 502,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 503, Reason: "response body: sk-private-secret"}},
+			want:     "上游返回 HTTP 503",
+		},
+		{
+			name: "unknown reason", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 200, Reason: "response body: sk-private-secret"}},
+			want:     "请求失败",
+		},
+		{
+			name: "known reason with unsafe suffix", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 200, Reason: "上游响应读取失败: sk-private-secret"}},
+			want:     "请求失败",
+		},
+		{
+			name: "HTTP reason without valid numeric status", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{{Outcome: "failed", StatusCode: 600, Reason: "上游返回 HTTP 503: sk-private-secret"}},
+			want:     "请求失败",
+		},
+		{
+			name: "latest failed attempt", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{
+				{Outcome: "failed", Reason: "上游网络请求失败"},
+				{Outcome: "failed", Reason: "上游响应读取失败"},
+			},
+			want: "上游响应读取失败",
+		},
+		{
+			name: "latest unknown failure does not reuse older reason", status: "failed", statusCode: 200,
+			attempts: []route_journey.Attempt{
+				{Outcome: "failed", Reason: "上游网络请求失败"},
+				{Outcome: "failed", Reason: "sk-private-secret"},
+			},
+			want: "请求失败",
+		},
+		{
+			name: "successful fallback", status: "completed", statusCode: 200,
+			attempts: []route_journey.Attempt{{Outcome: "failed", Reason: "上游网络请求失败"}, {Outcome: "completed", StatusCode: 200}},
+		},
+		{name: "HTTP failure without attempts", status: "completed", statusCode: 502, want: "上游返回 HTTP 502"},
+		{name: "legacy failure without attempts", status: "failed", statusCode: 200, want: "请求失败"},
+		{name: "out of range HTTP status", status: "failed", statusCode: 600, want: "请求失败"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := requestFromRecord(usage_costs.Record{
+				Status: test.status, StatusCode: test.statusCode, Attempts: test.attempts,
+			})
+			if request.ErrorSummary != test.want {
+				t.Fatalf("error summary = %q, want %q", request.ErrorSummary, test.want)
+			}
+		})
+	}
+}
+
+func TestQueryMatchesSafeErrorSummary(t *testing.T) {
+	result, err := Query(testStore(t).Snapshot(), Filter{
+		From: "2026-12-10", To: "2026-12-10", Keyword: "上游响应读取失败",
+	}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Requests) != 1 || result.Requests[0].ID != "fail-explicit" || result.Requests[0].ErrorSummary != "上游响应读取失败" {
+		t.Fatalf("error-summary keyword filter = %+v", result.Requests)
 	}
 }
 
@@ -172,8 +263,11 @@ func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	if err := json.Unmarshal(jsonResponse.Body.Bytes(), &encoded); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(jsonResponse.Body.String(), `"attempts"`) || strings.Contains(jsonResponse.Body.String(), "upstream-alpha") || strings.Contains(jsonResponse.Body.String(), "上游响应读取失败") {
+	if strings.Contains(jsonResponse.Body.String(), `"attempts"`) || strings.Contains(jsonResponse.Body.String(), "upstream-alpha") {
 		t.Fatalf("JSON response should omit route attempts: %q", jsonResponse.Body.String())
+	}
+	if result.Requests[0].ErrorSummary != "上游响应读取失败" || encoded["requests"].([]any)[0].(map[string]any)["error_summary"] != "上游响应读取失败" {
+		t.Fatalf("JSON error summary = %q", jsonResponse.Body.String())
 	}
 	if _, ok := encoded["summary"].(map[string]any)["average_latency_ms"]; !ok {
 		t.Fatal("summary must include average_latency_ms")
@@ -196,14 +290,52 @@ func TestHandlerJSONAndExportsShareFilters(t *testing.T) {
 	if csvResponse.Code != 200 || !strings.Contains(csvResponse.Header().Get("Content-Type"), "text/csv") || !strings.Contains(csvResponse.Body.String(), "首 Token 等待（毫秒）") || !strings.Contains(csvResponse.Body.String(), "首字后输出耗时（毫秒）") || !strings.Contains(csvResponse.Body.String(), "fail-explicit") || !strings.Contains(csvResponse.Body.String(), ",30,") || strings.Contains(csvResponse.Body.String(), "fail-http") {
 		t.Fatalf("CSV export did not match filter: %d %q", csvResponse.Code, csvResponse.Body.String())
 	}
+	csvRows, err := csv.NewReader(strings.NewReader(csvResponse.Body.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(csvRows) != 2 || len(csvRows[0]) != 10 || csvRows[0][9] != "错误摘要" || csvRows[1][9] != "上游响应读取失败" {
+		t.Fatalf("CSV error summary = %v", csvRows)
+	}
 	markdownResponse := serve(handler, "/dashboard/api/usage-insights/export.md?"+query.Encode())
 	if markdownResponse.Code != 200 || !strings.Contains(markdownResponse.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(markdownResponse.Body.String(), "平均首 Token 延迟：30.00 ms") || !strings.Contains(markdownResponse.Body.String(), "首 Token 等待（毫秒）") || !strings.Contains(markdownResponse.Body.String(), "首字后输出耗时（毫秒）") || !strings.Contains(markdownResponse.Body.String(), "fail-explicit") || !strings.Contains(markdownResponse.Body.String(), "| fail-explicit | 2026-12-10T02:00:00Z | alpha | proxy-x | failure | 200 | 30 | 30 | 0 |") || strings.Contains(markdownResponse.Body.String(), "fail-http") {
 		t.Fatalf("Markdown export did not match filter: %d %q", markdownResponse.Code, markdownResponse.Body.String())
 	}
 	for _, body := range []string{csvResponse.Body.String(), markdownResponse.Body.String()} {
-		if strings.Contains(body, "upstream-alpha") || strings.Contains(body, "上游响应读取失败") {
+		if strings.Contains(body, "upstream-alpha") {
 			t.Fatalf("export should omit route attempts: %q", body)
 		}
+	}
+}
+
+func TestHandlerErrorSummaryDoesNotExposeUnknownReasons(t *testing.T) {
+	store := usage_costs.NewMemory()
+	if err := store.Append(usage_costs.Record{
+		ID: "unsafe-failure", CreatedAt: "2026-12-10T01:00:00Z", Model: "alpha", Status: "failed", StatusCode: 200,
+		Attempts: []route_journey.Attempt{{
+			Outcome: "failed", StatusCode: 200,
+			Reason: "上游响应读取失败: response body with sk-private-secret",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(store)
+	for _, path := range []string{apiPath, exportCSV} {
+		t.Run(path, func(t *testing.T) {
+			response := serve(handler, path+"?from=2026-12-10&to=2026-12-10")
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "请求失败") {
+				t.Fatalf("safe failure summary = %d %q", response.Code, response.Body.String())
+			}
+			for _, marker := range []string{"response body", "sk-private-secret", "上游响应读取失败"} {
+				if strings.Contains(response.Body.String(), marker) {
+					t.Fatalf("response exposed %q: %q", marker, response.Body.String())
+				}
+			}
+			filtered := serve(handler, path+"?from=2026-12-10&to=2026-12-10&keyword=sk-private-secret")
+			if filtered.Code != http.StatusOK || strings.Contains(filtered.Body.String(), "unsafe-failure") {
+				t.Fatalf("keyword matched unsafe reason: %d %q", filtered.Code, filtered.Body.String())
+			}
+		})
 	}
 }
 

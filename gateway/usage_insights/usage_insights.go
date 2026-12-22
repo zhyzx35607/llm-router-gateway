@@ -18,13 +18,17 @@ import (
 )
 
 const (
-	dateLayout    = "2006-01-02"
-	apiPath       = "/dashboard/api/usage-insights"
-	exportCSV     = apiPath + "/export.csv"
-	exportMD      = apiPath + "/export.md"
-	StatusAll     = "all"
-	StatusSuccess = "success"
-	StatusFailure = "failure"
+	dateLayout          = "2006-01-02"
+	apiPath             = "/dashboard/api/usage-insights"
+	exportCSV           = apiPath + "/export.csv"
+	exportMD            = apiPath + "/export.md"
+	StatusAll           = "all"
+	StatusSuccess       = "success"
+	StatusFailure       = "failure"
+	errorSummaryGeneric = "请求失败"
+	errorSummaryNetwork = "上游网络请求失败"
+	errorSummaryRead    = "上游响应读取失败"
+	errorSummaryHTTP    = "上游返回 HTTP %d"
 )
 
 // Filter selects an inclusive UTC date range, model, outcome, and keyword.
@@ -60,6 +64,7 @@ type Request struct {
 	Model            string `json:"model"`
 	Provider         string `json:"provider"`
 	Status           string `json:"status"`
+	ErrorSummary     string `json:"error_summary"`
 	StatusCode       int    `json:"status_code"`
 	LatencyMS        *int64 `json:"latency_ms"`
 	FirstTokenMS     *int64 `json:"first_token_ms"`
@@ -256,7 +261,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // WriteCSV writes the selected request details, including failed requests.
 func WriteCSV(w io.Writer, result Result) error {
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）", "首 Token 等待（毫秒）", "首字后输出耗时（毫秒）"}); err != nil {
+	if err := writer.Write([]string{"请求 ID", "时间", "模型", "服务商", "状态", "HTTP 状态码", "延迟（毫秒）", "首 Token 等待（毫秒）", "首字后输出耗时（毫秒）", "错误摘要"}); err != nil {
 		return fmt.Errorf("write usage insights CSV header: %w", err)
 	}
 	for _, request := range result.Requests {
@@ -274,7 +279,7 @@ func WriteCSV(w io.Writer, result Result) error {
 		}
 		if err := writer.Write([]string{
 			request.ID, request.CreatedAt, request.Model, request.Provider,
-			request.Status, strconv.Itoa(request.StatusCode), latency, firstToken, outputDuration,
+			request.Status, strconv.Itoa(request.StatusCode), latency, firstToken, outputDuration, request.ErrorSummary,
 		}); err != nil {
 			return fmt.Errorf("write usage insights CSV row: %w", err)
 		}
@@ -325,15 +330,48 @@ func requestFromRecord(record usage_costs.Record) Request {
 	}
 	return Request{
 		ID: record.ID, CreatedAt: record.CreatedAt, Model: record.Model,
-		Provider: record.Provider, Status: status, StatusCode: record.StatusCode,
+		Provider: record.Provider, Status: status, ErrorSummary: errorSummary(record, status), StatusCode: record.StatusCode,
 		LatencyMS: latency, FirstTokenMS: firstToken, OutputDurationMS: outputDuration,
 	}
+}
+
+func errorSummary(record usage_costs.Record, status string) string {
+	if status != StatusFailure {
+		return ""
+	}
+	for index := len(record.Attempts) - 1; index >= 0; index-- {
+		attempt := record.Attempts[index]
+		if !strings.EqualFold(strings.TrimSpace(attempt.Outcome), "failed") {
+			continue
+		}
+		switch attempt.Reason {
+		case "上游网络请求失败":
+			return errorSummaryNetwork
+		case "上游响应读取失败":
+			return errorSummaryRead
+		}
+		if summary := httpErrorSummary(attempt.StatusCode); summary != "" {
+			return summary
+		}
+		return errorSummaryGeneric
+	}
+	if summary := httpErrorSummary(record.StatusCode); summary != "" {
+		return summary
+	}
+	return errorSummaryGeneric
+}
+
+func httpErrorSummary(statusCode int) string {
+	if statusCode < http.StatusBadRequest || statusCode > 599 {
+		return ""
+	}
+	return fmt.Sprintf(errorSummaryHTTP, statusCode)
 }
 
 func matchesKeyword(request Request, keyword string) bool {
 	fields := []string{
 		request.ID, request.CreatedAt, request.Model, request.Provider,
-		request.Status, strconv.Itoa(request.StatusCode),
+		request.Status, strconv.Itoa(request.StatusCode), request.ErrorSummary,
 	}
 	for _, field := range fields {
 		if strings.Contains(strings.ToLower(field), keyword) {
