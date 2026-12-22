@@ -1767,7 +1767,25 @@ go run ./cmd/llm-router batch \
 
 ## 检查
 
-当前 CI 门禁以 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 为准，包含 Go 格式、测试和构建，JavaScript 检查与测试，以及本地上游和浏览器冒烟。完整本地复跑需要 Git、Go 1.22 或更新版本、Node.js、Python 3、Bash、`curl`、Python Playwright 和 Chromium。浏览器环境按[路由经过浏览器验收](#路由经过浏览器验收)准备；若缺少 Python `requests`，下方命令会在临时虚拟环境中安装。请求重放冒烟仅在 `OPENAI_BASE_URL` 与 `OPENAI_API_KEY` 都已设置时调用真实上游，可能产生费用；任一未设置时脚本会报告跳过。
+当前 CI 门禁以 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 的 `run` 命令为准。PR 新建、更新、重新打开和转为待审时触发，也支持 `main` 推送与手动执行；单个 job 的总超时为 6 分钟，并取消同一 PR 的旧运行。检出的是该 PR 的精确 head SHA，而非合并预览提交。
+
+门禁保留完整 `go vet ./...`、`go test ./...`、`go build ./...`、Go 格式检查、JavaScript 语法及三组 Node 测试，并运行真实网关启动、只读路由隔离和失败请求 cURL 导出重放三项集成冒烟。重复构建与大批串行浏览器场景不再全部阻塞 PR，相关脚本仍可手动执行。Go 构建复用正常缓存，网关和浏览器运行时仍使用隔离目录；CI 仅在缺少可启动的 Chromium 时安装固定版本的 Playwright 与 headless shell。
+
+核心请求验收可在已有 Python Playwright 和 Chromium 的环境中复跑：
+
+```sh
+unset OPENAI_API_KEY
+go test ./...
+bash scripts/smoke_gateway_startup.sh
+bash scripts/smoke_ci_route_recovery.sh
+python3 -B scripts/smoke_router_history_curl.py
+```
+
+最后一项会通过真实网关向本地受控上游发送请求，核验首次 503、历史详情与复制不重试、执行导出的 cURL 后返回 200、同别名服务商选择、完整请求参数及超过 `2^53` 的整数精度。整数按解析后的 JSON 类型和值断言，不依赖冒号后的空格。它不访问商业模型服务；临时密钥、正文、Cookie 与 URL 凭据在清理前审计，只保留脱敏的 `validation.json`，并作为对应 head SHA 的 Actions 产物上传。应同时核对该 SHA 的全部 Actions 结论与耗时，不能以旧运行或本地通过替代当前提交的云端成功证据。
+
+仓库不需要提交根目录的 `llm-router` 二进制：它是本机构建的 ELF 产物，不能跨平台复用，也不能证明与源码一致。源码和 `go.mod`/`go.sum` 才是构建输入，冒烟会在临时目录自行构建；该产物已移出版本控制并加入忽略规则。
+
+下方保留的是扩展手动回归清单，不是当前 PR 门禁的逐条步骤。它需要 Git、Go 1.22 或更新版本、Node.js、Python 3、Bash、`curl`、Python Playwright 和 Chromium。浏览器环境按[路由经过浏览器验收](#路由经过浏览器验收)准备；若缺少 Python `requests`，下方命令会在临时虚拟环境中安装。扩展清单中的请求重放冒烟仅在 `OPENAI_BASE_URL` 与 `OPENAI_API_KEY` 都已设置时调用真实上游，可能产生费用；任一未设置时脚本会报告跳过。历史功能段落提及的其他 CI 浏览器产物不属于精简后的 PR 门禁。
 
 ```sh
 unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"

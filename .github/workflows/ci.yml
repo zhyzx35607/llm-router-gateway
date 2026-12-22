@@ -5,16 +5,37 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   go:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      TMPDIR: ${{ runner.temp }}
+      ROUTER_HISTORY_CURL_ARTIFACT_DIR: ${{ runner.temp }}/router-history-curl
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Check formatting
         run: |
           unformatted="$(git ls-files -z -- '*.go' ':!:vendor/**' ':!:.tmp-verification/**' ':!:.verify-tmp/**' ':!:.tmp-ci-modcache/**' ':!:.tmp-go-modcache/**' | xargs -0 -r gofmt -l)"
@@ -47,469 +68,38 @@ jobs:
       - run: node --test scripts/route-usage-summary.test.js
       - run: node --test scripts/trial-route-details.test.js
       - run: go build ./...
-      - name: 核验路由目标请求摘要
-        run: bash scripts/smoke_route_usage_summary.sh
-      - run: bash scripts/smoke_usage_summary.sh
-      - run: bash scripts/smoke-model-compare.sh
-      - run: bash scripts/smoke_model_comparison.sh
-      - run: bash scripts/smoke-model-favorites.sh
-      - run: bash scripts/smoke-provider-latency.sh
-      - run: bash scripts/smoke_provider_performance_view.sh
-      - run: python3 -B scripts/smoke_provider_usage.py
-      - run: bash scripts/smoke-request-preview.sh
-      - run: bash scripts/smoke_ci_route_recovery.sh
-      - run: bash scripts/smoke_gateway_startup.sh
-      - run: bash scripts/smoke-request-templates.sh
-      - run: bash scripts/smoke_route_matrix.sh
-      - name: Smoke test request examples
+      - name: Smoke test gateway startup
+        run: bash scripts/smoke_gateway_startup.sh
+      - name: Smoke test route preview isolation
+        run: bash scripts/smoke_ci_route_recovery.sh
+      - name: Prepare Chromium for request validation
         run: |
-          if ! python3 -Es -c 'import requests' 2>/dev/null; then
-            python3 -m venv "$RUNNER_TEMP/request-curl"
-            source "$RUNNER_TEMP/request-curl/bin/activate"
-            python3 -m pip install 'requests>=2,<3'
+          if ! python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch(headless=True).close(); p.stop()' 2>/dev/null; then
+            python3 -m venv "$RUNNER_TEMP/history-curl-playwright"
+            source "$RUNNER_TEMP/history-curl-playwright/bin/activate"
+            python3 -m pip install --disable-pip-version-check 'playwright==1.65.3'
+            python3 -m playwright install --with-deps --only-shell chromium
           fi
-          bash scripts/smoke-request-curl.sh
-      - name: Install Playwright for browser smoke tests
+      - name: Smoke test failed-request cURL export and replay
         run: |
-          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
-            echo "Playwright Chromium is already available."
-          else
-            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-            python3 -m pip install playwright
-            python3 -m playwright install --with-deps chromium
+          unset OPENAI_API_KEY
+          if [[ -f "$RUNNER_TEMP/history-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/history-curl-playwright/bin/activate"
           fi
-      - name: Smoke test router request history
+          python3 -B scripts/smoke_router_history_curl.py
+      - name: Check diff and retained evidence for secrets
         run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          python3 -B scripts/smoke_router_request_history.py
-          python3 -B scripts/smoke_router_provider_latency.py
-      - name: 核验请求记录筛选与 CSV 导出
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          python scripts/smoke_router_filtered_export.py
-      - name: 核验控制台试聊三条路径
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export ROUTER_PLAYGROUND_ARTIFACT_DIR="$RUNNER_TEMP/router-playground-artifacts"
-          mkdir -p "$ROUTER_PLAYGROUND_ARTIFACT_DIR"
-          python3 -B scripts/smoke_router_playground.py --output-dir "$ROUTER_PLAYGROUND_ARTIFACT_DIR" | tee "$ROUTER_PLAYGROUND_ARTIFACT_DIR/smoke.log"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/smoke.log"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/gateway.log"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/upstream.log"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/browser-events.json"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/upstream-requests.json"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/validation.json"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/cleanup.json"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/exit-code.txt"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-waiting.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-streaming.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/direct-final.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-waiting.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-streaming.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/fallback-final.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/all-fail-waiting.png"
-          test -s "$ROUTER_PLAYGROUND_ARTIFACT_DIR/all-fail-final.png"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: router-playground-browser-smoke
-          path: ${{ runner.temp }}/router-playground-artifacts/
-      - name: Smoke test provider live probe browser flow
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export PROVIDER_LIVE_PROBE_ARTIFACT_DIR="$RUNNER_TEMP/provider-live-probe-artifacts"
-          python3 -B scripts/smoke_provider_live_probe.py
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/smoke.log"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/gateway.log"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/browser-events.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/upstream-requests.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/scenario-results.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/stream-timeline.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/routing-snapshot.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/validation.json"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/exit-code.txt"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/sha256sums.txt"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/regular-success.png"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/streaming-partial.png"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/streaming-complete.png"
-          test -s "$PROVIDER_LIVE_PROBE_ARTIFACT_DIR/upstream-failure.png"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: provider-live-probe-browser-smoke
-          path: ${{ runner.temp }}/provider-live-probe-artifacts/
-      - name: 核验路由只读预览
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_route_dry_run.sh
-      - name: 核验命令行路由预览
-        run: bash scripts/smoke_route_preview.sh
-      - name: Smoke test route usage report
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_route_usage_report.sh
-      - name: 核验路由目标连通性
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_provider_connectivity.sh
-      - name: Smoke test streaming request trial
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export STREAMING_TRIAL_ARTIFACT_DIR="$RUNNER_TEMP/streaming-trial-artifacts"
-          bash scripts/smoke_streaming_trial.sh
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/partial-stream.png"
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/completed-stream.png"
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/disconnected-stream.png"
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-partial.png"
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/conversation-completed.png"
-          test -s "$STREAMING_TRIAL_ARTIFACT_DIR/validation.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: streaming-trial-browser-smoke
-          path: ${{ runner.temp }}/streaming-trial-artifacts/
-      - name: Smoke test dashboard connection check
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CONNECTION_CHECK_ARTIFACT_DIR="$RUNNER_TEMP/connection-check-artifacts"
-          bash scripts/smoke_connection_check.sh
-          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/connection-check.png"
-          test -s "$CONNECTION_CHECK_ARTIFACT_DIR/validation.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: connection-check-browser-smoke
-          path: ${{ runner.temp }}/connection-check-artifacts/
-      - name: Smoke test console chat streaming
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CONSOLE_CHAT_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-artifacts"
-          bash scripts/smoke_console_chat.sh
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/partial-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/completed-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/upstream-rejection.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-in-progress.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/manual-retry-completed.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/interrupted-stream.png"
-          test -s "$CONSOLE_CHAT_ARTIFACT_DIR/validation.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: console-chat-browser-smoke
-          path: ${{ runner.temp }}/console-chat-artifacts/
-      - name: Smoke test router streaming CI recovery
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export TMPDIR="$RUNNER_TEMP"
-          export ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR="$RUNNER_TEMP/router-streaming-ci-recovery-artifacts"
-          mkdir -p "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR"
-          set +e
-          python3 -B scripts/smoke_router_streaming_ci_recovery.py > "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log" 2>&1
-          smoke_status=$?
-          set -e
-          cat "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
-          printf '\nEXIT_CODE=%s\n' "$smoke_status" >> "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
-          if [[ "$smoke_status" -ne 0 ]]; then
-            exit "$smoke_status"
-          fi
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/run.log"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/browser-events.json"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/upstream-requests.json"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/validation.json"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/exit-code.txt"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/gateway.log"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/upstream-error.png"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/recovery-partial.png"
-          test -s "$ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR/recovery-completed.png"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: router-streaming-ci-recovery-smoke
-          path: ${{ runner.temp }}/router-streaming-ci-recovery-artifacts/
-      - name: Smoke test copied cURL for failed console chat
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CONSOLE_CHAT_CURL_ARTIFACT_DIR="$RUNNER_TEMP/console-chat-curl-artifacts"
-          bash scripts/smoke_console_chat_curl.sh
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat.png"
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/failed-chat-curl.png"
-          test -s "$CONSOLE_CHAT_CURL_ARTIFACT_DIR/validation.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: console-chat-curl-browser-smoke
-          path: ${{ runner.temp }}/console-chat-curl-artifacts/
-      - name: Smoke test model comparison browser flow
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export MODEL_COMPARE_ARTIFACT_DIR="$RUNNER_TEMP/model-compare-artifacts"
-          python3 -B scripts/smoke_model_compare_browser.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: model-compare-browser-smoke
-          path: ${{ runner.temp }}/model-compare-artifacts/
-      - name: Smoke test model comparison Markdown export
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export MODEL_COMPARE_ARTIFACT_DIR="$RUNNER_TEMP/router-comparison-markdown-artifacts"
-          python3 -B scripts/smoke_router_comparison_markdown.py
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/comparison-success-running.md"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/comparison-success-completed.md"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/partial/comparison-partial-completed.md"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/fenced_code/comparison-fenced_code-completed.md"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/success/validation.json"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/partial/validation.json"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/fenced_code/validation.json"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/validation.json"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/execution.json"
-          test -s "$MODEL_COMPARE_ARTIFACT_DIR/exit-code.txt"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: router-comparison-markdown-browser-smoke
-          path: ${{ runner.temp }}/router-comparison-markdown-artifacts/
-      - name: 核验调试页双模型对比
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export TWO_MODEL_PLAYGROUND_ARTIFACT_DIR="$RUNNER_TEMP/two-model-playground-artifacts"
-          python scripts/smoke_two_model_playground.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: two-model-playground-smoke
-          path: ${{ runner.temp }}/two-model-playground-artifacts/
-      - name: Smoke test request-template browser flow
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export REQUEST_TEMPLATE_ARTIFACT_DIR="$RUNNER_TEMP/request-template-artifacts"
-          python3 -B scripts/smoke_request_template.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: request-template-browser-smoke
-          path: ${{ runner.temp }}/request-template-artifacts/
-      - name: Smoke test cURL import
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export CURL_IMPORT_ARTIFACT_DIR="$RUNNER_TEMP/curl-import-artifacts"
-          python3 scripts/smoke_curl_import.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: curl-import-browser-smoke
-          path: ${{ runner.temp }}/curl-import-artifacts/
-      - name: Smoke test redacted cURL replay
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export REDACTED_CURL_REPLAY_ARTIFACT_DIR="$RUNNER_TEMP/redacted-curl-replay-artifacts"
-          python3 scripts/smoke_redacted_curl_replay.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: redacted-curl-replay-browser-smoke
-          path: ${{ runner.temp }}/redacted-curl-replay-artifacts/
-      - name: Smoke test streaming playground
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export STREAM_PREVIEW_ARTIFACT_DIR="$RUNNER_TEMP/stream-preview-artifacts"
-          python3 -B scripts/smoke_stream_preview.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: stream-preview-browser-smoke
-          path: ${{ runner.temp }}/stream-preview-artifacts/
-      - name: Smoke test copied template cURL
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_copy_curl.sh
-      - name: Smoke test browser routing journey
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export ROUTE_JOURNEY_ARTIFACT_DIR="$RUNNER_TEMP/routing-journey-artifacts"
-          bash scripts/smoke_route_journey.sh
-          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/direct.png"
-          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/fallback.png"
-          test -s "$ROUTE_JOURNEY_ARTIFACT_DIR/failed-route.png"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: routing-journey-browser-smoke
-          path: ${{ runner.temp }}/routing-journey-artifacts/
-      - name: Smoke test browser history to debug
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          export HISTORY_DEBUG_ARTIFACT_DIR="$RUNNER_TEMP/history-debug-artifacts"
-          bash scripts/smoke_history_to_debug.sh
-          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-failed-route.png"
-          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-editor.png"
-          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-new-route.png"
-          test -s "$HISTORY_DEBUG_ARTIFACT_DIR/history-debug-no-snapshot.png"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: history-to-debug-browser-smoke
-          path: ${{ runner.temp }}/history-debug-artifacts/
-      - run: bash scripts/smoke-request-replay.sh
-      - name: Smoke test request CSV export
-        run: bash scripts/smoke_request_csv_export.sh
-      - run: bash scripts/smoke_usage_costs.sh
-      - run: bash scripts/smoke_usage_trends.sh
-      - name: 核验模型调用错误趋势面板
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_usage_dashboard.sh
-      - run: bash scripts/smoke_usage_insights.sh
-      - run: python3 scripts/smoke_model_health_summary.py
-      - run: bash scripts/smoke_model_health_view.sh
-      - name: Smoke test upstream model connectivity
-        run: |
-          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
-            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
-          fi
-          bash scripts/smoke_upstream_connectivity.sh
-      - run: bash scripts/smoke-speech-generation.sh
-      - run: bash scripts/smoke-model-fallback.sh
-      - run: bash scripts/smoke_key_usage.sh
-      - run: bash scripts/smoke-routing-presets.sh
-      - run: bash scripts/smoke-routing-playground.sh
-
-  document-comparison:
-    name: Document comparison browser smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.22'
-          cache: true
-      - name: Install Playwright Chromium
-        shell: bash
-        run: |
-          python3 -m venv "$RUNNER_TEMP/document-comparison-playwright"
-          source "$RUNNER_TEMP/document-comparison-playwright/bin/activate"
-          python -m pip install --disable-pip-version-check --no-input playwright
-          if ! python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); b.close(); p.stop()' 2>/dev/null; then
-            python -m playwright install chromium
-            if ! python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); b.close(); p.stop()' 2>/dev/null; then
-              python -m playwright install --with-deps chromium
-            fi
-          fi
-      - name: Run document comparison browser smoke
-        shell: bash
-        run: |
-          source "$RUNNER_TEMP/document-comparison-playwright/bin/activate"
-          MODEL_ROUTER_DOCUMENT_COMPARISON_ARTIFACT_DIR="$RUNNER_TEMP/document-comparison-artifacts" \
-            python3 -B scripts/smoke_router_document_comparison.py --launch
-      - name: Verify screenshots, reports, and request payloads
-        shell: bash
-        run: |
-          artifact_dir="$RUNNER_TEMP/document-comparison-artifacts"
-          test -s "$artifact_dir/round-1.png"
-          test -s "$artifact_dir/round-2.png"
-          test -s "$artifact_dir/round-1-comparison.md"
-          test -s "$artifact_dir/round-2-comparison.md"
-          test -s "$artifact_dir/upstream-requests.json"
-          test -s "$artifact_dir/browser-events.json"
-          test -s "$artifact_dir/validation.json"
-          test -s "$artifact_dir/gateway.log"
-          test -s "$artifact_dir/exit-code.txt"
-          python3 - "$artifact_dir" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          artifact_dir = Path(sys.argv[1])
-          validation = json.loads((artifact_dir / "validation.json").read_text(encoding="utf-8"))
-          requests = json.loads((artifact_dir / "upstream-requests.json").read_text(encoding="utf-8"))
-          browser_events = json.loads((artifact_dir / "browser-events.json").read_text(encoding="utf-8"))
-
-          assert validation.get("status") == "passed", validation
-          assert validation.get("exit_code") == 0, validation
-          checks = validation.get("checks", [])
-          assert checks and all(check.get("passed") for check in checks), checks
-          assert len(requests) == 4, requests
-          assert {entry.get("body", {}).get("model") for entry in requests} == {
-              "document-compare-upstream-a",
-              "document-compare-upstream-b",
-          }, requests
-          assert all(entry.get("path") == "/v1/chat/completions" for entry in requests), requests
-          assert all(entry.get("body", {}).get("stream") is True for entry in requests), requests
-          assert all(entry.get("body", {}).get("messages") for entry in requests), requests
-          assert browser_events.get("page_errors") == [], browser_events
-          expected_http_502s = [
-              error for error in browser_events.get("http_errors", [])
-              if error.get("method") == "POST"
-              and error.get("url", "").endswith("/dashboard/api/model-compare/run")
-              and error.get("status") == 502
-          ]
-          unexpected_http_errors = [
-              error for error in browser_events.get("http_errors", [])
-              if error not in expected_http_502s
-          ]
-          assert len(expected_http_502s) == 1, browser_events
-          assert not unexpected_http_errors, browser_events
-          assert (artifact_dir / "exit-code.txt").read_text(encoding="utf-8").strip() == "0"
-          print("document comparison artifacts, screenshots, reports, and request payloads verified")
-          PY
-      - name: Check document comparison artifacts for leaked credentials
-        shell: bash
-        run: |
-          artifact_dir="$RUNNER_TEMP/document-comparison-artifacts"
-          if rg -n -i --hidden --glob '!*.png' 'local-document-compare-[ab]-key|authorization|bearer[[:space:]]' "$artifact_dir"; then
-            echo "credential-like content found in document comparison artifacts"
+          git diff --check
+          test -s "$ROUTER_HISTORY_CURL_ARTIFACT_DIR/validation.json"
+          scan_status=0
+          rg -l 'ROUTER_HISTORY_CURL_(ORIGINAL_PRIVATE_MESSAGE|COOKIE_SECRET|QUERY_SECRET)|Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$ROUTER_HISTORY_CURL_ARTIFACT_DIR" || scan_status=$?
+          if [ "$scan_status" -ne 1 ]; then
+            echo 'Sensitive content found or retained evidence scan failed.'
             exit 1
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: document-comparison-browser-smoke
-          path: ${{ runner.temp }}/document-comparison-artifacts/
+          name: gateway-request-validation-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/router-history-curl/validation.json
+          retention-days: 7

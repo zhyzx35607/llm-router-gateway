@@ -367,7 +367,9 @@ def run_browser(
             expected_export = dict(expected_snapshot)
             del expected_export["router_provider"]
             exported_body_matches = exported_body == expected_export
-            large_integer_is_exact = f'"seed": {LARGE_INTEGER}' in command
+            large_integer_is_exact = (
+                isinstance(exported_body.get("seed"), int) and exported_body["seed"] == LARGE_INTEGER
+            )
             add_check(validation, "export_replays_exact_full_body",
                       exported_body_matches and large_integer_is_exact,
                       "export body equals the saved request minus routing metadata, including an exact >2^53 integer")
@@ -433,23 +435,20 @@ def main() -> int:
         config_path = work_dir / "gateway.yaml"
         go_tmp = work_dir / "go-tmp"
         go_tmp.mkdir()
-        go_cache = tmp_root / "go-cache"
-        go_cache.mkdir(parents=True, exist_ok=True)
         runtime_env = {
-            **os.environ,
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(work_dir),
             "TMPDIR": str(tmp_root),
             "TMP": str(tmp_root),
             "TEMP": str(tmp_root),
             "XDG_CONFIG_HOME": str(work_dir),
             "XDG_CACHE_HOME": str(work_dir),
-            "GOCACHE": str(go_cache),
-            "GOTMPDIR": str(go_tmp),
         }
         with (work_dir / "build.log").open("w", encoding="utf-8") as output:
             build = subprocess.run(
                 ["go", "build", "-o", str(binary_path), "./cmd/llm-router"],
-                cwd=repo_root, env=runtime_env, stdout=output, stderr=subprocess.STDOUT,
+                cwd=repo_root, env={**os.environ, "GOTMPDIR": str(go_tmp)},
+                stdout=output, stderr=subprocess.STDOUT,
                 timeout=600, check=False,
             )
         add_check(validation, "gateway_build", build.returncode == 0 and binary_path.is_file(),
