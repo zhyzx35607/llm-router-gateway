@@ -289,16 +289,35 @@ def run():
             raise RuntimeError("Install Python Playwright first; this script does not download browsers.") from error
 
         browser_profile = Path(tempfile.mkdtemp(prefix="browser-", dir=tmp_root)).resolve()
-        playwright = sync_playwright().start()
-        executable = Path(playwright.chromium.executable_path)
-        check("reuse an installed Chromium", executable.is_file(), str(executable))
-        context = playwright.chromium.launch_persistent_context(
-            str(browser_profile),
-            headless=True,
-            executable_path=str(executable),
-            env=runtime_env,
-            viewport={"width": 1440, "height": 1100},
-        )
+        browser_env = runtime_env
+        browser_profile_arg = str(browser_profile)
+        browser_working_directory = None
+        if sys.platform.startswith("linux"):
+            browser_env = {
+                **runtime_env,
+                "TMPDIR": "/proc/self/cwd",
+                "TMP": "/proc/self/cwd",
+                "TEMP": "/proc/self/cwd",
+            }
+            browser_profile_arg = f"/proc/self/cwd/{browser_profile.name}"
+            browser_working_directory = Path.cwd()
+            os.chdir(tmp_root)
+        try:
+            playwright = sync_playwright().start()
+            executable = Path(playwright.chromium.executable_path)
+            check("reuse an installed Chromium", executable.is_file(), str(executable))
+            check("Chromium profile alias stays inside TMPDIR",
+                  Path(browser_profile_arg).resolve() == browser_profile, browser_profile_arg)
+            context = playwright.chromium.launch_persistent_context(
+                browser_profile_arg,
+                headless=True,
+                executable_path=str(executable),
+                env=browser_env,
+                viewport={"width": 1440, "height": 1100},
+            )
+        finally:
+            if browser_working_directory is not None:
+                os.chdir(browser_working_directory)
         page = context.pages[0]
         page.set_default_timeout(15000)
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
