@@ -1596,7 +1596,52 @@ bash scripts/smoke-request-templates.sh
 
 ## 请求历史用量筛选与导出
 
-启动方式与[安装与一键启动](#安装与一键启动)相同。启动网关后打开主仪表盘，在“请求记录”中设置日期范围、模型和请求状态，并可输入关键词进一步筛选历史调用。页面会汇总当前结果的请求量、成功率和平均延迟；展开失败记录可查看失败详情。点击导出按钮可将当前筛选范围内的请求记录下载为 Markdown 或 CSV。
+可用本地双模型演示生成请求记录，无需 API 密钥或真实上游。需要 Go 1.22 或更新版本、Python 3 和 `curl`；请先确认 9011、9012 和 8080 端口可用。在仓库根目录打开三个终端并保持进程运行：
+
+终端 1 启动预算演示上游：
+
+```sh
+python3 scripts/demo_provider.py --name 预算演示 --port 9011 --latency-ms 100 --echo-prompt
+```
+
+终端 2 启动快速演示上游：
+
+```sh
+python3 scripts/demo_provider.py --name 快速演示 --port 9012 --latency-ms 30 --echo-prompt
+```
+
+终端 3 启动网关：
+
+```sh
+go run ./cmd/llm-router --config examples/demo.yaml
+```
+
+在另一个终端向网关发送请求；`budget` 和 `rapid` 是 `examples/demo.yaml` 中配置的网关模型别名。每次成功调用都会新增一条历史记录：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"budget","messages":[{"role":"user","content":"给我一句本地演示回答"}]}'
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"rapid","messages":[{"role":"user","content":"再生成一条历史记录"}]}'
+```
+
+若要生成失败记录，在终端 2 按 `Ctrl+C` 停止 9012 端口的快速演示上游，保持网关运行，再发送一次 `rapid` 请求：
+
+```sh
+curl --fail --show-error http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"rapid","messages":[{"role":"user","content":"生成一条本地失败记录"}]}'
+```
+
+此时预期返回 HTTP 502，`curl` 以非零状态退出，网关保存失败记录。完成后可按终端 2 的原命令重启上游。原始 `examples/demo.yaml` 未给 `rapid` 配置 fallback；若已自行配置 fallback 或改用路由策略，请先暂时停用相关 fallback，或停止全部候选演示上游，否则请求可能被备选模型成功处理，不会计为最终失败。
+
+打开[主仪表盘的请求记录](http://127.0.0.1:8080/#requests)，在“请求用量筛选”中按开始日期、结束日期、模型和状态设置条件，然后点击“应用筛选”；也可输入关键词匹配请求 ID、时间、模型、服务商、状态、HTTP 状态码或错误摘要。模型按网关别名匹配；状态可选全部、成功或失败。日期按 UTC 解释并包含首尾日期；默认范围为最近 7 个 UTC 日期（含今天）。页面会汇总筛选结果的请求量、成功率和延迟，并展示失败明细。选择 `rapid` 和“失败”，即可查看刚才生成的失败记录。
+
+失败明细中的“错误摘要”只显示安全归类，例如“上游网络请求失败”“上游响应读取失败”或“上游返回 HTTP 503”；无法归类时显示“请求失败”。摘要不展示原始上游错误、响应正文或密钥；成功记录的错误摘要为空。可以输入“上游网络请求失败”等摘要关键词进一步筛选。
+
+“导出 CSV”和“导出 Markdown”均沿用已应用的当前筛选。CSV 包含 10 列：请求 ID、时间、模型、服务商、状态、HTTP 状态码、总延迟、首 Token 等待时间、首字后输出耗时和错误摘要；不包含提示词、请求正文或响应正文。Markdown 还包含当前筛选结果的汇总指标。筛选结果为空时，页面显示空结果提示并禁用 CSV 导出；调整条件并重新应用筛选，有匹配记录后即可导出 CSV。
 
 可运行本地冒烟脚本验证筛选、汇总和导出功能：
 

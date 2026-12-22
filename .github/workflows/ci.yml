@@ -86,6 +86,12 @@ jobs:
           fi
           python3 -B scripts/smoke_router_request_history.py
           python3 -B scripts/smoke_router_provider_latency.py
+      - name: 核验请求记录筛选与 CSV 导出
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          python scripts/smoke_router_filtered_export.py
       - name: 核验控制台试聊三条路径
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
