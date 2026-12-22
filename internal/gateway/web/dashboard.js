@@ -59,6 +59,8 @@ const responseModel = document.querySelector('#response-model');
 const responseMeta = document.querySelector('#response-meta');
 const responseTime = document.querySelector('#response-time');
 const responseErrorPanel = document.querySelector('#response-error');
+const playgroundHistoryList = document.querySelector('#playground-history-list');
+const playgroundHistoryClear = document.querySelector('#playground-history-clear');
 const fallbackPrimary = document.querySelector('#fallback-primary');
 const fallbackAddModel = document.querySelector('#fallback-add-model');
 const fallbackAddButton = document.querySelector('#fallback-add');
@@ -354,6 +356,11 @@ let importedModelID = '';
 let importedChatDraft = false;
 let chatMessagesMode = false;
 let playgroundBusy = false;
+const playgroundHistoryStorageKey = 'dashboard.playgroundRequestHistory.v1';
+const playgroundHistoryLimit = 10;
+let playgroundHistoryEpoch = 0;
+const playgroundHistoryReplayRequests = new Map();
+let playgroundHistory = readPlaygroundHistory();
 let curlImportNotice = '尚未导入请求。';
 let curlImportNoticeIsError = false;
 let configuredModels = [];
@@ -6282,19 +6289,130 @@ function showResponseRoute(result, requestedModel, responseModelName = '') {
   responseModel.classList.toggle('fallback-used', didFallback);
 }
 
-async function sendMessage(event) {
-  event.preventDefault();
-  const request = currentChatRequest();
-  if (!request) return;
-  const submittedImage = attachedImage;
+function normalizePlaygroundHistoryEntry(entry) {
+  if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' || typeof entry.createdAt !== 'string') return null;
+  const createdAt = new Date(entry.createdAt);
+  if (Number.isNaN(createdAt.getTime())) return null;
+  const statusValues = ['已完成', '请求失败', '已停止', '已中断'];
+  const actionValues = ['发送', '重放'];
+  return {
+    id: entry.id.slice(0, 80),
+    createdAt: createdAt.toISOString(),
+    model: typeof entry.model === 'string' ? entry.model.slice(0, 120) : '',
+    stream: entry.stream === true,
+    messageCount: Number.isInteger(entry.messageCount) ? Math.min(Math.max(entry.messageCount, 0), 100) : 0,
+    hasImage: entry.hasImage === true,
+    action: actionValues.includes(entry.action) ? entry.action : '发送',
+    status: statusValues.includes(entry.status) ? entry.status : '已完成',
+    durationMs: Number.isFinite(entry.durationMs) ? Math.max(0, Math.round(entry.durationMs)) : 0,
+  };
+}
 
+function readPlaygroundHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(playgroundHistoryStorageKey) || '[]');
+    return Array.isArray(saved)
+      ? saved.map(normalizePlaygroundHistoryEntry).filter(Boolean).slice(0, playgroundHistoryLimit)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistPlaygroundHistory() {
+  try {
+    localStorage.setItem(playgroundHistoryStorageKey, JSON.stringify(playgroundHistory));
+  } catch {
+    setChatStatus('无法保存本地请求摘要；本页仍可继续使用。', true);
+  }
+}
+
+function renderPlaygroundHistory() {
+  playgroundHistoryList.replaceChildren();
+  playgroundHistoryClear.disabled = playgroundHistory.length === 0;
+  if (!playgroundHistory.length) {
+    playgroundHistoryList.append(element('p', 'playground-history-empty', '本页还没有发送过请求。'));
+    return;
+  }
+
+  for (const entry of playgroundHistory) {
+    const item = element('div', 'playground-history-item');
+    item.setAttribute('role', 'listitem');
+    const details = element('div', 'playground-history-details');
+    const model = element('span', 'playground-history-model', entry.model || '未知模型');
+    const metadata = [
+      new Date(entry.createdAt).toLocaleString('zh-CN', { hour12: false }),
+      entry.action,
+      `${entry.messageCount} 条消息`,
+      entry.stream ? '流式' : '非流式',
+      entry.hasImage ? '含图片' : '',
+      `${entry.durationMs} 毫秒`,
+    ].filter(Boolean);
+    const meta = element('span', 'playground-history-meta', metadata.join(' · '));
+    const statusClass = entry.status === '请求失败' ? 'failed'
+      : entry.status === '已停止' ? 'stopped'
+        : entry.status === '已中断' ? 'interrupted' : '';
+    const status = element('span', `playground-history-status${statusClass ? ` ${statusClass}` : ''}`, entry.status);
+    details.append(model, meta, status);
+
+    const replay = element('button', 'text-button playground-history-replay', '重放');
+    replay.type = 'button';
+    const replayRequest = playgroundHistoryReplayRequests.get(entry.id);
+    replay.disabled = !replayRequest || sendButton.disabled;
+    replay.title = replayRequest ? '在当前页面重新发送此请求' : '刷新页面后只保留摘要，无法重放';
+    replay.addEventListener('click', () => replayPlaygroundHistoryEntry(entry.id));
+    item.append(details, replay);
+    playgroundHistoryList.append(item);
+  }
+}
+
+function savePlaygroundHistoryEntry(request, submittedImage, action, status, startedAt, historyEpoch) {
+  if (historyEpoch !== playgroundHistoryEpoch) return;
+  const entry = normalizePlaygroundHistoryEntry({
+    id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    createdAt: new Date().toISOString(),
+    model: request.model,
+    stream: request.stream,
+    messageCount: request.messages?.length || 0,
+    hasImage: Boolean(submittedImage),
+    action,
+    status,
+    durationMs: performance.now() - startedAt,
+  });
+  if (!entry) return;
+  playgroundHistoryReplayRequests.set(entry.id, {
+    request: JSON.parse(JSON.stringify(request)),
+    submittedImage: submittedImage ? { dataURL: submittedImage.dataURL } : null,
+  });
+  playgroundHistory = [entry, ...playgroundHistory].slice(0, playgroundHistoryLimit);
+  const keptIDs = new Set(playgroundHistory.map((historyEntry) => historyEntry.id));
+  for (const id of playgroundHistoryReplayRequests.keys()) {
+    if (!keptIDs.has(id)) playgroundHistoryReplayRequests.delete(id);
+  }
+  persistPlaygroundHistory();
+}
+
+async function replayPlaygroundHistoryEntry(id) {
+  const snapshot = playgroundHistoryReplayRequests.get(id);
+  if (!snapshot || sendButton.disabled) return;
+  await executeChatRequest(
+    JSON.parse(JSON.stringify(snapshot.request)),
+    snapshot.submittedImage ? { dataURL: snapshot.submittedImage.dataURL } : null,
+    '重放',
+  );
+}
+
+async function executeChatRequest(request, submittedImage, action) {
+  const historyEpoch = playgroundHistoryEpoch;
   const startedAt = performance.now();
   const stream = request.stream;
   const controller = stream ? new AbortController() : null;
   let streamStarted = false;
   let firstContentElapsed = null;
+  let historyStatus = '已完成';
   playgroundRequestController = controller;
   sendButton.disabled = true;
+  renderPlaygroundHistory();
   stopStreamButton.hidden = !stream;
   stopStreamButton.disabled = !stream;
   setChatStatus('正在等待模型响应…');
@@ -6327,6 +6445,7 @@ async function sendMessage(event) {
       firstContentElapsed = streamResult.firstContentElapsed;
       if (!streamResult.completed) {
         showStreamInterruption(startedAt, firstContentElapsed, false);
+        historyStatus = controller.signal.aborted ? '已停止' : '已中断';
         await loadRequests();
         return;
       }
@@ -6346,6 +6465,7 @@ async function sendMessage(event) {
     const stopped = controller?.signal.aborted || error.name === 'AbortError';
     if (streamStarted && (stopped || streamStarted)) {
       showStreamInterruption(startedAt, firstContentElapsed, stopped);
+      historyStatus = stopped ? '已停止' : '已中断';
       if (!stopped) console.error('Chat stream was interrupted:', error);
       await loadRequests();
       return;
@@ -6357,6 +6477,7 @@ async function sendMessage(event) {
     responseErrorPanel.textContent = error.message || '无法完成此请求。';
     responseErrorPanel.hidden = false;
     setChatStatus('请求失败', true);
+    historyStatus = '请求失败';
     console.error('Chat request failed:', error);
     await loadRequests();
   } finally {
@@ -6364,7 +6485,17 @@ async function sendMessage(event) {
     stopStreamButton.hidden = true;
     stopStreamButton.disabled = true;
     sendButton.disabled = false;
+    savePlaygroundHistoryEntry(request, submittedImage, action, historyStatus, startedAt, historyEpoch);
+    renderPlaygroundHistory();
   }
+}
+
+async function sendMessage(event) {
+  event.preventDefault();
+  const request = currentChatRequest();
+  if (!request) return;
+  const submittedImage = attachedImage;
+  await executeChatRequest(request, submittedImage, '发送');
 }
 
 function promptTemplateRequest(path, method = 'GET', body) {
@@ -7250,6 +7381,18 @@ copyRequestButton.addEventListener('click', copyCurrentRequest);
 exportRequestButton.addEventListener('click', exportCurrentRequest);
 stopStreamButton.addEventListener('click', () => playgroundRequestController?.abort());
 chatForm.addEventListener('submit', sendMessage);
+playgroundHistoryClear.addEventListener('click', () => {
+  playgroundHistoryEpoch += 1;
+  playgroundHistory = [];
+  playgroundHistoryReplayRequests.clear();
+  try {
+    localStorage.removeItem(playgroundHistoryStorageKey);
+  } catch {
+    setChatStatus('无法清除本地请求摘要。', true);
+  }
+  renderPlaygroundHistory();
+});
+renderPlaygroundHistory();
 providerComparisonModelList.addEventListener('change', (event) => {
   if (!event.target.matches('input[type="checkbox"]')) return;
   const selectedIDs = selectedProviderComparisonIDs();

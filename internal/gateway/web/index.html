@@ -877,6 +877,20 @@
             <p id="response-error" class="response-error" role="alert" hidden></p>
             <div id="response" class="response-content"><span class="response-placeholder">模型回答会显示在这里。</span></div>
           </section>
+
+          <section class="playground-history" aria-labelledby="playground-history-heading">
+            <div class="playground-history-heading">
+              <div>
+                <p class="eyebrow">本页最近请求</p>
+                <h3 id="playground-history-heading">请求调试台历史</h3>
+                <p class="playground-history-help">仅保留本调试台最近 10 次请求的摘要，不写入提示词、回答、图片或密钥。原始请求仅留在当前页面内存，刷新后不能重放。清除记录不影响服务端历史；重放会再次调用模型，可能产生费用。</p>
+              </div>
+              <button id="playground-history-clear" class="text-button" type="button">清除记录</button>
+            </div>
+            <div id="playground-history-list" class="playground-history-list" role="list" aria-live="polite">
+              <p class="playground-history-empty">本页还没有发送过请求。</p>
+            </div>
+          </section>
         </div>
 
         <aside class="side-column">
