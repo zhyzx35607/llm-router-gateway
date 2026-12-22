@@ -370,12 +370,13 @@ def run():
         apply_filters("date-only filter excludes requests outside its date range", [])
         expect(page.locator("#request-insights-model-timings")).to_contain_text("暂无请求数据")
         check("empty results disable CSV export", csv_link.get_attribute("aria-disabled") == "true"
-              and csv_link.get_attribute("href") is None, {
+              and csv_link.get_attribute("href") is None
+              and csv_link.get_attribute("tabindex") == "-1", {
                   "aria_disabled": csv_link.get_attribute("aria-disabled"),
                   "href": csv_link.get_attribute("href"),
+                  "tabindex": csv_link.get_attribute("tabindex"),
               })
-        csv_link.click()
-        expect(message).to_contain_text(re.compile(r"(?:暂无|没有|无).*导出"))
+        expect(message).to_have_text("查询完成 · 当前筛选无匹配请求，无法导出 CSV。")
         check("empty results show an export explanation without downloading", not browser_downloads, browser_downloads)
         date_from_input.fill(date_from)
         date_to_input.fill(date_to)
