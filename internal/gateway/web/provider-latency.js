@@ -119,6 +119,11 @@ function resultFailed(result) {
   return Boolean(result.error) || (result.status_code !== null && result.status_code >= 400) || ['error', 'failed', 'failure'].includes(status);
 }
 
+function latencyStatusLabel(result) {
+  if (result.status_code !== null) return `${resultFailed(result) ? '失败' : '成功'} · HTTP ${result.status_code}`;
+  return resultFailed(result) ? '失败' : (result.status || '完成');
+}
+
 function createLatencyResultCard(result) {
   const failed = resultFailed(result);
   const card = document.createElement('article');
@@ -136,9 +141,7 @@ function createLatencyResultCard(result) {
   modelCopy.append(name, subtitle);
   const status = document.createElement('span');
   status.className = `provider-latency-result-status${failed ? ' failed' : ''}`;
-  status.textContent = result.status_code !== null
-    ? `HTTP ${result.status_code}`
-    : (result.status || (failed ? '失败' : '完成'));
+  status.textContent = latencyStatusLabel(result);
   heading.append(modelCopy, status);
 
   const metrics = document.createElement('div');
@@ -200,7 +203,7 @@ function latencyCopyContent(comparison) {
   for (const result of comparison.results) {
     lines.push(
       `模型：${result.name}（${result.model_id}）`,
-      `状态：${result.status_code !== null ? `HTTP ${result.status_code}` : (result.status || (result.error ? '失败' : '完成'))}`,
+      `状态：${latencyStatusLabel(result)}`,
       `首字延迟：${formatMilliseconds(result.ttft_ms)}`,
       `总耗时：${formatMilliseconds(result.total_ms)}`,
       result.error ? `错误：${result.error}` : '返回内容：',
