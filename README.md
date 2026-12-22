@@ -68,6 +68,14 @@ python3 scripts/demo_provider.py --name 本地演示 --port 9011 --latency-ms 30
 go run ./cmd/llm-router --config examples/demo.yaml
 ```
 
+网关启动后，可在另一个终端检查本地模型目录接口是否正常响应：
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/models
+```
+
+使用演示配置时，响应中的模型 ID 包含 `budget` 和 `rapid`。这项检查覆盖网关启动和 `/v1/models` 请求路由；Go 回归测试可在仓库根目录运行 `go test ./...`。
+
 打开[真实聊天试聊](http://127.0.0.1:8080/#connection-check)，点击“读取模型列表”，选择 `budget`，输入消息并点击“发送消息”。页面会逐步显示本地演示服务回显的示例回答。结束后在两个终端分别按 `Ctrl+C` 停止进程。
 
 “真实聊天试聊”会发送聊天请求并消耗令牌。如果使用连接真实模型服务的配置，服务商可能会据此收费；演示页不需要填写服务商 API 密钥。
