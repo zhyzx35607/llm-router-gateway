@@ -1,0 +1,8 @@
+ .github/workflows/ci.yml                    |  19 +
+ README.md                                   |  18 +-
+ internal/gateway/model_compare_test.go      |  74 +++
+ internal/gateway/web/index.html             |  38 +-
+ internal/gateway/web/model-compare.css      |  18 +
+ internal/gateway/web/model-compare.js       | 232 ++++++--
+ scripts/smoke_router_comparison_followup.py | 785 ++++++++++++++++++++++++++++
+ 7 files changed, 1125 insertions(+), 59 deletions(-)

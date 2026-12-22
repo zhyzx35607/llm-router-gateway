@@ -1,0 +1,583 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "真实本地 Go 网关构建成功",
+      "passed": true,
+      "detail": "go build exit=0"
+    },
+    {
+      "name": "页面只列出两个本地 fixture 模型",
+      "passed": true,
+      "detail": "[\"followup-smoke-a/followup-a\", \"followup-smoke-b/followup-b\"]"
+    },
+    {
+      "name": "仅填写追问但未主动发送时没有新请求",
+      "passed": true,
+      "detail": "网关请求 2 次，上游请求 2 次"
+    },
+    {
+      "name": "真实本地上游恰收到四次请求",
+      "passed": true,
+      "detail": "观察到 4 次"
+    },
+    {
+      "name": "followup-smoke-a 恰有首轮和追问各一次",
+      "passed": true,
+      "detail": "[{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"role\": \"user\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 首轮答案：蓝色标记。\", \"response_status\": 200}, {\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 A 首轮答案：蓝色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 追问答案：蓝色标记仍然属于我。\", \"response_status\": 200}]"
+    },
+    {
+      "name": "followup-smoke-a 的上游认证匹配",
+      "passed": true,
+      "detail": "仅保存认证匹配布尔值"
+    },
+    {
+      "name": "followup-smoke-a 首轮收到原始问题",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"role\": \"user\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 首轮答案：蓝色标记。\", \"response_status\": 200}"
+    },
+    {
+      "name": "followup-smoke-a 追问只携带自己的三条对话历史",
+      "passed": true,
+      "detail": "{\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 A 首轮答案：蓝色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}"
+    },
+    {
+      "name": "followup-smoke-a 返回预期追问回答",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 A 首轮答案：蓝色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 追问答案：蓝色标记仍然属于我。\", \"response_status\": 200}"
+    },
+    {
+      "name": "followup-smoke-b 恰有首轮和追问各一次",
+      "passed": true,
+      "detail": "[{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"role\": \"user\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 首轮答案：红色标记。\", \"response_status\": 200}, {\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 追问答案：红色标记仍然属于我。\", \"response_status\": 200}]"
+    },
+    {
+      "name": "followup-smoke-b 的上游认证匹配",
+      "passed": true,
+      "detail": "仅保存认证匹配布尔值"
+    },
+    {
+      "name": "followup-smoke-b 首轮收到原始问题",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"role\": \"user\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 首轮答案：红色标记。\", \"response_status\": 200}"
+    },
+    {
+      "name": "followup-smoke-b 追问只携带自己的三条对话历史",
+      "passed": true,
+      "detail": "{\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}"
+    },
+    {
+      "name": "followup-smoke-b 返回预期追问回答",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 追问答案：红色标记仍然属于我。\", \"response_status\": 200}"
+    },
+    {
+      "name": "页面展示两轮独立对照",
+      "passed": true,
+      "detail": "观察到 2 个轮次"
+    },
+    {
+      "name": "第 1 轮保留对应问题",
+      "passed": true,
+      "detail": "第 1 轮\n\n模型回答\n请指出初始问题中的颜色并给出一个简短标记。\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n已完成\n首段响应 78 毫秒\n总耗时 78 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 A 首轮答案：蓝色标记。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 73 毫秒\n总耗时 73 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 首轮答案：红色标记。\n复制回答"
+    },
+    {
+      "name": "第 1 轮的两个结果均完成",
+      "passed": true,
+      "detail": "第 1 轮\n\n模型回答\n请指出初始问题中的颜色并给出一个简短标记。\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n已完成\n首段响应 78 毫秒\n总耗时 78 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 A 首轮答案：蓝色标记。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 73 毫秒\n总耗时 73 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 首轮答案：红色标记。\n复制回答"
+    },
+    {
+      "name": "第 1 轮展示各自的固定回答",
+      "passed": true,
+      "detail": "[\"模型 A 首轮答案：蓝色标记。\", \"模型 B 首轮答案：红色标记。\"]"
+    },
+    {
+      "name": "第 2 轮保留对应问题",
+      "passed": true,
+      "detail": "第 2 轮\n\n模型回答\n2 个回答已完成。\n初始问题：\n请指出初始问题中的颜色并给出一个简短标记。\n\n本轮追问：\n基于刚才的回答，复述你自己的标记并说明原因。\n\n所选模型：\nfollowup-smoke-a · followup-a（followup-upstream-a）、followup-smoke-b · followup-b（followup-upstream-b）\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n已完成\n首段响应 65 毫秒\n总耗时 65 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 A 追问答案：蓝色标记仍然属于我。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 3 毫秒\n总耗时 3 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 追问答案：红色标记仍然属于我。\n复制回答"
+    },
+    {
+      "name": "第 2 轮的两个结果均完成",
+      "passed": true,
+      "detail": "第 2 轮\n\n模型回答\n2 个回答已完成。\n初始问题：\n请指出初始问题中的颜色并给出一个简短标记。\n\n本轮追问：\n基于刚才的回答，复述你自己的标记并说明原因。\n\n所选模型：\nfollowup-smoke-a · followup-a（followup-upstream-a）、followup-smoke-b · followup-b（followup-upstream-b）\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n已完成\n首段响应 65 毫秒\n总耗时 65 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 A 追问答案：蓝色标记仍然属于我。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 3 毫秒\n总耗时 3 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 追问答案：红色标记仍然属于我。\n复制回答"
+    },
+    {
+      "name": "第 2 轮展示各自的固定回答",
+      "passed": true,
+      "detail": "[\"模型 A 追问答案：蓝色标记仍然属于我。\", \"模型 B 追问答案：红色标记仍然属于我。\"]"
+    },
+    {
+      "name": "浏览器经网关恰发送四次比较请求",
+      "passed": true,
+      "detail": "[{\"model_id\": \"followup-smoke-a/followup-a\", \"prompt\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"system_prompt\": \"\"}, {\"model_id\": \"followup-smoke-b/followup-b\", \"prompt\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"system_prompt\": \"\"}, {\"model_id\": \"followup-smoke-a/followup-a\", \"request\": {\"model\": \"followup-upstream-a\", \"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 A 首轮答案：蓝色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"stream\": true, \"stream_options\": {\"include_usage\": true}}}, {\"model_id\": \"followup-smoke-b/followup-b\", \"request\": {\"model\": \"followup-upstream-b\", \"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"stream\": true, \"stream_options\": {\"include_usage\": true}}}]"
+    },
+    {
+      "name": "浏览器未观察到 HTTP 5xx",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "浏览器没有 JavaScript 错误",
+      "passed": true,
+      "detail": "{\"console_errors\": [], \"page_errors\": [], \"http_5xx\": [], \"compare_requests\": [{\"model_id\": \"followup-smoke-a/followup-a\", \"prompt\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"system_prompt\": \"\"}, {\"model_id\": \"followup-smoke-b/followup-b\", \"prompt\": \"请指出初始问题中的颜色并给出一个简短标记。\", \"system_prompt\": \"\"}, {\"model_id\": \"followup-smoke-a/followup-a\", \"request\": {\"model\": \"followup-upstream-a\", \"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 A 首轮答案：蓝色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"stream\": true, \"stream_options\": {\"include_usage\": true}}}, {\"model_id\": \"followup-smoke-b/followup-b\", \"request\": {\"model\": \"followup-upstream-b\", \"messages\": [{\"role\": \"user\", \"content\": \"请指出初始问题中的颜色并给出一个简短标记。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"基于刚才的回答，复述你自己的标记并说明原因。\"}], \"stream\": true, \"stream_options\": {\"include_usage\": true}}}]}"
+    },
+    {
+      "name": "两轮结果的 Markdown 导出已启用",
+      "passed": true,
+      "detail": "追问完成后可导出"
+    },
+    {
+      "name": "Markdown 导出包含两轮问题、回答和完成状态",
+      "passed": true,
+      "detail": "# 模型对照结果\n\n- 导出时间：2026/12/22 00:37:31\n\n## 第 1 轮\n\n### 问题\n\n```\n请指出初始问题中的颜色并给出一个简短标记。\n```\n\n### followup-a\n\n- 模型：followup-smoke-a · followup-a · followup-upstream-a\n- 状态：已完成\n- 首段响应：78 毫秒\n- 总耗时：78 毫秒\n- 用量：输入 12 · 输出 8 · 合计 20 令牌\n- 估算费用：未估算\n\n回答：\n\n```\n模型 A 首轮答案：蓝色标记。\n```\n\n### followup-b\n\n- 模型：followup-smoke-b · followup-b · followup-upstream-b\n- 状态：已完成\n- 首段响应：73 毫秒\n- 总耗时：73 毫秒\n- 用量：输入 12 · 输出 8 · 合计 20 令牌\n- 估算费用：未估算\n\n回答：\n\n```\n模型 B 首轮答案：红色标记。\n```\n\n## 第 2 轮\n\n### 问题\n\n```\n基于刚才的回答，复述你自己的标记并说明原因。\n```\n\n### followup-a\n\n- 模型：followup-smoke-a · followup-a · followup-upstream-a\n- 状态：已完成\n- 首段响应：65 毫秒\n- 总耗时：65 毫秒\n- 用量：输入 12 · 输出 8 · 合计 20 令牌\n- 估算费用：未估算\n\n回答：\n\n```\n模型 A 追问答案：蓝色标记仍然属于我。\n```\n\n### followup-b\n\n- 模型：followup-smoke-b · followup-b · followup-upstream-b\n- 状态：已完成\n- 首段响应：3 毫秒\n- 总耗时：3 毫秒\n- 用量：输入 12 · 输出 8 · 合计 20 令牌\n- 估算费用：未估算\n\n回答：\n\n```\n模型 B 追问答案：红色标记仍然属于我。\n```\n"
+    },
+    {
+      "name": "失败场景仍展示两轮对照",
+      "passed": true,
+      "detail": "观察到 2 个轮次"
+    },
+    {
+      "name": "失败首轮明确显示一侧失败状态",
+      "passed": true,
+      "detail": "第 1 轮\n\n模型回答\n请验证首轮失败后仍可追问。\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n调用失败\n首段响应 —\n总耗时 1 毫秒\n用量不可用\n费用未估算\n\n上游返回 HTTP 503\n\n该模型未返回回答。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 5 毫秒\n总耗时 5 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 首轮答案：红色标记。\n复制回答"
+    },
+    {
+      "name": "失败首轮展示错误和无回答提示而非错误回答",
+      "passed": true,
+      "detail": "followup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n调用失败\n首段响应 —\n总耗时 1 毫秒\n用量不可用\n费用未估算\n\n上游返回 HTTP 503\n\n该模型未返回回答。\n复制回答"
+    },
+    {
+      "name": "失败后的追问轮两侧均完成",
+      "passed": true,
+      "detail": "第 2 轮\n\n模型回答\n2 个回答已完成。\n初始问题：\n请验证首轮失败后仍可追问。\n\n本轮追问：\n请继续回答，并说明你是否有首轮答案。\n\n所选模型：\nfollowup-smoke-a · followup-a（followup-upstream-a）、followup-smoke-b · followup-b（followup-upstream-b）\nfollowup-a\nfollowup-smoke-a · followup-a · followup-upstream-a\n已完成\n首段响应 3 毫秒\n总耗时 3 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 A 在追问轮恢复并给出回答。\n复制回答\nfollowup-b\nfollowup-smoke-b · followup-b · followup-upstream-b\n已完成\n首段响应 2 毫秒\n总耗时 2 毫秒\n输入 12 · 输出 8 · 合计 20 令牌\n费用未估算\n模型 B 追问答案：红色标记仍然属于我。\n复制回答"
+    },
+    {
+      "name": "失败场景的本地上游恰收到四次请求",
+      "passed": true,
+      "detail": "观察到 4 次"
+    },
+    {
+      "name": "followup-smoke-a 在失败场景各收到两次请求",
+      "passed": true,
+      "detail": "[{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": null, \"response_status\": 503}, {\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 在追问轮恢复并给出回答。\", \"response_status\": 200}]"
+    },
+    {
+      "name": "followup-smoke-a 的失败场景认证匹配",
+      "passed": true,
+      "detail": "仅保存认证匹配布尔值"
+    },
+    {
+      "name": "followup-smoke-a 首轮收到失败场景原始问题",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": null, \"response_status\": 503}"
+    },
+    {
+      "name": "模型 A 首轮失败且没有返回助手回答",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": null, \"response_status\": 503}"
+    },
+    {
+      "name": "followup-smoke-a 追问仅携带有效的本模型历史",
+      "passed": true,
+      "detail": "{\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}"
+    },
+    {
+      "name": "followup-smoke-a 失败场景追问成功",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-a\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-a\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 A 在追问轮恢复并给出回答。\", \"response_status\": 200}"
+    },
+    {
+      "name": "followup-smoke-b 在失败场景各收到两次请求",
+      "passed": true,
+      "detail": "[{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 首轮答案：红色标记。\", \"response_status\": 200}, {\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 追问答案：红色标记仍然属于我。\", \"response_status\": 200}]"
+    },
+    {
+      "name": "followup-smoke-b 的失败场景认证匹配",
+      "passed": true,
+      "detail": "仅保存认证匹配布尔值"
+    },
+    {
+      "name": "followup-smoke-b 首轮收到失败场景原始问题",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 首轮答案：红色标记。\", \"response_status\": 200}"
+    },
+    {
+      "name": "模型 B 首轮成功并返回自己的回答",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"content\": \"请验证首轮失败后仍可追问。\", \"role\": \"user\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 首轮答案：红色标记。\", \"response_status\": 200}"
+    },
+    {
+      "name": "followup-smoke-b 追问仅携带有效的本模型历史",
+      "passed": true,
+      "detail": "{\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}"
+    },
+    {
+      "name": "followup-smoke-b 失败场景追问成功",
+      "passed": true,
+      "detail": "{\"provider\": \"followup-smoke-b\", \"method\": \"POST\", \"path\": \"/v1/chat/completions\", \"authentication_matches\": true, \"request\": {\"messages\": [{\"role\": \"user\", \"content\": \"请验证首轮失败后仍可追问。\"}, {\"role\": \"assistant\", \"content\": \"模型 B 首轮答案：红色标记。\"}, {\"role\": \"user\", \"content\": \"请继续回答，并说明你是否有首轮答案。\"}], \"model\": \"followup-upstream-b\", \"stream\": true, \"stream_options\": {\"include_usage\": true}}, \"response_content\": \"模型 B 追问答案：红色标记仍然属于我。\", \"response_status\": 200}"
+    },
+    {
+      "name": "两种场景合计恰发送八次比较请求",
+      "passed": true,
+      "detail": "观察到 8 次"
+    },
+    {
+      "name": "成功场景没有 HTTP 5xx 或浏览器错误",
+      "passed": true,
+      "detail": "{\"console_errors\": [], \"page_errors\": [], \"http_5xx\": []}"
+    },
+    {
+      "name": "失败首轮仅产生预期的比较接口 HTTP 502",
+      "passed": true,
+      "detail": "[{\"path\": \"/dashboard/api/model-compare/run\", \"status\": 502, \"scenario\": \"failed-first-turn\"}]"
+    },
+    {
+      "name": "失败场景只有预期的 HTTP 502 控制台网络提示且没有页面异常",
+      "passed": true,
+      "detail": "{\"console_errors\": [{\"scenario\": \"failed-first-turn\", \"message\": \"Failed to load resource: the server responded with a status of 502 (Bad Gateway)\"}], \"page_errors\": []}"
+    },
+    {
+      "name": "验收产物不包含 fixture 认证密钥",
+      "passed": true,
+      "detail": "未发现认证密钥"
+    }
+  ],
+  "artifact_directory": "/tmp/router-comparison-followup-r3.29xs97",
+  "browser_events": {
+    "console_errors": [
+      {
+        "scenario": "failed-first-turn",
+        "message": "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+      }
+    ],
+    "page_errors": [],
+    "http_5xx": [
+      {
+        "path": "/dashboard/api/model-compare/run",
+        "status": 502,
+        "scenario": "failed-first-turn"
+      }
+    ],
+    "compare_requests": [
+      {
+        "model_id": "followup-smoke-a/followup-a",
+        "prompt": "请指出初始问题中的颜色并给出一个简短标记。",
+        "system_prompt": ""
+      },
+      {
+        "model_id": "followup-smoke-b/followup-b",
+        "prompt": "请指出初始问题中的颜色并给出一个简短标记。",
+        "system_prompt": ""
+      },
+      {
+        "model_id": "followup-smoke-a/followup-a",
+        "request": {
+          "model": "followup-upstream-a",
+          "messages": [
+            {
+              "role": "user",
+              "content": "请指出初始问题中的颜色并给出一个简短标记。"
+            },
+            {
+              "role": "assistant",
+              "content": "模型 A 首轮答案：蓝色标记。"
+            },
+            {
+              "role": "user",
+              "content": "基于刚才的回答，复述你自己的标记并说明原因。"
+            }
+          ],
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      },
+      {
+        "model_id": "followup-smoke-b/followup-b",
+        "request": {
+          "model": "followup-upstream-b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "请指出初始问题中的颜色并给出一个简短标记。"
+            },
+            {
+              "role": "assistant",
+              "content": "模型 B 首轮答案：红色标记。"
+            },
+            {
+              "role": "user",
+              "content": "基于刚才的回答，复述你自己的标记并说明原因。"
+            }
+          ],
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      },
+      {
+        "model_id": "followup-smoke-a/followup-a",
+        "prompt": "请验证首轮失败后仍可追问。",
+        "system_prompt": ""
+      },
+      {
+        "model_id": "followup-smoke-b/followup-b",
+        "prompt": "请验证首轮失败后仍可追问。",
+        "system_prompt": ""
+      },
+      {
+        "model_id": "followup-smoke-a/followup-a",
+        "request": {
+          "model": "followup-upstream-a",
+          "messages": [
+            {
+              "role": "user",
+              "content": "请验证首轮失败后仍可追问。"
+            },
+            {
+              "role": "user",
+              "content": "请继续回答，并说明你是否有首轮答案。"
+            }
+          ],
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      },
+      {
+        "model_id": "followup-smoke-b/followup-b",
+        "request": {
+          "model": "followup-upstream-b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "请验证首轮失败后仍可追问。"
+            },
+            {
+              "role": "assistant",
+              "content": "模型 B 首轮答案：红色标记。"
+            },
+            {
+              "role": "user",
+              "content": "请继续回答，并说明你是否有首轮答案。"
+            }
+          ],
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      }
+    ]
+  },
+  "upstream_requests": [
+    {
+      "provider": "followup-smoke-a",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "content": "请指出初始问题中的颜色并给出一个简短标记。",
+            "role": "user"
+          }
+        ],
+        "model": "followup-upstream-a",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 A 首轮答案：蓝色标记。",
+      "response_status": 200
+    },
+    {
+      "provider": "followup-smoke-b",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "content": "请指出初始问题中的颜色并给出一个简短标记。",
+            "role": "user"
+          }
+        ],
+        "model": "followup-upstream-b",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 B 首轮答案：红色标记。",
+      "response_status": 200
+    },
+    {
+      "provider": "followup-smoke-a",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "请指出初始问题中的颜色并给出一个简短标记。"
+          },
+          {
+            "role": "assistant",
+            "content": "模型 A 首轮答案：蓝色标记。"
+          },
+          {
+            "role": "user",
+            "content": "基于刚才的回答，复述你自己的标记并说明原因。"
+          }
+        ],
+        "model": "followup-upstream-a",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 A 追问答案：蓝色标记仍然属于我。",
+      "response_status": 200
+    },
+    {
+      "provider": "followup-smoke-b",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "请指出初始问题中的颜色并给出一个简短标记。"
+          },
+          {
+            "role": "assistant",
+            "content": "模型 B 首轮答案：红色标记。"
+          },
+          {
+            "role": "user",
+            "content": "基于刚才的回答，复述你自己的标记并说明原因。"
+          }
+        ],
+        "model": "followup-upstream-b",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 B 追问答案：红色标记仍然属于我。",
+      "response_status": 200
+    }
+  ],
+  "failure": "",
+  "gateway_url": "http://127.0.0.1:37533",
+  "screenshot": "/tmp/router-comparison-followup-r3.29xs97/router-comparison-followup.png",
+  "markdown_export": "/tmp/router-comparison-followup-r3.29xs97/模型对照追问.md",
+  "failure_screenshot": "/tmp/router-comparison-followup-r3.29xs97/router-comparison-followup-failure.png",
+  "failed_first_turn_upstream_requests": [
+    {
+      "provider": "followup-smoke-a",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "content": "请验证首轮失败后仍可追问。",
+            "role": "user"
+          }
+        ],
+        "model": "followup-upstream-a",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": null,
+      "response_status": 503
+    },
+    {
+      "provider": "followup-smoke-b",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "content": "请验证首轮失败后仍可追问。",
+            "role": "user"
+          }
+        ],
+        "model": "followup-upstream-b",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 B 首轮答案：红色标记。",
+      "response_status": 200
+    },
+    {
+      "provider": "followup-smoke-a",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "请验证首轮失败后仍可追问。"
+          },
+          {
+            "role": "user",
+            "content": "请继续回答，并说明你是否有首轮答案。"
+          }
+        ],
+        "model": "followup-upstream-a",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 A 在追问轮恢复并给出回答。",
+      "response_status": 200
+    },
+    {
+      "provider": "followup-smoke-b",
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "authentication_matches": true,
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "请验证首轮失败后仍可追问。"
+          },
+          {
+            "role": "assistant",
+            "content": "模型 B 首轮答案：红色标记。"
+          },
+          {
+            "role": "user",
+            "content": "请继续回答，并说明你是否有首轮答案。"
+          }
+        ],
+        "model": "followup-upstream-b",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "response_content": "模型 B 追问答案：红色标记仍然属于我。",
+      "response_status": 200
+    }
+  ],
+  "gateway_exit_code": -15,
+  "fixture_secrets_redacted": true
+}

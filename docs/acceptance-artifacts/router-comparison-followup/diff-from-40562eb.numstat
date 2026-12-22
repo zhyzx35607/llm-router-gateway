@@ -1,0 +1,7 @@
+19	0	.github/workflows/ci.yml
+16	2	README.md
+74	0	internal/gateway/model_compare_test.go
+28	10	internal/gateway/web/index.html
+18	0	internal/gateway/web/model-compare.css
+185	47	internal/gateway/web/model-compare.js
+785	0	scripts/smoke_router_comparison_followup.py

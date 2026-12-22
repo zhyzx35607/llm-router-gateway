@@ -680,7 +680,17 @@ providers:
                     not [event for event in context["browser_events"]["http_5xx"] if event["scenario"] == "success"]
                     and not [event for event in context["browser_events"]["console_errors"] if event["scenario"] == "success"]
                     and not context["browser_events"]["page_errors"],
-                    json.dumps(context["browser_events"], ensure_ascii=False),
+                    json.dumps({
+                        "console_errors": [
+                            event for event in context["browser_events"]["console_errors"]
+                            if event["scenario"] == "success"
+                        ],
+                        "page_errors": context["browser_events"]["page_errors"],
+                        "http_5xx": [
+                            event for event in context["browser_events"]["http_5xx"]
+                            if event["scenario"] == "success"
+                        ],
+                    }, ensure_ascii=False),
                 )
                 verify(
                     context,
@@ -688,8 +698,12 @@ providers:
                     [
                         {key: event[key] for key in ("path", "status", "scenario")}
                         for event in context["browser_events"]["http_5xx"]
+                        if event["scenario"] == "failed-first-turn"
                     ] == [{"path": RUN_PATH, "status": 502, "scenario": "failed-first-turn"}],
-                    json.dumps(context["browser_events"]["http_5xx"], ensure_ascii=False),
+                    json.dumps([
+                        event for event in context["browser_events"]["http_5xx"]
+                        if event["scenario"] == "failed-first-turn"
+                    ], ensure_ascii=False),
                 )
                 verify(
                     context,
@@ -699,7 +713,13 @@ providers:
                         "message": "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
                     }]
                     and not context["browser_events"]["page_errors"],
-                    json.dumps(context["browser_events"], ensure_ascii=False),
+                    json.dumps({
+                        "console_errors": [
+                            event for event in context["browser_events"]["console_errors"]
+                            if event["scenario"] == "failed-first-turn"
+                        ],
+                        "page_errors": context["browser_events"]["page_errors"],
+                    }, ensure_ascii=False),
                 )
                 context["status"] = "passed"
                 exit_code = 0
