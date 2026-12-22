@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shlex
 import shutil
@@ -29,6 +30,8 @@ DECOY_MODEL = "fixture-decoy-upstream-model"
 SELECTED_MODEL = "fixture-selected-upstream-model"
 CLIENT_KEY_ENV = "GATEWAY_API_KEY"
 ORIGINAL_MARKER = "ROUTER_HISTORY_CURL_ORIGINAL_PRIVATE_MESSAGE"
+REPLAY_MESSAGE = "router history cURL replay replacement message"
+REDACTED_MESSAGE = "<REPLACE_WITH_MESSAGE>"
 COOKIE_MARKER = "ROUTER_HISTORY_CURL_COOKIE_SECRET"
 QUERY_MARKER = "ROUTER_HISTORY_CURL_QUERY_SECRET"
 RETAINED_FILES = {"validation.json"}
@@ -366,11 +369,20 @@ def run_browser(
 
             expected_export = dict(expected_snapshot)
             del expected_export["router_provider"]
+            expected_export["messages"] = [
+                message | {"content": REDACTED_MESSAGE} if "content" in message else message
+                for message in expected_export["messages"]
+            ]
             exported_body_matches = exported_body == expected_export
-            large_integer_is_exact = f'"seed": {LARGE_INTEGER}' in command
+            redacted_messages_match = command.count(REDACTED_MESSAGE) == sum(
+                "content" in message for message in expected_snapshot["messages"]
+            )
+            large_integer_is_exact = re.search(
+                rf'"seed"\s*:\s*{LARGE_INTEGER}(?!\d)', command,
+            ) is not None
             add_check(validation, "export_replays_exact_full_body",
-                      exported_body_matches and large_integer_is_exact,
-                      "export body equals the saved request minus routing metadata, including an exact >2^53 integer")
+                      exported_body_matches and redacted_messages_match and large_integer_is_exact,
+                      "export body preserves every field except redacted message content and keeps the exact >2^53 integer")
 
             no_actual_credentials = all(
                 secret not in command for secret in (provider_key, decoy_key, client_key)
@@ -501,7 +513,13 @@ def main() -> int:
         )
 
         phase = "curl_replay"
-        exit_code, stdout, response_headers = execute_command(command, work_dir, client_key)
+        replay_command = command.replace(
+            REDACTED_MESSAGE, json.dumps(REPLAY_MESSAGE, ensure_ascii=False)[1:-1],
+        )
+        add_check(validation, "redacted_message_replaced_for_replay",
+                  REDACTED_MESSAGE not in replay_command and ORIGINAL_MARKER not in replay_command,
+                  "replay substitutes synthetic message text without restoring the original private request")
+        exit_code, stdout, response_headers = execute_command(replay_command, work_dir, client_key)
         status_line = next((line for line in stdout.splitlines() if line.startswith("SMOKE_HTTP_STATUS:")), "")
         replay_status = status_line.partition(":")[2]
         add_check(validation, "curl_replay_succeeded", exit_code == 0 and replay_status == "200",
@@ -515,6 +533,10 @@ def main() -> int:
         upstream_requests = upstream.snapshot()
         expected_upstream = dict(initial_request_payload())
         expected_upstream["model"] = SELECTED_MODEL
+        expected_upstream["messages"] = [
+            message | {"content": REPLAY_MESSAGE} if "content" in message else message
+            for message in expected_upstream["messages"]
+        ]
         add_check(validation, "only_selected_upstream_served_replay",
                   len(upstream_requests) == 2
                   and upstream_requests[1]["path"] == "/v1/chat/completions"

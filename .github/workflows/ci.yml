@@ -7,8 +7,9 @@ on:
     branches: [main]
 
 jobs:
-  go:
+  go-core:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -47,6 +48,16 @@ jobs:
       - run: node --test scripts/route-usage-summary.test.js
       - run: node --test scripts/trial-route-details.test.js
       - run: go build ./...
+
+  cli-smoke-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
       - name: 核验路由目标请求摘要
         run: bash scripts/smoke_route_usage_summary.sh
       - run: bash scripts/smoke_usage_summary.sh
@@ -69,6 +80,16 @@ jobs:
             python3 -m pip install 'requests>=2,<3'
           fi
           bash scripts/smoke-request-curl.sh
+
+  browser-smoke-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
       - name: Install Playwright for browser smoke tests
         run: |
           if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
@@ -155,6 +176,26 @@ jobs:
           bash scripts/smoke_route_dry_run.sh
       - name: 核验命令行路由预览
         run: bash scripts/smoke_route_preview.sh
+
+  browser-smoke-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - name: Install Playwright for browser smoke tests
+        run: |
+          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
+            echo "Playwright Chromium is already available."
+          else
+            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+            python3 -m pip install playwright
+            python3 -m playwright install --with-deps chromium
+          fi
       - name: Smoke test route usage report
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
@@ -185,6 +226,26 @@ jobs:
         with:
           name: streaming-trial-browser-smoke
           path: ${{ runner.temp }}/streaming-trial-artifacts/
+
+  browser-smoke-c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - name: Install Playwright for browser smoke tests
+        run: |
+          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
+            echo "Playwright Chromium is already available."
+          else
+            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+            python3 -m pip install playwright
+            python3 -m playwright install --with-deps chromium
+          fi
       - name: Smoke test dashboard connection check
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
@@ -264,6 +325,26 @@ jobs:
         with:
           name: console-chat-curl-browser-smoke
           path: ${{ runner.temp }}/console-chat-curl-artifacts/
+
+  browser-smoke-d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - name: Install Playwright for browser smoke tests
+        run: |
+          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
+            echo "Playwright Chromium is already available."
+          else
+            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+            python3 -m pip install playwright
+            python3 -m playwright install --with-deps chromium
+          fi
       - name: Smoke test model comparison browser flow
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
@@ -334,6 +415,26 @@ jobs:
         with:
           name: curl-import-browser-smoke
           path: ${{ runner.temp }}/curl-import-artifacts/
+
+  browser-smoke-e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - name: Install Playwright for browser smoke tests
+        run: |
+          if python3 -B -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); p.chromium.launch().close(); p.stop()' 2>/dev/null; then
+            echo "Playwright Chromium is already available."
+          else
+            python3 -m venv "$RUNNER_TEMP/template-curl-playwright"
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+            python3 -m pip install playwright
+            python3 -m playwright install --with-deps chromium
+          fi
       - name: Smoke test redacted cURL replay
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
@@ -346,6 +447,33 @@ jobs:
         with:
           name: redacted-curl-replay-browser-smoke
           path: ${{ runner.temp }}/redacted-curl-replay-artifacts/
+      - name: Smoke test copied cURL from router request history
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export TMPDIR="$RUNNER_TEMP"
+          export ROUTER_HISTORY_CURL_ARTIFACT_DIR="$RUNNER_TEMP/router-history-curl-artifacts"
+          mkdir -p "$ROUTER_HISTORY_CURL_ARTIFACT_DIR"
+          python3 -B scripts/smoke_router_history_curl.py
+          test -s "$ROUTER_HISTORY_CURL_ARTIFACT_DIR/validation.json"
+          python3 - "$ROUTER_HISTORY_CURL_ARTIFACT_DIR/validation.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          validation = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert validation.get("status") == "passed", validation
+          assert validation.get("script_exit_code") == 0, validation
+          checks = validation.get("checks", [])
+          assert checks and all(check.get("passed") for check in checks), checks
+          print(f"router history cURL smoke verified {len(checks)} checks")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-history-curl-browser-smoke
+          path: ${{ runner.temp }}/router-history-curl-artifacts/
       - name: Smoke test streaming playground
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
@@ -395,6 +523,16 @@ jobs:
         with:
           name: history-to-debug-browser-smoke
           path: ${{ runner.temp }}/history-debug-artifacts/
+
+  cli-smoke-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
       - run: bash scripts/smoke-request-replay.sh
       - name: Smoke test request CSV export
         run: bash scripts/smoke_request_csv_export.sh
