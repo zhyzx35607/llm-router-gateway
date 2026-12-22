@@ -93,12 +93,39 @@ jobs:
         run: |
           git diff --check
           test -s "$ROUTER_HISTORY_CURL_ARTIFACT_DIR/validation.json"
-          scan_status=0
-          rg -l 'ROUTER_HISTORY_CURL_(ORIGINAL_PRIVATE_MESSAGE|COOKIE_SECRET|QUERY_SECRET)|Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$ROUTER_HISTORY_CURL_ARTIFACT_DIR" || scan_status=$?
-          if [ "$scan_status" -ne 1 ]; then
-            echo 'Sensitive content found or retained evidence scan failed.'
-            exit 1
-          fi
+          python3 -B - "$ROUTER_HISTORY_CURL_ARTIFACT_DIR" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          artifact_dir = Path(sys.argv[1])
+          pattern = re.compile(
+              rb'ROUTER_HISTORY_CURL_(?:ORIGINAL_PRIVATE_MESSAGE|COOKIE_SECRET|QUERY_SECRET)'
+              rb'|Bearer[ \t]+[A-Za-z0-9._-]{20,}'
+              rb'|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----'
+          )
+          matches = []
+          scan_errors = []
+          for path in artifact_dir.rglob('*'):
+              if not path.is_file():
+                  continue
+              try:
+                  data = path.read_bytes()
+              except OSError as error:
+                  scan_errors.append(f'{path}: {error}')
+                  continue
+              if pattern.search(data):
+                  matches.append(path)
+          if scan_errors:
+              print('Retained evidence scan could not read:')
+              print('\n'.join(str(path) for path in scan_errors))
+              raise SystemExit(2)
+          if matches:
+              print('Sensitive content found in retained evidence:')
+              print('\n'.join(str(path) for path in matches))
+              raise SystemExit(1)
+          print(f'Retained evidence secret scan passed: {artifact_dir}')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
