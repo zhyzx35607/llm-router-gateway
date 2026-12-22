@@ -93,8 +93,11 @@ func TestRequestDetailCurlSnapshotSanitizesCredentialsAndPreservesNumbers(t *tes
 	if err := json.Unmarshal([]byte(detail.ReplayRequestCurlJSON), &exported); err != nil {
 		t.Fatal(err)
 	}
-	if exported.Model != "local" || exported.Seed.String() != "9007199254740993" || exported.Metadata.Sequence.String() != "9007199254740995" || len(exported.Metadata.Items) != 1 || exported.Metadata.Items[0].Count.String() != "9007199254740997" || exported.Metadata.Headers["X-Trace"] != "keep-trace" || exported.Endpoint != "https://example.test/path?keep=value" || !strings.Contains(detail.ReplayRequestCurlJSON, "Keep this prompt.") {
+	if exported.Model != "local" || exported.Seed.String() != "9007199254740993" || exported.Metadata.Sequence.String() != "9007199254740995" || len(exported.Metadata.Items) != 1 || exported.Metadata.Items[0].Count.String() != "9007199254740997" || exported.Metadata.Headers["X-Trace"] != "keep-trace" || exported.Endpoint != "https://example.test/path?keep=value" || strings.Contains(detail.ReplayRequestCurlJSON, "Keep this prompt.") {
 		t.Fatalf("curl snapshot lost safe inputs or numeric precision: %s", detail.ReplayRequestCurlJSON)
+	}
+	if strings.Count(detail.ReplayRequestCurlJSON, replayMessagePlaceholder) != 1 {
+		t.Fatalf("curl snapshot did not preserve a literal replaceable message placeholder: %s", detail.ReplayRequestCurlJSON)
 	}
 	for _, forbidden := range []string{
 		`"router_provider"`, "nested-api-secret", "header-secret", "custom-header-secret", "array-secret", "query-secret", "user:password",

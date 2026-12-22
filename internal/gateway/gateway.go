@@ -2637,17 +2637,69 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(replayRequestForCurl, "router_provider")
-		replayRequestCurlJSON, err = json.Marshal(replayRequestForCurl)
+		if err := redactReplayMessagesForCurl(replayRequestForCurl); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not redact request replay messages"})
+			return
+		}
+		var replayRequestCurlJSONBuffer bytes.Buffer
+		replayRequestCurlJSONEncoder := json.NewEncoder(&replayRequestCurlJSONBuffer)
+		replayRequestCurlJSONEncoder.SetEscapeHTML(false)
+		err = replayRequestCurlJSONEncoder.Encode(replayRequestForCurl)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode request replay snapshot"})
 			return
 		}
+		replayRequestCurlJSON = bytes.TrimSuffix(replayRequestCurlJSONBuffer.Bytes(), []byte("\n"))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSONWithoutHTMLEscaping(w, http.StatusOK, map[string]any{
 		"request":                  found,
 		"replay_request":           replayRequest,
 		"replay_request_curl_json": string(replayRequestCurlJSON),
 	})
+}
+
+const replayMessagePlaceholder = "<REPLACE_WITH_MESSAGE>"
+
+func redactReplayMessagesForCurl(replayRequest map[string]json.RawMessage) error {
+	rawMessages, ok := replayRequest["messages"]
+	if !ok {
+		return nil
+	}
+	var messages []json.RawMessage
+	if err := json.Unmarshal(rawMessages, &messages); err != nil {
+		return err
+	}
+	for index, rawMessage := range messages {
+		var message map[string]json.RawMessage
+		if err := json.Unmarshal(rawMessage, &message); err != nil {
+			return err
+		}
+		if message == nil {
+			continue
+		}
+		if _, ok := message["content"]; !ok {
+			continue
+		}
+		message["content"] = json.RawMessage(`"<REPLACE_WITH_MESSAGE>"`)
+		var messageBuffer bytes.Buffer
+		messageEncoder := json.NewEncoder(&messageBuffer)
+		messageEncoder.SetEscapeHTML(false)
+		if err := messageEncoder.Encode(message); err != nil {
+			return err
+		}
+		messages[index] = bytes.TrimSuffix(messageBuffer.Bytes(), []byte("\n"))
+	}
+	if messages == nil {
+		return nil
+	}
+	var messagesBuffer bytes.Buffer
+	messagesEncoder := json.NewEncoder(&messagesBuffer)
+	messagesEncoder.SetEscapeHTML(false)
+	if err := messagesEncoder.Encode(messages); err != nil {
+		return err
+	}
+	replayRequest["messages"] = bytes.TrimSuffix(messagesBuffer.Bytes(), []byte("\n"))
+	return nil
 }
 
 const usagePricingBasis = "所有费用均以 USD 估算，按当前保存的每千令牌单价回算所选日期；缓存输入单价未填写时按普通输入单价计算。上游未返回缓存令牌数时，已知输入令牌按普通输入单价估算。上游未返回完整输入/输出用量的请求显示为用量未知，不计入费用。"
@@ -3163,6 +3215,15 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	var stream bool
 	_ = json.Unmarshal(input["stream"], &stream)
+	started := time.Now()
+	keyID := inboundKeyID(r)
+	lastFailureReason := ""
+	attempts := make([]ModelAttempt, 0, len(routes))
+	replayProvider := ""
+	if len(routes) == 1 {
+		replayProvider = routes[0].Provider.Name
+	}
+	replayRequest := request_replay.Capture(input, routes[0].Alias, profileName, replayProvider)
 	if stream {
 		var options map[string]json.RawMessage
 		_ = json.Unmarshal(input["stream_options"], &options)
@@ -3174,15 +3235,6 @@ func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		input["stream_options"], _ = json.Marshal(options)
 	}
-	started := time.Now()
-	keyID := inboundKeyID(r)
-	lastFailureReason := ""
-	attempts := make([]ModelAttempt, 0, len(routes))
-	replayProvider := ""
-	if len(routes) == 1 {
-		replayProvider = routes[0].Provider.Name
-	}
-	replayRequest := request_replay.Capture(input, routes[0].Alias, profileName, replayProvider)
 	for index, model := range routes {
 		if r.Context().Err() != nil {
 			return
@@ -3723,4 +3775,12 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeJSONWithoutHTMLEscaping(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
 }

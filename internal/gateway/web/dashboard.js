@@ -3996,7 +3996,7 @@ function redactedCurlCommand(replayRequest, replayRequestJSON) {
   const stream = replayRequest.stream === true;
   const continuation = String.fromCharCode(92);
   const headers = [
-    `curl --fail --show-error ${stream ? '-N ' : ''}-X POST ${quote(endpoint)}`,
+    `${stream ? 'curl -N' : 'curl'} --fail --show-error -X POST ${quote(endpoint)}`,
     `-H ${quote('Content-Type: application/json')}`,
     '-H "Authorization: Bearer ${GATEWAY_API_KEY}"',
   ];
