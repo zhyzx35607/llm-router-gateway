@@ -4,6 +4,10 @@ const compareModelStatus = document.querySelector('#compare-model-status');
 const compareForm = document.querySelector('#model-compare-form');
 const comparePrompt = document.querySelector('#compare-prompt');
 const compareSystemPrompt = document.querySelector('#compare-system-prompt');
+const compareMaterialInput = document.querySelector('#compare-material-files');
+const compareMaterialReplaceInput = document.querySelector('#compare-material-replace-file');
+const compareMaterialStatus = document.querySelector('#compare-material-status');
+const compareMaterialList = document.querySelector('#compare-material-list');
 const compareRunButton = document.querySelector('#compare-run');
 const compareRunStatus = document.querySelector('#compare-run-status');
 const compareResults = document.querySelector('#compare-results');
@@ -20,6 +24,8 @@ const compareConfirmation = document.querySelector('#compare-confirmation');
 const compareConfirmationPrompt = document.querySelector('#compare-confirmation-prompt');
 const compareConfirmationSystemWrap = document.querySelector('#compare-confirmation-system-wrap');
 const compareConfirmationSystem = document.querySelector('#compare-confirmation-system');
+const compareConfirmationMaterialStatus = document.querySelector('#compare-confirmation-material-status');
+const compareConfirmationMaterials = document.querySelector('#compare-confirmation-materials');
 const compareConfirmationModels = document.querySelector('#compare-confirmation-models');
 const compareConfirmationCancel = document.querySelector('#compare-confirmation-cancel');
 const compareConfirmationSubmit = document.querySelector('#compare-confirmation-submit');
@@ -30,8 +36,171 @@ let lastComparison = null;
 let comparisonHistory = [];
 let comparisonRunning = false;
 let pendingComparison = null;
+let compareMaterials = [];
+let compareMaterialsLoading = false;
+let compareMaterialReplacementID = '';
 const compareHistoryStorageKey = 'llm-router-gateway.model-compare.history.v1';
 const compareRequestTimeoutMS = 60_000;
+
+function normalizeCompareMaterials(materials) {
+  if (!Array.isArray(materials)) return [];
+  return materials
+    .filter((material) => material && typeof material.name === 'string' && typeof material.content === 'string')
+    .map((material) => ({
+      id: typeof material.id === 'string' && material.id ? material.id : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: material.name,
+      content: material.content,
+      status: material.content.length === 0 ? 'empty' : 'loaded',
+    }));
+}
+
+function compareMaterialStatusText(materials) {
+  if (!materials.length) return '尚未添加材料；本次可只比较共同问题。';
+  const emptyCount = materials.filter((material) => material.status === 'empty').length;
+  const emptySummary = emptyCount ? `，其中 ${emptyCount} 份为空文件` : '';
+  return `已添加 ${materials.length} 份材料${emptySummary}；提交时会将完整原文拼入共同问题。`;
+}
+
+function setCompareMaterialStatus(message, isError = false) {
+  compareMaterialStatus.textContent = message;
+  compareMaterialStatus.classList.toggle('error', isError);
+}
+
+function materialStatusLabel(material) {
+  return material.status === 'empty' ? '空文件' : 'UTF-8 原文';
+}
+
+function appendMaterialPreview(container, material, index, includeControls) {
+  const card = document.createElement('article');
+  card.className = 'compare-material-card';
+  const heading = document.createElement('div');
+  heading.className = 'compare-material-card-heading';
+  const identity = document.createElement('div');
+  identity.className = 'compare-material-identity';
+  const name = document.createElement('span');
+  name.className = 'compare-material-name';
+  name.textContent = `${index + 1}. ${material.name}`;
+  const status = document.createElement('span');
+  status.className = `compare-material-state${material.status === 'empty' ? ' is-empty' : ''}`;
+  status.textContent = materialStatusLabel(material);
+  identity.append(name, status);
+  heading.append(identity);
+  if (includeControls) {
+    const actions = document.createElement('div');
+    actions.className = 'compare-material-actions';
+    const replace = document.createElement('button');
+    replace.className = 'text-button';
+    replace.type = 'button';
+    replace.textContent = '替换';
+    replace.disabled = comparisonRunning || compareMaterialsLoading;
+    replace.setAttribute('aria-label', `替换材料 ${material.name}`);
+    replace.addEventListener('click', () => {
+      compareMaterialReplacementID = material.id;
+      compareMaterialReplaceInput.value = '';
+      compareMaterialReplaceInput.click();
+    });
+    const remove = document.createElement('button');
+    remove.className = 'text-button';
+    remove.type = 'button';
+    remove.textContent = '移除';
+    remove.disabled = comparisonRunning || compareMaterialsLoading;
+    remove.setAttribute('aria-label', `移除材料 ${material.name}`);
+    remove.addEventListener('click', () => {
+      compareMaterials = compareMaterials.filter((candidate) => candidate.id !== material.id);
+      renderCompareMaterials();
+      handleCompareEdit();
+    });
+    actions.append(replace, remove);
+    heading.append(actions);
+  }
+  const preview = document.createElement('details');
+  preview.className = 'compare-material-preview';
+  if (!includeControls) preview.open = true;
+  const summary = document.createElement('summary');
+  summary.textContent = includeControls ? '预览完整原文' : '完整原文';
+  const content = document.createElement('pre');
+  content.textContent = material.content || '（空文件）';
+  preview.append(summary, content);
+  card.append(heading, preview);
+  container.append(card);
+}
+
+function renderCompareMaterials() {
+  compareMaterials = normalizeCompareMaterials(compareMaterials);
+  compareMaterialList.replaceChildren();
+  compareMaterials.forEach((material, index) => appendMaterialPreview(compareMaterialList, material, index, true));
+  setCompareMaterialStatus(compareMaterialStatusText(compareMaterials));
+}
+
+async function readCompareMaterial(file) {
+  if (!/\.(txt|md)$/i.test(file.name)) throw new Error(`${file.name}：仅支持 .txt 或 .md 文件。`);
+  const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: file.name,
+    content,
+    status: content.length ? 'loaded' : 'empty',
+  };
+}
+
+async function loadCompareMaterials(files, replacementID = '') {
+  if (!files.length || comparisonRunning || compareMaterialsLoading) return;
+  compareMaterialsLoading = true;
+  updateCompareControls();
+  renderCompareMaterials();
+  const loaded = [];
+  const errors = [];
+  for (const file of files) {
+    try {
+      loaded.push(await readCompareMaterial(file));
+    } catch (error) {
+      errors.push(error instanceof TypeError
+        ? `${file.name}：文件不是有效的 UTF-8 文本。`
+        : (error.message || `${file.name}：无法读取文件。`));
+    }
+  }
+  if (replacementID) {
+    if (loaded.length) {
+      compareMaterials = compareMaterials.map((material) => material.id === replacementID ? loaded[0] : material);
+      if (!compareMaterials.some((material) => material.id === replacementID)) compareMaterials.push(loaded[0]);
+    }
+  } else {
+    compareMaterials.push(...loaded);
+  }
+  compareMaterialsLoading = false;
+  renderCompareMaterials();
+  updateCompareControls();
+  if (loaded.length) handleCompareEdit();
+  if (errors.length) setCompareMaterialStatus(errors.join('；'), true);
+}
+
+function compareRequestBody(model, prompt, systemPrompt, materials) {
+  return {
+    model_id: model.id,
+    prompt: createCompareRequestPrompt(prompt, materials),
+    system_prompt: systemPrompt,
+  };
+}
+
+function formatCompareMaterialsForPrompt(materials) {
+  return materials.map((material, index) => `\n\n[对照材料 ${index + 1}：${material.name}（${materialStatusLabel(material)}）]\n${material.content}`).join('');
+}
+
+function createCompareRequestPrompt(prompt, materials) {
+  return `${prompt}${formatCompareMaterialsForPrompt(materials)}`;
+}
+
+function formatCompareSnapshot(comparison) {
+  const lines = [`本次问题：\n${comparison.prompt || ''}`];
+  if (comparison.systemPrompt) lines.push(`系统提示：\n${comparison.systemPrompt}`);
+  const materials = normalizeCompareMaterials(comparison.materials);
+  lines.push(`对照材料状态：\n${compareMaterialStatusText(materials)}`);
+  materials.forEach((material, index) => {
+    lines.push(`材料 ${index + 1}：${material.name}（${materialStatusLabel(material)}）\n${material.content || '（空文件）'}`);
+  });
+  lines.push(`所选模型：\n${(comparison.results || []).map((result) => `${result.provider || '服务商未知'} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
+  return lines.join('\n\n');
+}
 
 function selectedCompareModels() {
   const selectedIDs = new Set([...compareModelList.querySelectorAll('input:checked')].map((input) => input.value));
@@ -47,9 +216,11 @@ function updateCompareControls() {
     checkbox.disabled = comparisonRunning || (!checkbox.checked && selected >= 2);
   });
   compareModelCount.textContent = `${selected} / 2 个已选`;
-  compareRunButton.disabled = comparisonRunning || selected !== 2 || !hasPrompt;
+  compareRunButton.disabled = comparisonRunning || compareMaterialsLoading || selected !== 2 || !hasPrompt;
   comparePrompt.disabled = comparisonRunning;
   compareSystemPrompt.disabled = comparisonRunning;
+  compareMaterialInput.disabled = comparisonRunning || compareMaterialsLoading;
+  compareMaterialReplaceInput.disabled = comparisonRunning || compareMaterialsLoading;
   compareRunButton.querySelector('span:first-child').textContent = comparisonRunning ? '正在对照…' : '开始对照';
   if (!comparisonRunning && compareModels.length) {
     compareRunStatus.textContent = selected < 2
@@ -115,11 +286,15 @@ function showCompareConfirmation(prompt, systemPrompt, source) {
     models: [...selected],
     prompt: prompt.trim(),
     systemPrompt: systemPrompt.trim(),
+    materials: normalizeCompareMaterials(compareMaterials),
     source,
   };
   compareConfirmationPrompt.textContent = pendingComparison.prompt;
   compareConfirmationSystem.textContent = pendingComparison.systemPrompt;
   compareConfirmationSystemWrap.hidden = !pendingComparison.systemPrompt;
+  compareConfirmationMaterialStatus.textContent = compareMaterialStatusText(pendingComparison.materials);
+  compareConfirmationMaterials.replaceChildren();
+  pendingComparison.materials.forEach((material, index) => appendMaterialPreview(compareConfirmationMaterials, material, index, false));
   compareConfirmationModels.replaceChildren();
   pendingComparison.models.forEach((model) => {
     const item = document.createElement('li');
@@ -461,7 +636,7 @@ function setCompareCardResult(card, model, result, elapsedMS) {
   };
 }
 
-async function requestCompareModel(model, prompt, systemPrompt, card) {
+async function requestCompareModel(model, requestBody, card) {
   const startedAt = performance.now();
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), compareRequestTimeoutMS);
@@ -473,7 +648,7 @@ async function requestCompareModel(model, prompt, systemPrompt, card) {
     const response = await fetch('/dashboard/api/model-compare/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ model_id: model.id, prompt, system_prompt: systemPrompt }),
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
     const raw = await response.text();
@@ -532,6 +707,16 @@ function markdownContent(comparison) {
   if (comparison.systemPrompt) {
     const fence = markdownFence(comparison.systemPrompt);
     lines.push('## 系统提示', '', fence, comparison.systemPrompt, fence, '');
+  }
+  const materials = normalizeCompareMaterials(comparison.materials);
+  lines.push('## 对照材料', '');
+  if (!materials.length) {
+    lines.push('本次未附加材料。', '');
+  } else {
+    materials.forEach((material, index) => {
+      const fence = markdownFence(material.content);
+      lines.push(`### 材料 ${index + 1}：${material.name}`, '', `- 状态：${materialStatusLabel(material)}`, '', fence, material.content || '（空文件）', fence, '');
+    });
   }
   for (const result of comparison.results) {
     const details = [result.provider, result.alias || result.model_id, result.upstream_model].filter(Boolean).join(' · ');
@@ -620,6 +805,8 @@ function displayComparison(comparison) {
   lastComparison = comparison;
   comparePrompt.value = comparison.prompt || '';
   compareSystemPrompt.value = comparison.systemPrompt || '';
+  compareMaterials = normalizeCompareMaterials(comparison.materials);
+  renderCompareMaterials();
   const selectedIDs = new Set((comparison.results || []).map((result) => result.model_id).filter(Boolean));
   compareModelList.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
     checkbox.checked = selectedIDs.has(checkbox.value);
@@ -636,10 +823,7 @@ function displayComparison(comparison) {
     const card = makeResultCard(model);
     setCompareCardResult(card, model, result, null);
   });
-  const snapshotLines = [`本次问题：\n${comparison.prompt || ''}`];
-  if (comparison.systemPrompt) snapshotLines.push(`系统提示：\n${comparison.systemPrompt}`);
-  snapshotLines.push(`所选模型：\n${(comparison.results || []).map((result) => `${result.provider || '服务商未知'} · ${result.alias || result.model_id}（${result.upstream_model || '上游名称未知'}）`).join('、')}`);
-  compareSnapshot.textContent = snapshotLines.join('\n\n');
+  compareSnapshot.textContent = formatCompareSnapshot(comparison);
   compareSnapshot.hidden = false;
   compareExportButton.disabled = !(comparison.results || []).length;
   compareExportCSVButton.disabled = !(comparison.results || []).length;
@@ -648,12 +832,22 @@ function displayComparison(comparison) {
   compareRunStatus.textContent = '已打开本地对比记录。';
 }
 
-async function runComparison(selected, prompt, systemPrompt) {
+async function runComparison(selected, prompt, systemPrompt, materials) {
   if (comparisonRunning) return;
   if (selected.length !== 2) {
     const message = '请先在模型对照区选择两个模型，再发起对照。';
     compareRunStatus.textContent = message;
     compareRunStatus.classList.add('error');
+    return;
+  }
+
+  const requestBodies = selected.map((model) => compareRequestBody(model, prompt, systemPrompt, materials));
+  const oversized = requestBodies.some((body) => new TextEncoder().encode(JSON.stringify(body)).length > (1 << 20));
+  if (oversized) {
+    const message = '问题和材料合并后的请求超过网关 1 MiB 限制；请精简问题或移除材料后重试，内容不会自动截断。';
+    compareRunStatus.textContent = message;
+    compareRunStatus.classList.add('error');
+    if (materials.length) setCompareMaterialStatus(message, true);
     return;
   }
 
@@ -668,6 +862,7 @@ async function runComparison(selected, prompt, systemPrompt) {
   lastComparison = {
     prompt,
     systemPrompt,
+    materials: normalizeCompareMaterials(materials),
     createdAt: new Date().toLocaleString('zh-CN'),
     results: selected.map((model) => ({
       model_id: model.id,
@@ -685,14 +880,14 @@ async function runComparison(selected, prompt, systemPrompt) {
       status: 'pending',
     })),
   };
-  compareSnapshot.textContent = `本次问题：\n${prompt}${systemPrompt ? `\n\n系统提示：\n${systemPrompt}` : ''}\n\n所选模型：\n${selected.map((model) => `${model.provider || '服务商未知'} · ${model.alias || model.id}（${model.upstream_model || '上游名称未知'}）`).join('、')}`;
+  compareSnapshot.textContent = formatCompareSnapshot(lastComparison);
   compareSnapshot.hidden = false;
   compareExportButton.disabled = false;
   compareExportCSVButton.disabled = false;
   updateComparisonSummary(lastComparison);
   updateCompareControls();
 
-  const results = await Promise.all(cards.map(([model, card]) => requestCompareModel(model, prompt, systemPrompt, card)));
+  const results = await Promise.all(cards.map(([model, card], index) => requestCompareModel(model, requestBodies[index], card)));
   const failures = results.filter((result) => result.error).length;
   compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
   comparisonRunning = false;
@@ -724,7 +919,7 @@ compareConfirmationSubmit.addEventListener('click', async () => {
     handleCompareEdit();
   }
   if (confirmed.source === 'playground') setPlaygroundCompareStatus('已确认，正在请求所选模型…');
-  await runComparison(confirmed.models, confirmed.prompt, confirmed.systemPrompt);
+  await runComparison(confirmed.models, confirmed.prompt, confirmed.systemPrompt, confirmed.materials);
   if (confirmed.source === 'playground') {
     setPlaygroundCompareStatus('对照已完成；请在模型回答区查看各模型结果。');
     compareResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -745,6 +940,18 @@ window.addEventListener('model-compare:playground', (event) => {
 
 comparePrompt.addEventListener('input', handleCompareEdit);
 compareSystemPrompt.addEventListener('input', handleCompareEdit);
+compareMaterialInput.addEventListener('change', async () => {
+  const files = [...compareMaterialInput.files];
+  compareMaterialInput.value = '';
+  await loadCompareMaterials(files);
+});
+compareMaterialReplaceInput.addEventListener('change', async () => {
+  const files = [...compareMaterialReplaceInput.files];
+  const replacementID = compareMaterialReplacementID;
+  compareMaterialReplaceInput.value = '';
+  compareMaterialReplacementID = '';
+  await loadCompareMaterials(files, replacementID);
+});
 compareHistorySelect.addEventListener('change', updateCompareHistoryControls);
 compareHistoryOpenButton.addEventListener('click', () => {
   const comparison = comparisonHistory.find((record) => record.id === compareHistorySelect.value);
