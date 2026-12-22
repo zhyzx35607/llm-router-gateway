@@ -161,8 +161,9 @@ async function loadCompareMaterials(files, replacementID = '') {
   }
   if (replacementID) {
     if (loaded.length) {
-      compareMaterials = compareMaterials.map((material) => material.id === replacementID ? loaded[0] : material);
-      if (!compareMaterials.some((material) => material.id === replacementID)) compareMaterials.push(loaded[0]);
+      const replacementIndex = compareMaterials.findIndex((material) => material.id === replacementID);
+      if (replacementIndex >= 0) compareMaterials[replacementIndex] = loaded[0];
+      else compareMaterials.push(loaded[0]);
     }
   } else {
     compareMaterials.push(...loaded);
@@ -889,9 +890,10 @@ async function runComparison(selected, prompt, systemPrompt, materials) {
 
   const results = await Promise.all(cards.map(([model, card], index) => requestCompareModel(model, requestBodies[index], card)));
   const failures = results.filter((result) => result.error).length;
-  compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
   comparisonRunning = false;
   updateCompareControls();
+  compareRunStatus.textContent = failures ? '对照已完成，部分模型调用失败。' : '所有模型均已完成回答。';
+  compareRunStatus.classList.toggle('error', failures > 0);
   saveComparisonHistory(lastComparison);
 }
 
