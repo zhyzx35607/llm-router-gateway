@@ -3979,50 +3979,58 @@ function requestRedactedCurlState(request) {
       loading: false,
       loaded: false,
       command: '',
-      status: '正在读取可用的模板信息…',
+      status: '正在读取可用的脱敏请求快照…',
       error: false,
     });
   }
   return requestRedactedCurlStates.get(request.id);
 }
 
-function redactedCurlCommand(model, stream) {
+function redactedCurlCommand(replayRequest, replayRequestJSON) {
   const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
   const endpoint = `${window.location.origin}/v1/chat/completions`;
-  const body = {
-    model,
-    messages: [{ role: 'user', content: '<REPLACE_WITH_MESSAGE>' }],
-    stream,
-  };
+  const provider = replayRequest.router_provider;
+  if (typeof provider === 'string' && /[\r\n]/.test(provider)) {
+    throw new Error('记录中的服务商路由值无效，无法生成 cURL 命令。');
+  }
+  const stream = replayRequest.stream === true;
   const continuation = String.fromCharCode(92);
   const headers = [
-    `curl ${stream ? '-N ' : ''}-sS ${quote(endpoint)}`,
+    `curl --fail --show-error ${stream ? '-N ' : ''}-X POST ${quote(endpoint)}`,
     `-H ${quote('Content-Type: application/json')}`,
     '-H "Authorization: Bearer ${GATEWAY_API_KEY}"',
-  ].join(` ${continuation}\n  `);
-  return `${headers} ${continuation}\n  --data-binary @- <<'JSON'\n${JSON.stringify(body, null, 2)}\nJSON`;
+  ];
+  if (typeof provider === 'string' && provider.trim()) {
+    headers.push(`-H ${quote(`X-Router-Provider: ${provider.trim()}`)}`);
+  }
+  headers.push('--data-binary @- <<\'JSON\'');
+  const command = headers.join(` ${continuation}\n  `);
+  return `${command}\n${replayRequestJSON}\nJSON`;
 }
 
 async function loadRequestRedactedCurl(id, state) {
   if (state.loading || state.loaded) return;
   state.loading = true;
-  state.status = '正在读取可用的模板信息…';
+  state.status = '正在读取可用的脱敏请求快照…';
   try {
     const result = await fetch(`/api/requests/${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
     if (!result.ok) throw new Error(`无法读取请求详情（${result.status}）`);
     const payload = await result.json();
     const replayRequest = payload?.replay_request;
     if (!replayRequest || typeof replayRequest !== 'object' || Array.isArray(replayRequest)) {
-      throw new Error('记录中没有可用的请求元数据，无法生成模板。');
+      throw new Error('记录中没有可用的脱敏请求快照，无法生成 cURL 命令。');
     }
-    if (typeof replayRequest.model !== 'string' || !replayRequest.model.trim() || typeof replayRequest.stream !== 'boolean') {
-      throw new Error('记录缺少有效的模型别名或明确的 stream 布尔值，无法生成模板。');
+    if (typeof replayRequest.model !== 'string' || !replayRequest.model.trim()) {
+      throw new Error('记录缺少有效的模型别名，无法生成 cURL 命令。');
     }
-    state.command = redactedCurlCommand(replayRequest.model.trim(), replayRequest.stream);
-    state.status = '模板已生成；请替换消息占位符并确认网关凭据环境变量。';
+    if (typeof payload?.replay_request_curl_json !== 'string' || !payload.replay_request_curl_json.trim()) {
+      throw new Error('记录中没有可用的脱敏请求快照，无法生成 cURL 命令。');
+    }
+    state.command = redactedCurlCommand(replayRequest, payload.replay_request_curl_json);
+    state.status = '已生成可复跑命令；认证凭据使用 GATEWAY_API_KEY 环境变量，执行或分享前请检查保留的请求正文。';
     state.error = false;
   } catch (error) {
-    state.status = error.message || '无法生成脱敏 cURL 模板。';
+    state.status = error.message || '无法生成脱敏 cURL 命令。';
     state.error = true;
   } finally {
     state.loading = false;
@@ -4034,8 +4042,8 @@ async function loadRequestRedactedCurl(id, state) {
 function renderRequestRedactedCurl(request) {
   const state = requestRedactedCurlState(request);
   const section = element('section', 'request-detail-redacted-curl-panel');
-  section.append(element('div', 'request-detail-label', '失败请求脱敏 cURL 模板'));
-  section.append(element('p', 'request-detail-redacted-curl-note', '展开详情会读取已留存的请求元数据；模板仅提取模型别名和明确记录的 stream 参数，不包含历史消息、凭据、Cookie 或查询串密钥，也不会恢复其他未记录字段，因此不是完整重放。请将 <REPLACE_WITH_MESSAGE> 替换为 JSON 字符串转义后的消息内容（不含外层双引号），按需补齐其他字段，并在运行前设置 GATEWAY_API_KEY 环境变量；命令使用带引号的 JSON here-doc，单引号可直接输入。分享前请检查命令中没有真实凭据或敏感内容。'));
+  section.append(element('div', 'request-detail-label', '失败请求脱敏 cURL 命令'));
+  section.append(element('p', 'request-detail-redacted-curl-note', '安全提示：点击“复制脱敏 cURL”只会将下方命令写入剪贴板，不会发起请求。命令保留已记录的请求正文、模型及生成参数，并通过 POST /v1/chat/completions 发送；记录的服务商路由会转换为 X-Router-Provider 请求头。导出仅移除可识别的凭据字段、认证头与 URL 凭据；认证头只引用本机 GATEWAY_API_KEY 环境变量。消息自由文本仍可能包含密钥、个人信息或业务机密，执行或分享前请检查并按需清理。展开详情只读取历史快照，不会自动重试请求。'));
   const command = element('textarea');
   command.id = 'request-detail-redacted-curl';
   command.rows = Math.max(5, state.command.split('\n').length);
@@ -4043,7 +4051,7 @@ function renderRequestRedactedCurl(request) {
   command.spellcheck = false;
   command.value = state.command;
   command.hidden = !state.command;
-  command.setAttribute('aria-label', '失败请求脱敏 cURL 模板');
+  command.setAttribute('aria-label', '失败请求脱敏 cURL 命令');
   section.append(command);
   const actions = element('div', 'request-detail-redacted-curl-actions');
   const copy = element('button', 'text-button', '复制脱敏 cURL');
@@ -4057,10 +4065,10 @@ function renderRequestRedactedCurl(request) {
   copy.addEventListener('click', async () => {
     if (!state.command) return;
     if (await copyText(state.command)) {
-      status.textContent = '已复制脱敏 cURL 模板。';
+      status.textContent = '已复制脱敏 cURL 命令；执行前请确认 GATEWAY_API_KEY 已设置，执行或分享前请检查请求正文。';
       status.classList.remove('error');
     } else {
-      status.textContent = '复制失败，请手动选择并复制模板。';
+      status.textContent = '复制失败，请手动选择并复制命令。';
       status.classList.add('error');
     }
   });

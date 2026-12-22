@@ -2622,9 +2622,31 @@ func (g *Gateway) handleRequestDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		found = &record
 	}
+	var replayRequest json.RawMessage
+	var replayRequestCurlJSON []byte
+	if len(found.ReplayRequest) > 0 {
+		replayRequest = found.ReplayRequest
+		cleanRequest, err := request_replay.SanitizeRequestJSON(replayRequest)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not sanitize request replay snapshot"})
+			return
+		}
+		var replayRequestForCurl map[string]json.RawMessage
+		if err := json.Unmarshal(cleanRequest, &replayRequestForCurl); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read request replay snapshot"})
+			return
+		}
+		delete(replayRequestForCurl, "router_provider")
+		replayRequestCurlJSON, err = json.Marshal(replayRequestForCurl)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not encode request replay snapshot"})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"request":        found,
-		"replay_request": json.RawMessage(found.ReplayRequest),
+		"request":                  found,
+		"replay_request":           replayRequest,
+		"replay_request_curl_json": string(replayRequestCurlJSON),
 	})
 }
 
@@ -3700,5 +3722,7 @@ func copyResponseHeaders(destination, source http.Header) {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
 }
