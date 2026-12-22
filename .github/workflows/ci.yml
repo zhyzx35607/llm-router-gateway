@@ -285,6 +285,25 @@ jobs:
         with:
           name: router-comparison-markdown-browser-smoke
           path: ${{ runner.temp }}/router-comparison-markdown-artifacts/
+      - name: 核验双模型对照追问与失败历史隔离
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          export ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR="$RUNNER_TEMP/router-comparison-followup-artifacts/run"
+          mkdir -p "$(dirname "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR")"
+          python3 -B scripts/smoke_router_comparison_followup.py | tee "$(dirname "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR")/smoke.log"
+          grep -q "Router comparison follow-up smoke passed." "$(dirname "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR")/smoke.log"
+          test -s "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR/validation.json"
+          test -s "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR/router-comparison-followup.png"
+          test -s "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR/router-comparison-followup-failure.png"
+          test -s "$ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR/模型对照追问.md"
+          python3 -B -c 'import json, os, pathlib; data=json.loads((pathlib.Path(os.environ["ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR"])/"validation.json").read_text(encoding="utf-8")); assert data.get("status")=="passed", data; assert data.get("checks") and all(check.get("passed") for check in data["checks"]), data'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: router-comparison-followup-browser-smoke
+          path: ${{ runner.temp }}/router-comparison-followup-artifacts/
       - name: 核验调试页双模型对比
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then

@@ -39,7 +39,6 @@ FAILURE_PROMPT = "请验证首轮失败后仍可追问。"
 FAILURE_FOLLOWUP_PROMPT = "请继续回答，并说明你是否有首轮答案。"
 UPSTREAM_FAILURE = "本地样例首轮请求失败。"
 FAILURE_FOLLOWUP_ANSWER_A = "模型 A 在追问轮恢复并给出回答。"
-FAILURE_FOLLOWUP_ANSWER_B = "模型 B 继续基于自己的首轮回答。"
 RUN_PATH = "/dashboard/api/model-compare/run"
 REQUEST_TIMEOUT = 10000
 
@@ -119,6 +118,7 @@ def make_provider(
     history: list[dict[str, Any]],
     history_lock: threading.Lock,
     failure_prompt: str = "",
+    failure_followup_answer: str | None = None,
 ) -> ThreadingHTTPServer:
     class ProviderHandler(BaseHTTPRequestHandler):
         def _respond(self, status: int, payload: object) -> None:
@@ -155,12 +155,22 @@ def make_provider(
                 isinstance(message, dict) and message.get("role") == "user"
                 for message in messages
             ) > 1
-            answer = followup_answer if is_followup else first_answer
             should_fail = (
                 bool(failure_prompt)
                 and len(messages) == 1
                 and isinstance(messages[0], dict)
                 and messages[0].get("content") == failure_prompt
+            )
+            is_failure_followup = (
+                bool(failure_prompt)
+                and is_followup
+                and isinstance(messages[0], dict)
+                and messages[0].get("content") == failure_prompt
+            )
+            answer = (
+                failure_followup_answer or followup_answer
+                if is_failure_followup
+                else followup_answer if is_followup else first_answer
             )
             with history_lock:
                 history.append({
@@ -324,8 +334,9 @@ def validate_failed_first_turn_ui(context: dict[str, Any], page: Any) -> None:
     verify(
         context,
         "失败首轮展示错误和无回答提示而非错误回答",
-        UPSTREAM_FAILURE in failed_card.locator(".compare-result-error").inner_text()
-        and "该模型未返回回答。" in failed_card.locator(".compare-result-response").inner_text(),
+        "上游返回 HTTP 503" in failed_card.locator(".compare-result-error").inner_text()
+        and "该模型未返回回答。" in failed_card.locator(".compare-result-response").inner_text()
+        and UPSTREAM_FAILURE not in failed_card.inner_text(),
         failed_card.inner_text(),
     )
     second_cards = rounds.nth(1).locator(".compare-result-card")
@@ -341,7 +352,7 @@ def validate_failed_first_turn_history(context: dict[str, Any], entries: list[di
     verify(context, "失败场景的本地上游恰收到四次请求", len(entries) == 4, f"观察到 {len(entries)} 次")
     expected = {
         PROVIDER_A: (UPSTREAM_A, FAILURE_FOLLOWUP_ANSWER_A, None),
-        PROVIDER_B: (UPSTREAM_B, FAILURE_FOLLOWUP_ANSWER_B, ANSWER_B),
+        PROVIDER_B: (UPSTREAM_B, FOLLOWUP_ANSWER_B, ANSWER_B),
     }
     for provider, (upstream_model, followup_answer, first_answer) in expected.items():
         calls = [entry for entry in entries if entry["provider"] == provider]
@@ -395,6 +406,50 @@ def validate_failed_first_turn_history(context: dict[str, Any], entries: list[di
         )
 
 
+def attach_browser_events(page: Any, context: dict[str, Any], scenario: str) -> None:
+    def record_request(request: Any) -> None:
+        parsed = urlparse(request.url)
+        if parsed.path == RUN_PATH and request.method == "POST":
+            try:
+                body = json.loads(request.post_data or "{}")
+            except json.JSONDecodeError:
+                body = None
+            context["browser_events"]["compare_requests"].append(body)
+
+    def record_response(response: Any) -> None:
+        if response.status >= 500:
+            context["browser_events"]["http_5xx"].append({
+                "path": urlparse(response.url).path,
+                "status": response.status,
+                "scenario": scenario,
+            })
+
+    page.on("request", record_request)
+    page.on("response", record_response)
+    page.on(
+        "console",
+        lambda message: context["browser_events"]["console_errors"].append({
+            "scenario": scenario,
+            "message": message.text,
+        }) if message.type == "error" else None,
+    )
+    page.on("pageerror", lambda error: context["browser_events"]["page_errors"].append(str(error)))
+
+
+def verify_artifact_redaction(context: dict[str, Any], output_dir: Path, fixture_secrets: list[str]) -> bool:
+    leaked_files: list[str] = []
+    for path in output_dir.rglob("*"):
+        if path.is_file() and any(secret.encode("utf-8") in path.read_bytes() for secret in fixture_secrets):
+            leaked_files.append(path.name)
+    passed = not leaked_files
+    context["checks"].append({
+        "name": "验收产物不包含 fixture 认证密钥",
+        "passed": passed,
+        "detail": "未发现认证密钥" if passed else f"检测到需清理的产物：{', '.join(leaked_files)}",
+    })
+    return passed
+
+
 def main() -> int:
     base = temp_root()
     output_dir = artifact_directory(base)
@@ -426,7 +481,17 @@ def main() -> int:
             gateway_port = free_port()
             history: list[dict[str, Any]] = []
             history_lock = threading.Lock()
-            provider_a = make_provider(PROVIDER_A, UPSTREAM_A, secrets_for_config[0], ANSWER_A, FOLLOWUP_ANSWER_A, history, history_lock)
+            provider_a = make_provider(
+                PROVIDER_A,
+                UPSTREAM_A,
+                secrets_for_config[0],
+                ANSWER_A,
+                FOLLOWUP_ANSWER_A,
+                history,
+                history_lock,
+                failure_prompt=FAILURE_PROMPT,
+                failure_followup_answer=FAILURE_FOLLOWUP_ANSWER_A,
+            )
             provider_b = make_provider(PROVIDER_B, UPSTREAM_B, secrets_for_config[1], ANSWER_B, FOLLOWUP_ANSWER_B, history, history_lock)
             providers = [provider_a, provider_b]
             for server in providers:
@@ -488,27 +553,7 @@ providers:
                 browser = playwright.chromium.launch(headless=True, env=command_env)
                 browser_context = browser.new_context(viewport={"width": 1440, "height": 1100}, reduced_motion="reduce")
                 page = browser_context.new_page()
-
-                def record_request(request: Any) -> None:
-                    parsed = urlparse(request.url)
-                    if parsed.path == RUN_PATH and request.method == "POST":
-                        try:
-                            body = json.loads(request.post_data or "{}")
-                        except json.JSONDecodeError:
-                            body = None
-                        context["browser_events"]["compare_requests"].append(body)
-
-                def record_response(response: Any) -> None:
-                    if response.status >= 500:
-                        context["browser_events"]["http_5xx"].append({
-                            "path": urlparse(response.url).path,
-                            "status": response.status,
-                        })
-
-                page.on("request", record_request)
-                page.on("response", record_response)
-                page.on("console", lambda message: context["browser_events"]["console_errors"].append(message.text) if message.type == "error" else None)
-                page.on("pageerror", lambda error: context["browser_events"]["page_errors"].append(str(error)))
+                attach_browser_events(page, context, "success")
 
                 page.goto(gateway_url, wait_until="domcontentloaded", timeout=15000)
                 model_inputs = page.locator("#compare-models input[type='checkbox']")
@@ -534,6 +579,15 @@ providers:
                 followup = page.locator("#compare-followup-prompt")
                 followup.wait_for(state="visible", timeout=5000)
                 followup.fill(FOLLOWUP_PROMPT)
+                page.wait_for_timeout(300)
+                with history_lock:
+                    upstream_count_before_send = len(history)
+                verify(
+                    context,
+                    "仅填写追问但未主动发送时没有新请求",
+                    len(context["browser_events"]["compare_requests"]) == 2 and upstream_count_before_send == 2,
+                    f"网关请求 {len(context['browser_events']['compare_requests'])} 次，上游请求 {upstream_count_before_send} 次",
+                )
                 page.locator("#compare-followup-run").click()
                 wait_for_completed_cards(page, 4)
                 upstream = wait_for_upstream_requests(history, history_lock, 4)
@@ -560,10 +614,93 @@ providers:
                 )
 
                 screenshot_path = output_dir / "router-comparison-followup.png"
-                page.screenshot(path=str(screenshot_path), full_page=True, animations="disabled", timeout=15000)
+                page.locator("#compare-turns").screenshot(
+                    path=str(screenshot_path),
+                    animations="disabled",
+                    timeout=15000,
+                )
                 context["screenshot"] = str(screenshot_path)
                 context["markdown_export"] = str(markdown_path)
                 context["upstream_requests"] = upstream
+
+                failure_page = browser_context.new_page()
+                page = failure_page
+                attach_browser_events(page, context, "failed-first-turn")
+                page.goto(gateway_url, wait_until="domcontentloaded", timeout=15000)
+                failure_model_inputs = page.locator("#compare-models input[type='checkbox']")
+                failure_model_inputs.first.wait_for(state="attached", timeout=10000)
+                for index in range(failure_model_inputs.count()):
+                    checkbox = failure_model_inputs.nth(index)
+                    if checkbox.get_attribute("value") in {MODEL_ID_A, MODEL_ID_B}:
+                        checkbox.check()
+
+                page.locator("#compare-prompt").fill(FAILURE_PROMPT)
+                page.locator("#compare-run").click()
+                page.locator("#compare-confirmation").wait_for(state="visible", timeout=5000)
+                page.locator("#compare-confirmation-submit").click()
+                page.wait_for_function(
+                    "document.querySelectorAll('#compare-results .compare-result-card').length === 2 "
+                    "&& document.querySelectorAll('#compare-results .compare-result-status.complete, "
+                    "#compare-results .compare-result-status.failed').length === 2",
+                    timeout=15000,
+                )
+                wait_for_upstream_requests(history, history_lock, 6)
+
+                failure_followup = page.locator("#compare-followup-prompt")
+                failure_followup.wait_for(state="visible", timeout=5000)
+                failure_followup.fill(FAILURE_FOLLOWUP_PROMPT)
+                page.locator("#compare-followup-run").click()
+                page.wait_for_function(
+                    "document.querySelectorAll('#compare-turns .compare-turn').length === 2 "
+                    "&& document.querySelectorAll('#compare-turns .compare-turn:nth-child(2) "
+                    ".compare-result-status.complete').length === 2",
+                    timeout=15000,
+                )
+                failed_history = wait_for_upstream_requests(history, history_lock, 8)
+                failure_entries = failed_history[4:]
+                validate_failed_first_turn_ui(context, page)
+                validate_failed_first_turn_history(context, failure_entries)
+                failure_screenshot_path = output_dir / "router-comparison-followup-failure.png"
+                page.locator("#compare-turns").screenshot(
+                    path=str(failure_screenshot_path),
+                    animations="disabled",
+                    timeout=15000,
+                )
+                context["failure_screenshot"] = str(failure_screenshot_path)
+                context["failed_first_turn_upstream_requests"] = failure_entries
+                verify(
+                    context,
+                    "两种场景合计恰发送八次比较请求",
+                    len(context["browser_events"]["compare_requests"]) == 8,
+                    f"观察到 {len(context['browser_events']['compare_requests'])} 次",
+                )
+                verify(
+                    context,
+                    "成功场景没有 HTTP 5xx 或浏览器错误",
+                    not [event for event in context["browser_events"]["http_5xx"] if event["scenario"] == "success"]
+                    and not [event for event in context["browser_events"]["console_errors"] if event["scenario"] == "success"]
+                    and not context["browser_events"]["page_errors"],
+                    json.dumps(context["browser_events"], ensure_ascii=False),
+                )
+                verify(
+                    context,
+                    "失败首轮仅产生预期的比较接口 HTTP 502",
+                    [
+                        {key: event[key] for key in ("path", "status", "scenario")}
+                        for event in context["browser_events"]["http_5xx"]
+                    ] == [{"path": RUN_PATH, "status": 502, "scenario": "failed-first-turn"}],
+                    json.dumps(context["browser_events"]["http_5xx"], ensure_ascii=False),
+                )
+                verify(
+                    context,
+                    "失败场景只有预期的 HTTP 502 控制台网络提示且没有页面异常",
+                    context["browser_events"]["console_errors"] == [{
+                        "scenario": "failed-first-turn",
+                        "message": "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+                    }]
+                    and not context["browser_events"]["page_errors"],
+                    json.dumps(context["browser_events"], ensure_ascii=False),
+                )
                 context["status"] = "passed"
                 exit_code = 0
 
@@ -573,13 +710,6 @@ providers:
         exit_code = 1
     finally:
         if page is not None:
-            try:
-                if "screenshot" not in context and not page.is_closed():
-                    screenshot_path = output_dir / "router-comparison-followup.png"
-                    page.screenshot(path=str(screenshot_path), full_page=True, animations="disabled", timeout=10000)
-                    context["screenshot"] = str(screenshot_path)
-            except Exception:
-                pass
             try:
                 if not page.is_closed():
                     page.close()
@@ -613,10 +743,18 @@ providers:
         context["gateway_exit_code"] = gateway_exit
         context["artifact_directory"] = str(output_dir)
         context["fixture_secrets_redacted"] = True
+        if not verify_artifact_redaction(context, output_dir, secrets_for_config):
+            context["status"] = "failed"
+            context["failure"] = f"{context.get('failure', '')}fixture 认证密钥出现在验收产物中。"
+            exit_code = 1
         write_json(output_dir / "validation.json", context)
         print(f"Router comparison follow-up smoke {context['status']}. Artifacts: {output_dir}")
         if context.get("screenshot"):
             print(f"Screenshot: {context['screenshot']}")
+        if context.get("failure_screenshot"):
+            print(f"Failure scenario screenshot: {context['failure_screenshot']}")
+        if context.get("markdown_export"):
+            print(f"Markdown export: {context['markdown_export']}")
         if exit_code:
             print(context.get("failure", "Smoke validation failed."), file=sys.stderr)
 

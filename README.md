@@ -50,6 +50,16 @@ MODEL_COMPARE_ARTIFACT_DIR="$artifact_dir" python3 scripts/smoke_router_comparis
 printf '验收产物：%s\n' "$artifact_dir"
 ```
 
+### 双模型追问真实网关冒烟
+
+可用浏览器冒烟脚本验证实际 Go 网关与两个本地 OpenAI 兼容夹具完成首轮和追问、各自的上游历史互不串线、未主动发送追问时没有新请求，并导出包含新增轮次的 Markdown。脚本还验证一侧首轮返回 HTTP 503 后，错误不会进入助手历史，追问仍只携带该模型有效的对话记录并成功返回。需要 Go 1.22 或更新版本、Python 3、Python Playwright 和可启动的 Chromium；不需要真实服务商密钥或模型 API。
+
+```sh
+python3 -B scripts/smoke_router_comparison_followup.py
+```
+
+脚本会打印 `passed` 执行记录和产物目录，并生成 `validation.json`、`router-comparison-followup.png`、`router-comparison-followup-failure.png` 及 `模型对照追问.md`。可通过 `ROUTER_COMPARISON_FOLLOWUP_ARTIFACT_DIR` 指定空目录保存产物。夹具只验证本地 Go 网关、浏览器界面和兼容接口的多轮请求流程，不代表线上模型回答质量或真实服务商可用性。
+
 ## 快速开始
 
 ### 开发者快速试聊与本地验证
