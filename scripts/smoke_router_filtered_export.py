@@ -289,16 +289,35 @@ def run():
             raise RuntimeError("Install Python Playwright first; this script does not download browsers.") from error
 
         browser_profile = Path(tempfile.mkdtemp(prefix="browser-", dir=tmp_root)).resolve()
-        playwright = sync_playwright().start()
-        executable = Path(playwright.chromium.executable_path)
-        check("reuse an installed Chromium", executable.is_file(), str(executable))
-        context = playwright.chromium.launch_persistent_context(
-            str(browser_profile),
-            headless=True,
-            executable_path=str(executable),
-            env=runtime_env,
-            viewport={"width": 1440, "height": 1100},
-        )
+        browser_env = runtime_env
+        browser_profile_arg = str(browser_profile)
+        browser_working_directory = None
+        if sys.platform.startswith("linux"):
+            browser_env = {
+                **runtime_env,
+                "TMPDIR": "/proc/self/cwd",
+                "TMP": "/proc/self/cwd",
+                "TEMP": "/proc/self/cwd",
+            }
+            browser_profile_arg = f"/proc/self/cwd/{browser_profile.name}"
+            browser_working_directory = Path.cwd()
+            os.chdir(tmp_root)
+        try:
+            playwright = sync_playwright().start()
+            executable = Path(playwright.chromium.executable_path)
+            check("reuse an installed Chromium", executable.is_file(), str(executable))
+            check("Chromium profile alias stays inside TMPDIR",
+                  Path(browser_profile_arg).resolve() == browser_profile, browser_profile_arg)
+            context = playwright.chromium.launch_persistent_context(
+                browser_profile_arg,
+                headless=True,
+                executable_path=str(executable),
+                env=browser_env,
+                viewport={"width": 1440, "height": 1100},
+            )
+        finally:
+            if browser_working_directory is not None:
+                os.chdir(browser_working_directory)
         page = context.pages[0]
         page.set_default_timeout(15000)
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
@@ -466,6 +485,21 @@ def run():
         ] and table_rows == displayed_csv_rows, {"headers": headers, "rows": table_rows})
         page.locator("#requests").screenshot(path=str(artifacts / "filtered-requests.png"))
         check("only the nonempty filtered CSV was downloaded", len(browser_downloads) == 1, browser_downloads)
+
+        date_from_input.fill(date_from)
+        date_to_input.fill(date_to)
+        model_select.select_option("")
+        status_select.select_option("all")
+        keyword_input.fill("")
+        cleared_insights = apply_filters("clearing model, status, and keyword filters restores all four requests",
+                                        list(ALL_MODEL_ALIASES))
+        cleared_query = parse_qs(urlsplit(page.url).query)
+        check("cleared filters leave only the selected date range in the URL", cleared_query == {
+            "from": [date_from], "to": [date_to],
+        }, {"query": cleared_query, "request_ids": sorted(
+            record["id"] for record in cleared_insights["requests"]
+        )})
+        page.locator("#requests").screenshot(path=str(artifacts / "cleared-filters.png"))
         check("browser reported no console or page errors", not browser_errors, browser_errors)
         check("browser received no unexpected HTTP 5xx responses", not unexpected_responses, unexpected_responses)
         validation["csv_rows"] = rows
