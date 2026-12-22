@@ -430,6 +430,15 @@
           <textarea id="compare-system-prompt" rows="2" placeholder="例如：请用简洁、准确的中文回答。"></textarea>
           <label class="field-label compare-prompt-label" for="compare-prompt">共同问题</label>
           <textarea id="compare-prompt" rows="4" placeholder="输入你想让模型回答的问题…" required></textarea>
+          <div class="compare-materials">
+            <div class="compare-materials-heading">
+              <label class="field-label" for="compare-material-files">对照材料 <span class="compare-optional">可选 · .txt / .md · UTF-8</span></label>
+              <input id="compare-material-files" type="file" accept=".txt,.md,text/plain,text/markdown" multiple aria-describedby="compare-material-status">
+              <input id="compare-material-replace-file" type="file" accept=".txt,.md,text/plain,text/markdown" hidden>
+            </div>
+            <p id="compare-material-status" class="compare-status" role="status" aria-live="polite">尚未添加材料；本次可只比较共同问题。</p>
+            <div id="compare-material-list" class="compare-material-list" aria-label="已添加的对照材料"></div>
+          </div>
           <div class="model-compare-actions">
             <span id="compare-run-status" class="compare-status" role="status" aria-live="polite">至少选择两个模型并输入问题。</span>
             <button id="compare-run" class="send-button" type="submit" disabled><span>开始对照</span><span aria-hidden="true">↗</span></button>
@@ -841,6 +850,11 @@
             <div id="compare-confirmation-system-wrap" class="compare-confirmation-field" hidden>
               <span class="field-label">系统提示</span>
               <pre id="compare-confirmation-system"></pre>
+            </div>
+            <div class="compare-confirmation-field">
+              <span class="field-label">本次材料（完整原文）</span>
+              <p id="compare-confirmation-material-status" class="compare-status"></p>
+              <div id="compare-confirmation-materials" class="compare-confirmation-materials"></div>
             </div>
             <div class="compare-confirmation-field">
               <span class="field-label">将请求以下模型</span>

@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   go:
@@ -407,3 +406,96 @@ jobs:
       - run: bash scripts/smoke_key_usage.sh
       - run: bash scripts/smoke-routing-presets.sh
       - run: bash scripts/smoke-routing-playground.sh
+
+  document-comparison:
+    name: Document comparison browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - name: Install Playwright Chromium
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/document-comparison-playwright"
+          source "$RUNNER_TEMP/document-comparison-playwright/bin/activate"
+          python -m pip install --disable-pip-version-check --no-input playwright
+          if ! python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); b.close(); p.stop()' 2>/dev/null; then
+            python -m playwright install chromium
+            if ! python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); b.close(); p.stop()' 2>/dev/null; then
+              python -m playwright install --with-deps chromium
+            fi
+          fi
+      - name: Run document comparison browser smoke
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/document-comparison-playwright/bin/activate"
+          MODEL_ROUTER_DOCUMENT_COMPARISON_ARTIFACT_DIR="$RUNNER_TEMP/document-comparison-artifacts" \
+            python3 -B scripts/smoke_router_document_comparison.py --launch
+      - name: Verify screenshots, reports, and request payloads
+        shell: bash
+        run: |
+          artifact_dir="$RUNNER_TEMP/document-comparison-artifacts"
+          test -s "$artifact_dir/round-1.png"
+          test -s "$artifact_dir/round-2.png"
+          test -s "$artifact_dir/round-1-comparison.md"
+          test -s "$artifact_dir/round-2-comparison.md"
+          test -s "$artifact_dir/upstream-requests.json"
+          test -s "$artifact_dir/browser-events.json"
+          test -s "$artifact_dir/validation.json"
+          test -s "$artifact_dir/gateway.log"
+          test -s "$artifact_dir/exit-code.txt"
+          python3 - "$artifact_dir" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          artifact_dir = Path(sys.argv[1])
+          validation = json.loads((artifact_dir / "validation.json").read_text(encoding="utf-8"))
+          requests = json.loads((artifact_dir / "upstream-requests.json").read_text(encoding="utf-8"))
+          browser_events = json.loads((artifact_dir / "browser-events.json").read_text(encoding="utf-8"))
+
+          assert validation.get("status") == "passed", validation
+          assert validation.get("exit_code") == 0, validation
+          checks = validation.get("checks", [])
+          assert checks and all(check.get("passed") for check in checks), checks
+          assert len(requests) == 4, requests
+          assert {entry.get("body", {}).get("model") for entry in requests} == {
+              "document-compare-upstream-a",
+              "document-compare-upstream-b",
+          }, requests
+          assert all(entry.get("path") == "/v1/chat/completions" for entry in requests), requests
+          assert all(entry.get("body", {}).get("stream") is True for entry in requests), requests
+          assert all(entry.get("body", {}).get("messages") for entry in requests), requests
+          assert browser_events.get("page_errors") == [], browser_events
+          expected_http_502s = [
+              error for error in browser_events.get("http_errors", [])
+              if error.get("method") == "POST"
+              and error.get("url", "").endswith("/dashboard/api/model-compare/run")
+              and error.get("status") == 502
+          ]
+          unexpected_http_errors = [
+              error for error in browser_events.get("http_errors", [])
+              if error not in expected_http_502s
+          ]
+          assert len(expected_http_502s) == 1, browser_events
+          assert not unexpected_http_errors, browser_events
+          assert (artifact_dir / "exit-code.txt").read_text(encoding="utf-8").strip() == "0"
+          print("document comparison artifacts, screenshots, reports, and request payloads verified")
+          PY
+      - name: Check document comparison artifacts for leaked credentials
+        shell: bash
+        run: |
+          artifact_dir="$RUNNER_TEMP/document-comparison-artifacts"
+          if rg -n -i --hidden --glob '!*.png' 'local-document-compare-[ab]-key|authorization|bearer[[:space:]]' "$artifact_dir"; then
+            echo "credential-like content found in document comparison artifacts"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: document-comparison-browser-smoke
+          path: ${{ runner.temp }}/document-comparison-artifacts/
