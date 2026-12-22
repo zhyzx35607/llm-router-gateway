@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 jobs:
   go:
@@ -78,6 +79,12 @@ jobs:
             python3 -m pip install playwright
             python3 -m playwright install --with-deps chromium
           fi
+      - name: Smoke test router request history
+        run: |
+          if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
+            source "$RUNNER_TEMP/template-curl-playwright/bin/activate"
+          fi
+          python3 -B scripts/smoke_router_request_history.py
       - name: 核验控制台试聊三条路径
         run: |
           if [[ -f "$RUNNER_TEMP/template-curl-playwright/bin/activate" ]]; then
