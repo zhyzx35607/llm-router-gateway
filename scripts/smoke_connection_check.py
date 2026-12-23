@@ -323,63 +323,66 @@ def run_dashboard_smoke(context, base_url):
     expect(page.locator("#connection-check-status")).to_contain_text("已读取")
     expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
 
-    def verify_route_details(alias, history_start):
-        details = page.locator("#connection-check-route-details")
-        expect(details).to_be_visible()
-        summary = details.locator("summary")
-        if not details.evaluate("element => element.open"):
-            summary.click()
-        rows = page.locator("#connection-check-route-attempts li")
-        fixture_attempts = [
-            request.copy()
-            for request in context["request_history"][history_start:]
-            if request["method"] == "POST"
-        ]
-        upstream_aliases = {
-            scenario["upstream_model"]: model_alias
-            for model_alias, scenario in SCENARIOS.items()
-        }
-        rendered = rows.evaluate_all(
-            "elements => elements.map(element => ({ heading: element.querySelector('strong')?.textContent || '', "
-            "outcome: element.querySelectorAll('span')[1]?.textContent || '' }))"
-        )
-        expected_rows = [
-            {
-                "heading": f"第 {index} 次 · {upstream_aliases.get(request['model'], request['model'])}",
-                "outcome": f"结果：{'流式连接已建立' if 200 <= request['status'] < 300 else '失败'}（HTTP {request['status']}）",
-            }
-            for index, request in enumerate(fixture_attempts, start=1)
-        ]
+    message = page.locator("#connection-check-message")
+    submitted_message = "connection check"
+
+    def verify_completed_request(alias, failed):
+        expect(message).to_have_value(submitted_message)
+        expect(page.locator("#connection-check-model")).to_have_value(alias)
+        expect(page.locator("#connection-check-prompt")).to_have_text(submitted_message)
+        expect(page.locator("#connection-check-returned-model")).to_have_text("未知")
+        if failed:
+            expect(page.locator("#connection-check-response")).to_be_empty()
+            expect(page.locator("#connection-check-first-content-latency")).to_have_text("未收到文本内容")
+            expect(page.locator("#connection-check-incomplete")).to_be_visible()
+            expect(page.locator("#connection-check-error")).to_be_visible()
+            expect(page.locator("#connection-check-retry")).to_be_visible()
+        else:
+            expect(page.locator("#connection-check-incomplete")).to_be_hidden()
+            expect(page.locator("#connection-check-error")).to_be_hidden()
+            expect(page.locator("#connection-check-retry")).to_be_hidden()
+        expect(page.locator("#connection-check-copy-curl")).to_be_visible()
+        request_count_before_copy = len(context["request_history"])
+        page.evaluate("window.__connectionCheckCopiedCurl = null")
+        page.locator("#connection-check-copy-curl").click(timeout=10000)
+        expect(page.locator("#connection-check-copy-status")).to_contain_text("已复制")
+        copied_command = page.evaluate("window.__connectionCheckCopiedCurl")
+        expected_body = json.dumps({
+            "model": alias,
+            "messages": [{"role": "user", "content": submitted_message}],
+            "stream": True,
+        }, ensure_ascii=False, separators=(",", ":"))
         verify(
             context,
-            f"dashboard route details {alias} match fixture attempt order and outcomes",
-            len(rendered) == len(expected_rows)
-            and all(
-                actual["heading"] == expected["heading"]
-                and actual["outcome"].startswith(expected["outcome"])
-                for actual, expected in zip(rendered, expected_rows)
-            ),
-            {"rendered": rendered, "fixture_attempts": fixture_attempts},
+            f"dashboard chat {alias} copies a curl command for the submitted request",
+            isinstance(copied_command, str)
+            and f"{base_url}/v1/chat/completions" in copied_command
+            and "-N -sS" in copied_command
+            and "-H 'Content-Type: application/json'" in copied_command
+            and "-H 'Accept: text/event-stream'" in copied_command
+            and "X-Gateway-Trial-Diagnostics" not in copied_command
+            and '-H "Authorization: Bearer ${GATEWAY_API_KEY}"' in copied_command
+            and f"--data-binary '{expected_body}'" in copied_command,
+            copied_command,
         )
-        return details
-
-    def save_route_screenshot(name):
-        page.locator("#connection-check").screenshot(
-            path=str(context["output_dir"] / f"connection-check-{name}.png")
+        verify(
+            context,
+            f"copying chat {alias} curl does not resend the request",
+            len(context["request_history"]) == request_count_before_copy,
+            len(context["request_history"]),
         )
 
-    message = page.locator("#connection-check-message")
     for alias, scenario in SCENARIOS.items():
         page.locator("#connection-check-model").select_option(alias)
-        message.fill("connection check")
+        message.fill(submitted_message)
         if scenario.get("delay_seconds"):
             page.locator("#connection-check-send").click(timeout=10000)
             expect(page.locator("#connection-check-status")).to_contain_text(
                 "试聊请求超时",
                 timeout=(UI_REQUEST_TIMEOUT_SECONDS + 10) * 1000,
             )
+            verify_completed_request(alias, failed=True)
             continue
-        history_start = len(context["request_history"])
         with page.expect_response(
             lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
             and chat_response.request.method == "POST",
@@ -396,48 +399,15 @@ def run_dashboard_smoke(context, base_url):
         )
         status_text = page.locator("#connection-check-status")
         if expected_status == 200:
-            expect(status_text).to_have_text(re.compile(r"^回答完成。 本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
+            expect(status_text).to_have_text(re.compile(r"^回答完成。 首字延迟：\d+ 毫秒；本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
             expect(page.locator("#connection-check-response")).to_have_text(SUCCESS_CONTENT)
-            expect(page.locator("#connection-check-copy-curl")).to_be_hidden()
+            expect(page.locator("#connection-check-first-content-latency")).to_have_text(re.compile(r"^\d+ 毫秒$"))
         else:
             expect(status_text).to_contain_text(f"HTTP {expected_status}")
-            expect(page.locator("#connection-check-copy-curl")).to_be_visible()
-        verify_route_details(alias, history_start)
-        if alias == "connection-check-healthy":
-            save_route_screenshot("success")
-        elif alias == "connection-check-rate-limited":
-            request_count_before_copy = len(context["request_history"])
-            page.locator("#connection-check-copy-curl").click(timeout=10000)
-            expect(page.locator("#connection-check-copy-status")).to_contain_text("已复制")
-            copied_command = page.evaluate("window.__connectionCheckCopiedCurl")
-            expected_body = json.dumps({
-                "model": alias,
-                "messages": [{"role": "user", "content": "connection check"}],
-                "stream": True,
-            }, ensure_ascii=False, separators=(",", ":"))
-            verify(
-                context,
-                "failed dashboard chat copies a curl command for the submitted request",
-                isinstance(copied_command, str)
-                and f"{base_url}/v1/chat/completions" in copied_command
-                and "-N -sS" in copied_command
-                and "-H 'Accept: text/event-stream'" in copied_command
-                and "-H 'X-Gateway-Trial-Diagnostics: 1'" in copied_command
-                and '-H "Authorization: Bearer ${GATEWAY_API_KEY}"' in copied_command
-                and f"--data-binary '{expected_body}'" in copied_command,
-                copied_command,
-            )
-            verify(
-                context,
-                "copying failed chat curl does not resend the request",
-                len(context["request_history"]) == request_count_before_copy,
-                len(context["request_history"]),
-            )
-            save_route_screenshot("failure")
+        verify_completed_request(alias, failed=expected_status != 200)
 
     page.locator("#connection-check-model").select_option("connection-check-healthy")
-    message.fill("connection check")
-    history_start = len(context["request_history"])
+    message.fill(submitted_message)
     with page.expect_response(
         lambda chat_response: chat_response.url.endswith("/v1/chat/completions")
         and chat_response.request.method == "POST",
@@ -445,8 +415,9 @@ def run_dashboard_smoke(context, base_url):
     ) as pending_chat:
         page.locator("#connection-check-send").click(timeout=10000)
     verify(context, "dashboard final success response", pending_chat.value.status == 200, pending_chat.value.status)
-    expect(page.locator("#connection-check-status")).to_have_text(re.compile(r"^回答完成。 本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
-    verify_route_details("connection-check-healthy-final", history_start)
+    expect(page.locator("#connection-check-status")).to_have_text(re.compile(r"^回答完成。 首字延迟：\d+ 毫秒；本次请求总耗时：\d+ 毫秒（发送至完成或失败）。$"))
+    expect(page.locator("#connection-check-first-content-latency")).to_have_text(re.compile(r"^\d+ 毫秒$"))
+    verify_completed_request("connection-check-healthy", failed=False)
     verify(
         context,
         "browser does not call provider-health check",

@@ -121,11 +121,11 @@
           </div>
           <p id="connection-check-incomplete" class="connection-check-error" data-testid="console-chat-incomplete" role="status" aria-live="polite" hidden>回答未完成</p>
           <p id="connection-check-error" class="connection-check-error" data-testid="console-chat-error" role="alert" hidden></p>
-          <details id="connection-check-route-details" class="trial-route-details" hidden>
-            <summary>查看本次请求的路由详情</summary>
-            <p id="connection-check-route-summary" class="trial-route-summary"></p>
-            <ol id="connection-check-route-attempts" class="trial-route-attempts"></ol>
-          </details>
+          <dl class="connection-check-meta" aria-label="试聊请求信息">
+            <div><dt>返回模型</dt><dd id="connection-check-returned-model">未知</dd></div>
+            <div><dt>首字延迟</dt><dd id="connection-check-first-content-latency">尚未收到</dd></div>
+            <div><dt>内部路由信息</dt><dd>未知</dd></div>
+          </dl>
         </section>
       </section>
 

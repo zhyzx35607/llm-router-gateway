@@ -5,15 +5,18 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../internal/gateway/web/dashboard.js'), 'utf8');
-const functions = source.match(/^function (?:readTrialRouteDetails|renderTrialRouteDetails)\([\s\S]*?^\}/gm);
-assert.equal(functions?.length, 2);
 
 function element() {
   const classes = new Set();
+  let textContent = 'stale';
   return {
     hidden: false,
-    textContent: 'stale',
     children: [],
+    get textContent() { return textContent; },
+    set textContent(value) {
+      textContent = String(value);
+      this.children = [];
+    },
     classList: {
       toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
       contains(name) { return classes.has(name); },
@@ -21,90 +24,6 @@ function element() {
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
   };
-}
-
-function render(encoded) {
-  const context = {
-    atob,
-    Uint8Array,
-    TextDecoder,
-    document: { createElement() { return element(); } },
-    connectionCheckRouteDetails: element(),
-    connectionCheckRouteSummary: element(),
-    connectionCheckRouteAttempts: element(),
-    connectionCheckResult: element(),
-  };
-  vm.runInNewContext(functions.join('\n'), context);
-  const shown = context.renderTrialRouteDetails({
-    headers: { get(name) {
-      assert.equal(name, 'X-Gateway-Trial-Route-Details');
-      return encoded;
-    } },
-  });
-  return {
-    shown,
-    details: context.connectionCheckRouteDetails,
-    summary: context.connectionCheckRouteSummary.textContent,
-    rows: context.connectionCheckRouteAttempts.children,
-  };
-}
-
-function encode(attempts) {
-  return Buffer.from(JSON.stringify(attempts)).toString('base64url');
-}
-
-const successfulAttempt = {
-  attempt: 1, model: '模型别名', upstream: '服务商', upstream_model: 'remote-model',
-  duration_ms: 27, result: 'success', status_code: 200,
-};
-
-test('renders completed non-streaming diagnostics without a streaming caveat', () => {
-  const rendered = render(encode([successfulAttempt]));
-  assert.equal(rendered.shown, true);
-  assert.equal(rendered.details.hidden, false);
-  assert.equal(rendered.summary, '本次请求仅尝试了 1 个上游，未尝试其他上游。');
-  assert.deepEqual(rendered.rows[0].children.map((child) => child.textContent), [
-    '第 1 次 · 模型别名',
-    '上游：服务商 · 上游模型：remote-model',
-    '结果：成功（HTTP 200） · 耗时：27 毫秒',
-  ]);
-});
-
-test('labels a fallback stream as established at response start, not completed successfully', () => {
-  const rendered = render(encode([
-    { ...successfulAttempt, result: 'failure', status_code: 503, duration_ms: 11 },
-    { ...successfulAttempt, attempt: 2, upstream: '备用服务商', result: 'streaming', duration_ms: 42 },
-  ]));
-  assert.equal(rendered.rows.length, 2);
-  assert.match(rendered.summary, /按以下顺序尝试了 2 个上游/);
-  assert.match(rendered.summary, /流式连接的结果与耗时记录于响应开始时，不代表回答已完成/);
-  assert.equal(rendered.rows[0].children[2].textContent, '结果：失败（HTTP 503） · 耗时：11 毫秒');
-  assert.equal(rendered.rows[1].children[2].textContent, '结果：流式连接已建立（HTTP 200） · 耗时：42 毫秒');
-  assert.doesNotMatch(rendered.rows[1].children[2].textContent, /成功|streaming/);
-});
-
-test('explains the response-start snapshot for a single streaming attempt too', () => {
-  const rendered = render(encode([{ ...successfulAttempt, result: 'streaming' }]));
-  assert.match(rendered.summary, /仅尝试了 1 个上游/);
-  assert.match(rendered.summary, /响应开始时，不代表回答已完成/);
-  assert.match(rendered.rows[0].children[2].textContent, /流式连接已建立/);
-});
-
-for (const [name, encoded] of [
-  ['missing header', null],
-  ['invalid base64', '!invalid!'],
-  ['invalid UTF-8', Buffer.from([0xff]).toString('base64url')],
-  ['empty attempts', encode([])],
-  ['invalid duration', encode([{ ...successfulAttempt, duration_ms: -1 }])],
-  ['invalid HTTP status', encode([{ ...successfulAttempt, status_code: '200' }])],
-]) {
-  test(`hides stale route details for ${name}`, () => {
-    const rendered = render(encoded);
-    assert.equal(rendered.shown, false);
-    assert.equal(rendered.details.hidden, true);
-    assert.equal(rendered.summary, '');
-    assert.equal(rendered.rows.length, 0);
-  });
 }
 
 function loadFunctions(names, context) {
@@ -116,25 +35,59 @@ function loadFunctions(names, context) {
   vm.runInNewContext(definitions.join('\n'), context);
 }
 
-function connectionCheckHarness({ status = 200, failure = '', complete = true } = {}) {
+function encode(attempts) {
+  return Buffer.from(JSON.stringify(attempts)).toString('base64url');
+}
+
+const successfulAttempt = {
+  attempt: 1, model: '模型别名', upstream: '服务商', upstream_model: 'remote-model',
+  duration_ms: 27, result: 'success', status_code: 200,
+};
+
+function readRouteDetails(encoded) {
+  const context = { atob, Uint8Array, TextDecoder };
+  loadFunctions(['readTrialRouteDetails'], context);
+  return context.readTrialRouteDetails({
+    headers: { get(name) {
+      assert.equal(name, 'X-Gateway-Trial-Route-Details');
+      return encoded;
+    } },
+  });
+}
+
+test('keeps validated route metadata available to request cURL diagnostics', () => {
+  assert.equal(JSON.stringify(readRouteDetails(encode([successfulAttempt]))), JSON.stringify([successfulAttempt]));
+});
+
+for (const [name, encoded] of [
+  ['missing header', null],
+  ['invalid base64', '!invalid!'],
+  ['invalid UTF-8', Buffer.from([0xff]).toString('base64url')],
+  ['empty attempts', encode([])],
+  ['invalid duration', encode([{ ...successfulAttempt, duration_ms: -1 }])],
+  ['invalid HTTP status', encode([{ ...successfulAttempt, status_code: '200' }])],
+]) {
+  test(`ignores invalid route metadata for ${name}`, () => {
+    assert.equal(readRouteDetails(encoded), null);
+  });
+}
+
+function connectionCheckHarness({ status = 200, failure = '', complete = true, noText = false } = {}) {
   let elapsed = 100;
   let timeoutCallback;
   const requests = [];
   const context = {
     AbortController,
     TextDecoder,
+    TextEncoder,
     TypeError,
     Uint8Array,
-    atob,
     connectionCheckBusy: false,
     connectionCheckModelsLoading: false,
     connectionCheckModels: ['模型别名'],
     connectionCheckRequest: null,
     connectionCheckRequestTimeoutMS: 65000,
-    document: {
-      createElement() { return element(); },
-      createTextNode(textContent) { return { textContent }; },
-    },
+    document: { createTextNode(textContent) { return { textContent }; } },
     performance: { now() { return elapsed; } },
     window: {
       setTimeout(callback, timeout) {
@@ -157,16 +110,20 @@ function connectionCheckHarness({ status = 200, failure = '', complete = true } 
         ok: status === 200,
         status,
         headers: { get(name) {
-          if (name === 'Content-Type') return 'text/event-stream';
-          assert.equal(name, 'X-Gateway-Trial-Route-Details');
-          return encode([{ ...successfulAttempt, duration_ms: 20, result: status === 200 ? 'streaming' : 'failure', status_code: status }]);
+          assert.equal(name, 'Content-Type');
+          return 'text/event-stream';
         } },
         body: { getReader() { return { async read() {
           reads++;
           elapsed += reads === 1 ? 400 : 900;
           if (reads === 2 && failure === 'stream') throw new TypeError('stream interrupted');
           if (reads === 2 && !complete) return { done: true };
-          const event = reads === 1 ? JSON.stringify({ choices: [{ delta: { content: '真实回答' } }] }) : '[DONE]';
+          const event = reads === 1
+            ? JSON.stringify({
+              model: 'returned-model',
+              choices: [{ delta: noText ? {} : { content: '真实回答' } }],
+            })
+            : '[DONE]';
           return { value: new TextEncoder().encode(`data: ${event}\n\n`), done: false };
         } }; } },
       };
@@ -175,50 +132,67 @@ function connectionCheckHarness({ status = 200, failure = '', complete = true } 
   for (const name of [
     'Model', 'LoadButton', 'SendButton', 'Status', 'Message', 'RetryButton',
     'Result', 'CurlButton', 'CurlStatus', 'Prompt', 'Response', 'Incomplete',
-    'Error', 'RouteDetails', 'RouteSummary', 'RouteAttempts',
+    'Error', 'ReturnedModel', 'FirstContentLatency',
   ]) context[`connectionCheck${name}`] = element();
   context.connectionCheckModel.value = '模型别名';
   context.connectionCheckMessage.value = '试聊问题';
   loadFunctions([
     'runConnectionCheck', 'updateConnectionCheckControls', 'setConnectionCheckStatus',
     'resetConnectionCheckResult', 'connectionCheckChatFailure', 'connectionCheckStreamFailure',
-    'readTrialRouteDetails', 'renderTrialRouteDetails', 'parseSSEEvent', 'responseContent',
+    'parseSSEEvent', 'responseContent',
   ], context);
   return { context, requests };
 }
 
-test('measures the complete live streaming request separately from response-start route timings', async () => {
+test('shows returned model, first-text latency, and end-to-end time without route headers', async () => {
   const { context, requests } = connectionCheckHarness();
   await context.runConnectionCheck();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/v1/chat/completions');
   assert.equal(requests[0].options.method, 'POST');
-  assert.equal(requests[0].options.headers['X-Gateway-Trial-Diagnostics'], '1');
+  assert.equal(JSON.stringify(requests[0].options.headers), JSON.stringify({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  }));
   assert.deepEqual(JSON.parse(requests[0].options.body), {
     model: '模型别名', messages: [{ role: 'user', content: '试聊问题' }], stream: true,
   });
-  assert.match(context.connectionCheckStatus.textContent, /^回答完成。.*本次请求总耗时：1320 毫秒/);
+  assert.match(context.connectionCheckStatus.textContent, /^回答完成。.*首字延迟：420 毫秒；本次请求总耗时：1320 毫秒/);
+  assert.equal(context.connectionCheckReturnedModel.textContent, 'returned-model');
+  assert.equal(context.connectionCheckFirstContentLatency.textContent, '420 毫秒');
   assert.equal(context.connectionCheckStatus.classList.contains('error'), false);
   assert.equal(context.connectionCheckIncomplete.hidden, true);
+  assert.equal(context.connectionCheckCurlButton.hidden, false);
   assert.equal(context.connectionCheckBusy, false);
-  assert.match(context.connectionCheckRouteAttempts.children[0].children[2].textContent, /耗时：20 毫秒/);
   assert.equal(context.connectionCheckResponse.children[0].textContent, '真实回答');
   await context.runConnectionCheck();
   assert.equal(context.connectionCheckStatus.textContent.match(/本次请求总耗时/g).length, 1);
+  assert.equal(context.connectionCheckResponse.children.length, 1);
+});
+
+test('shows the returned model but reports missing first text when a response is empty', async () => {
+  const { context } = connectionCheckHarness({ noText: true });
+  await context.runConnectionCheck();
+  assert.equal(context.connectionCheckReturnedModel.textContent, 'returned-model');
+  assert.equal(context.connectionCheckFirstContentLatency.textContent, '未收到文本内容');
+  assert.match(context.connectionCheckStatus.textContent, /首字延迟：未收到文本内容/);
+  assert.equal(context.connectionCheckIncomplete.hidden, true);
 });
 
 for (const scenario of [
-  { name: 'HTTP failure', status: 503, expectedElapsed: 20, message: /HTTP 503/ },
-  { name: 'network failure', failure: 'network', expectedElapsed: 20, message: /无法连接到网关聊天接口/ },
-  { name: 'stream interruption', failure: 'stream', expectedElapsed: 1320, message: /连接中断/ },
-  { name: 'missing DONE marker', complete: false, expectedElapsed: 1320, message: /未收到 \[DONE\]/ },
-  { name: 'timeout', failure: 'timeout', expectedElapsed: 65000, message: /试聊请求超时/ },
+  { name: 'HTTP failure', status: 503, expectedElapsed: 20, expectedModel: '未知', expectedLatency: '未收到文本内容', message: /HTTP 503/ },
+  { name: 'network failure', failure: 'network', expectedElapsed: 20, expectedModel: '未知', expectedLatency: '未收到文本内容', message: /无法连接到网关聊天接口/ },
+  { name: 'stream interruption', failure: 'stream', expectedElapsed: 1320, expectedModel: 'returned-model', expectedLatency: '420 毫秒', message: /连接中断/ },
+  { name: 'missing DONE marker', complete: false, expectedElapsed: 1320, expectedModel: 'returned-model', expectedLatency: '420 毫秒', message: /未收到 \[DONE\]/ },
+  { name: 'timeout', failure: 'timeout', expectedElapsed: 65000, expectedModel: '未知', expectedLatency: '未收到文本内容', message: /试聊请求超时/ },
 ]) {
-  test(`shows elapsed time when the live trial ends with ${scenario.name}`, async () => {
+  test(`shows live metrics when the trial ends with ${scenario.name}`, async () => {
     const { context } = connectionCheckHarness(scenario);
     await context.runConnectionCheck();
     assert.match(context.connectionCheckStatus.textContent, scenario.message);
     assert.match(context.connectionCheckStatus.textContent, new RegExp(`本次请求总耗时：${scenario.expectedElapsed} 毫秒`));
+    assert.equal(context.connectionCheckReturnedModel.textContent, scenario.expectedModel);
+    assert.equal(context.connectionCheckFirstContentLatency.textContent, scenario.expectedLatency);
     assert.equal(context.connectionCheckStatus.classList.contains('error'), true);
     assert.equal(context.connectionCheckIncomplete.hidden, false);
     assert.equal(context.connectionCheckRetryButton.hidden, false);

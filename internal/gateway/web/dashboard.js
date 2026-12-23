@@ -192,11 +192,10 @@ const connectionCheckRetryButton = document.querySelector('#connection-check-ret
 const connectionCheckResult = document.querySelector('#connection-check-result');
 const connectionCheckPrompt = document.querySelector('#connection-check-prompt');
 const connectionCheckResponse = document.querySelector('#connection-check-response');
+const connectionCheckReturnedModel = document.querySelector('#connection-check-returned-model');
+const connectionCheckFirstContentLatency = document.querySelector('#connection-check-first-content-latency');
 const connectionCheckIncomplete = document.querySelector('#connection-check-incomplete');
 const connectionCheckError = document.querySelector('#connection-check-error');
-const connectionCheckRouteDetails = document.querySelector('#connection-check-route-details');
-const connectionCheckRouteSummary = document.querySelector('#connection-check-route-summary');
-const connectionCheckRouteAttempts = document.querySelector('#connection-check-route-attempts');
 const providerLiveProbeForm = document.querySelector('#provider-live-probe-form');
 const providerLiveProbeProvider = document.querySelector('#provider-live-probe-provider');
 const providerLiveProbeModel = document.querySelector('#provider-live-probe-model');
@@ -1140,7 +1139,6 @@ function connectionCheckCurlCommand(request) {
     `curl -N -sS ${quote(endpoint)}`,
     `-H ${quote('Content-Type: application/json')}`,
     `-H ${quote('Accept: text/event-stream')}`,
-    `-H ${quote('X-Gateway-Trial-Diagnostics: 1')}`,
     '-H "Authorization: Bearer ${GATEWAY_API_KEY}"',
     `--data-binary ${quote(JSON.stringify(request))}`,
   ].join(` ${continuation}\n  `);
@@ -2388,37 +2386,6 @@ function formatRequestCurlResponseMeta(replayed, route, elapsed, requestedModel,
   return details.join('\n');
 }
 
-function renderTrialRouteDetails(result) {
-  connectionCheckRouteDetails.hidden = true;
-  connectionCheckRouteSummary.textContent = '';
-  connectionCheckRouteAttempts.replaceChildren();
-  const attempts = readTrialRouteDetails(result);
-  if (!attempts) return false;
-
-  connectionCheckRouteSummary.textContent = attempts.length === 1
-    ? '本次请求仅尝试了 1 个上游，未尝试其他上游。'
-    : `本次请求按以下顺序尝试了 ${attempts.length} 个上游。`;
-  if (attempts.some((attempt) => attempt.result.toLowerCase() === 'streaming')) {
-    connectionCheckRouteSummary.textContent += '流式连接的结果与耗时记录于响应开始时，不代表回答已完成。';
-  }
-  for (const attempt of attempts) {
-    const item = document.createElement('li');
-    const heading = document.createElement('strong');
-    heading.textContent = `第 ${attempt.attempt} 次 · ${attempt.model || '未提供模型名'}`;
-    const upstream = document.createElement('span');
-    upstream.textContent = `上游：${attempt.upstream || '未提供上游名称'}${attempt.upstream_model ? ` · 上游模型：${attempt.upstream_model}` : ''}`;
-    const outcome = document.createElement('span');
-    const knownResults = { success: '成功', succeeded: '成功', streaming: '流式连接已建立', failure: '失败', failed: '失败', error: '失败' };
-    const resultLabel = knownResults[attempt.result.toLowerCase()] || attempt.result;
-    outcome.textContent = `结果：${resultLabel}${Number.isFinite(attempt.status_code) ? `（HTTP ${attempt.status_code}）` : ''} · 耗时：${attempt.duration_ms} 毫秒`;
-    item.append(heading, upstream, outcome);
-    connectionCheckRouteAttempts.append(item);
-  }
-  connectionCheckRouteDetails.hidden = false;
-  connectionCheckResult.hidden = false;
-  return true;
-}
-
 function resetConnectionCheckResult() {
   connectionCheckResult.hidden = true;
   connectionCheckCurlButton.hidden = true;
@@ -2427,12 +2394,11 @@ function resetConnectionCheckResult() {
   connectionCheckRetryButton.hidden = true;
   connectionCheckPrompt.textContent = '';
   connectionCheckResponse.textContent = '';
+  connectionCheckReturnedModel.textContent = '未知';
+  connectionCheckFirstContentLatency.textContent = '尚未收到';
   connectionCheckIncomplete.hidden = true;
   connectionCheckError.hidden = true;
   connectionCheckError.textContent = '';
-  connectionCheckRouteDetails.hidden = true;
-  connectionCheckRouteSummary.textContent = '';
-  connectionCheckRouteAttempts.replaceChildren();
 }
 
 async function copyConnectionCheckCurl() {
@@ -2530,7 +2496,10 @@ async function runConnectionCheck() {
   };
   connectionCheckRequest = request;
   connectionCheckPrompt.textContent = message;
+  connectionCheckCurlButton.hidden = false;
   connectionCheckResult.hidden = false;
+  connectionCheckReturnedModel.textContent = '未知';
+  connectionCheckFirstContentLatency.textContent = '等待首个文本内容';
   setConnectionCheckStatus('正在等待模型响应…');
   const controller = new AbortController();
   const timeoutID = window.setTimeout(() => controller.abort(), connectionCheckRequestTimeoutMS);
@@ -2539,19 +2508,18 @@ async function runConnectionCheck() {
   let responseReceived = false;
   let failed = false;
   const startedAt = performance.now();
+  let firstContentLatency = null;
   try {
     const result = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        'X-Gateway-Trial-Diagnostics': '1',
       },
       signal: controller.signal,
       body: JSON.stringify(request),
     });
     responseReceived = true;
-    renderTrialRouteDetails(result);
     if (!result.ok) {
       failed = true;
       setConnectionCheckStatus(connectionCheckChatFailure(result.status), true);
@@ -2575,8 +2543,15 @@ async function runConnectionCheck() {
       }
       const chunk = event.chunk;
       if (chunk?.error) throw new Error('模型生成过程中返回错误。');
+      if (typeof chunk?.model === 'string' && chunk.model.trim()) {
+        connectionCheckReturnedModel.textContent = chunk.model.trim();
+      }
       const delta = responseContent(chunk.choices?.[0]?.delta?.content);
       if (delta) {
+        if (firstContentLatency === null) {
+          firstContentLatency = Math.max(0, Math.round(performance.now() - startedAt));
+          connectionCheckFirstContentLatency.textContent = `${firstContentLatency} 毫秒`;
+        }
         connectionCheckResponse.append(document.createTextNode(delta));
         receivedText = true;
       }
@@ -2611,10 +2586,11 @@ async function runConnectionCheck() {
     connectionCheckError.hidden = false;
   } finally {
     window.clearTimeout(timeoutID);
-    connectionCheckStatus.textContent += ` 本次请求总耗时：${Math.max(0, Math.round(performance.now() - startedAt))} 毫秒（发送至完成或失败）。`;
+    if (firstContentLatency === null) connectionCheckFirstContentLatency.textContent = '未收到文本内容';
+    connectionCheckStatus.textContent += ` 首字延迟：${firstContentLatency === null ? '未收到文本内容' : `${firstContentLatency} 毫秒`}；本次请求总耗时：${Math.max(0, Math.round(performance.now() - startedAt))} 毫秒（发送至完成或失败）。`;
     connectionCheckBusy = false;
     connectionCheckIncomplete.hidden = !failed;
-    connectionCheckCurlButton.hidden = !failed || !connectionCheckRequest;
+    connectionCheckCurlButton.hidden = !connectionCheckRequest;
     connectionCheckRetryButton.hidden = !failed;
     updateConnectionCheckControls();
   }
