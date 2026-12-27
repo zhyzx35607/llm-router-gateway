@@ -71,15 +71,19 @@ printf '验收产物：%s\n' "$artifact_dir"
 3. 打开“连接自检”，在“真实聊天试聊”中点击“读取模型列表”，选择 `budget`，输入消息并点击“发送消息”。页面逐段显示本地演示服务的示例回答。展开“查看本次请求的路由详情”可核对实际调用的上游和 HTTP 状态。[打开连接自检](http://127.0.0.1:8080/#connection-check)
 4. 试聊结束后，在两个终端分别按 `Ctrl+C` 停止进程。
 
-上游返回 HTTP 错误或流式响应中断时，页面会显示错误和未完成状态。流中断时，页面会保留本轮问题和已收到的部分回答。点击“重新发送”会清除上一次的部分回答，按当前选中的模型和消息发起一条新的完整流式请求。使用真实模型服务的配置时，发送和重新发送都可能消耗令牌并产生费用。
+此处只启动了 9011 端口的 `budget` 上游；配置中的 `rapid` 也会出现在模型列表中，但需要按[无密钥双模型演示](#无密钥双模型演示)另行启动 9012 端口的演示端点才能调用。模型列表只反映网关配置，不代表上游已经可用。页面打不开时先检查网关终端的启动日志和 8080 端口；`budget` 请求失败时再检查 9011 端口的演示服务终端，并结合页面中的实际路由详情定位失败位置。
 
-要自动验证控制台试聊的流式回答、上游错误反馈、流中断和手动重新发送，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
+“真实聊天试聊”会发送聊天请求；上述本地演示只返回协议示例，不调用真实模型，也不产生真实模型 API 费用。如果改用连接真实模型服务的配置，请求可能消耗令牌并由服务商收费；本地演示不需要填写服务商 API 密钥。
+
+上游返回 HTTP 错误或流式响应中断时，页面会显示错误；流中断时会保留本轮问题和已收到的部分回答，并标记回答未完成。失败后可点击“重新发送”，按表单中当前选择的模型和消息发起一条新的完整流式请求；它不会续传上一次请求，且会清除之前的部分回答。连接真实模型服务时，每次重新发送都可能消耗令牌并产生费用。
+
+要自动验证控制台试聊的流式回答、上游错误反馈、流中断和手动重新发送，需要 Go 1.22 或更新版本、Python 3、Bash，以及当前 `python3` 环境中的 Playwright 和可启动的 Chromium。脚本不会自动安装这些依赖；请优先复用已有虚拟环境和 `PLAYWRIGHT_BROWSERS_PATH`，缺少依赖时参照[连接自检三路径浏览器验收](#连接自检三路径浏览器验收)准备环境。在仓库根目录运行：
 
 ```sh
 bash scripts/smoke_console_chat.sh
 ```
 
-脚本会使用临时端口启动网关和本地测试服务，不依赖上面手动启动的进程，也不会访问真实服务商或产生真实模型费用。
+脚本会自行构建网关，并使用临时端口启动网关和本地测试服务，不依赖上面手动启动的进程，也不会访问真实服务商或产生真实模型费用。无论成功或失败，包装脚本都会打印保留的产物目录；默认位于 `${TMPDIR:-/tmp}` 下，也可通过 `CONSOLE_CHAT_ARTIFACT_DIR` 指定。失败时先看终端输出和 `failure.log`，再查看 `validation.json` 中的状态、检查项和 `build_output`，以及 `gateway.log`、`browser-events.json`、`upstream-requests.json` 和已生成的截图；不要将浏览器依赖或网关构建失败误判为聊天功能失败。
 
 #### 流式失败后重试恢复冒烟
 
@@ -89,9 +93,15 @@ bash scripts/smoke_console_chat.sh
 python3 -B scripts/smoke_router_streaming_ci_recovery.py
 ```
 
-成功时终端会报告 `passed` 和产物目录；默认目录位于系统临时目录。可通过 `ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR` 指定产物目录，但该目录必须位于 `$TMPDIR`（未设置时为系统临时目录）之下。产物包括 `validation.json`（状态与逐项检查）、`browser-events.json`、`upstream-requests.json`、`gateway.log`、`exit-code.txt` 和 `upstream-error.png`、`recovery-partial.png`、`recovery-completed.png` 截图；失败时另有 `failure.log`，浏览器启动后还会保存 `final-page.png`。
+成功时终端会报告 `passed` 和产物目录；默认目录位于系统临时目录。可通过 `ROUTER_STREAMING_CI_RECOVERY_ARTIFACT_DIR` 指定产物目录，但该目录必须位于 `$TMPDIR`（未设置或为空时为系统临时目录）之下。产物包括 `validation.json`（状态与逐项检查）、`browser-events.json`、`upstream-requests.json`、`gateway.log`、`exit-code.txt` 和 `upstream-error.png`、`recovery-partial.png`、`recovery-completed.png` 截图；失败时另有 `failure.log`。仅在浏览器页面已创建且仍可用时，脚本才会尝试保存 `final-page.png`，因此构建或浏览器启动失败时没有截图是正常的。
 
-夹具固定按首次请求返回 503、重新发送后的请求返回本地 SSE 流，不覆盖其他上游错误、真实提供方行为或模型回答质量，因此这只是协议与页面恢复链路冒烟，不是模型质量或真实服务商验收。失败时先看终端输出和产物目录中的 `failure.log`，再结合 `validation.json`、`gateway.log`、浏览器及上游请求记录定位失败阶段；若提示缺少 Playwright，请在当前 Python 环境准备该包，若 Chromium 不可用，再在同一环境运行 `python3 -m playwright install chromium`。CI 下载的 `run.log` 和其他验收产物只对应其所属的那次工作流运行，不代表之后源码的结果；检查当前代码时请重新运行上述命令。
+夹具固定按首次请求返回 503、重新发送后的请求返回本地 SSE 流，不覆盖其他上游错误、真实提供方行为或模型回答质量，因此这只是协议与页面恢复链路冒烟，不是模型质量或真实服务商验收。失败时先看终端输出、`exit-code.txt` 和 `failure.log`，再按失败阶段排查：
+
+- 缺少 Playwright 时，确认运行脚本的 `python3` 来自安装了该包的环境。Chromium 无法启动时，先检查启动错误、`PLAYWRIGHT_BROWSERS_PATH`、可执行权限和系统依赖；仅在缺少匹配的浏览器时，才在同一环境运行 `python3 -m playwright install chromium`，不要默认重新下载。
+- Go 构建失败时，查看 `validation.json` 中的 `build_output`；此脚本不会单独生成 `build.log`。网关未就绪或提前退出时，查看已生成的 `gateway.log`。
+- 页面或流式恢复断言失败时，对照 `validation.json` 的检查项、`browser-events.json`、`upstream-requests.json` 和已有截图，确认请求是否发出、夹具是否收到请求以及响应是否逐段显示，不要用延长等待或反复重试掩盖错误。
+
+CI 的 `router-streaming-ci-recovery-smoke` 附件中，`run.log` 由工作流 shell 重定向脚本输出生成，不是 Python 脚本自行写入；本地需要该文件时应自行保存标准输出和标准错误。CI 日志和其他验收产物只对应其所属的那次工作流运行及源码版本，不代表之后源码的结果；检查当前代码时请重新运行上述命令。
 
 ### 无密钥双模型演示
 
