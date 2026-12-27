@@ -54,25 +54,24 @@ printf '验收产物：%s\n' "$artifact_dir"
 
 ### 开发者快速试聊与本地验证
 
-首次启动本地演示需要 Go 1.22 或更新版本和 Python 3。首次运行 Go 命令时可能需要联网下载依赖；请确认本机 9011 和 8080 端口可用。演示使用仓库自带的本地 OpenAI 兼容服务，不需要服务商密钥，也不会连接真实模型。
+本地演示需要 Go 1.22 或更新版本和 Python 3。首次运行 Go 命令时可能需要联网下载依赖。请确认本机 9011 和 8080 端口可用，在仓库根目录打开两个终端。
 
-在仓库根目录打开两个终端。先启动本地测试端点：
+1. 在第一个终端启动本地 OpenAI 兼容演示服务，使用 9011 端口。
 
-```sh
-python3 scripts/demo_provider.py --name 本地演示 --port 9011 --latency-ms 30 --echo-prompt
-```
+   ```sh
+   python3 scripts/demo_provider.py --name 本地演示 --port 9011 --latency-ms 30 --echo-prompt
+   ```
 
-在另一个终端启动网关：
+2. 在第二个终端使用演示配置启动网关，使用 8080 端口。演示配置中的服务商 API 密钥留空即可。
 
-```sh
-go run ./cmd/llm-router --config examples/demo.yaml
-```
+   ```sh
+   go run ./cmd/llm-router --config examples/demo.yaml
+   ```
 
-打开[真实聊天试聊](http://127.0.0.1:8080/#connection-check)，点击“读取模型列表”，选择 `budget`，输入消息并点击“发送消息”。页面会逐步显示本地演示服务回显的示例回答。结束后在两个终端分别按 `Ctrl+C` 停止进程。
+3. 打开“连接自检”，在“真实聊天试聊”中点击“读取模型列表”，选择 `budget`，输入消息并点击“发送消息”。页面逐段显示本地演示服务的示例回答。展开“查看本次请求的路由详情”可核对实际调用的上游和 HTTP 状态。[打开连接自检](http://127.0.0.1:8080/#connection-check)
+4. 试聊结束后，在两个终端分别按 `Ctrl+C` 停止进程。
 
-“真实聊天试聊”会发送聊天请求并消耗令牌。如果使用连接真实模型服务的配置，服务商可能会据此收费；演示页不需要填写服务商 API 密钥。
-
-上游返回 HTTP 错误或流式响应中断时，页面会显示错误；流中断时会保留本轮问题和已收到的部分回答，并标记回答未完成。失败后可点击“重新发送”，按表单中当前选择的模型和消息发起一条新的完整流式请求；它不会续传上一次请求，且会清除之前的部分回答。连接真实模型服务时，每次重新发送都可能消耗令牌并产生费用。
+上游返回 HTTP 错误或流式响应中断时，页面会显示错误和未完成状态。流中断时，页面会保留本轮问题和已收到的部分回答。点击“重新发送”会清除上一次的部分回答，按当前选中的模型和消息发起一条新的完整流式请求。使用真实模型服务的配置时，发送和重新发送都可能消耗令牌并产生费用。
 
 要自动验证控制台试聊的流式回答、上游错误反馈、流中断和手动重新发送，需要 Go、Python 3、Bash、Python Playwright 和 Chromium。在仓库根目录运行：
 
@@ -133,9 +132,15 @@ go run ./cmd/llm-router --config examples/demo.yaml
 
 ### 连接自检三路径浏览器验收
 
-`scripts/smoke_router_playground.py` 使用真实本机网关、Chromium 浏览器和两个本地 OpenAI 兼容协议夹具，在控制台 `/#connection-check` 的轻量试聊中输入问题，执行主上游成功、主上游失败后备用成功、全部上游失败三条路径验收，不涉及请求调试台的路由规则编辑器。不需要提前启动演示服务，也不需要真实 API 密钥。夹具返回的是本地示例响应，只验证演示流程及页面、网关和上游协议之间的集成，不代表真实模型的回答效果或服务商可用性验收。
+三路径验收会自行启动网关、Chromium 和两个本地 OpenAI 兼容协议夹具，在控制台的 `/#connection-check` 发送试聊消息。夹具使用固定的本地示例响应，验收页面状态和网关实际尝试过的上游。
 
-需要 Go 1.22 或更新版本、Python 3、Python Playwright 和可启动的 Chromium。已有可用环境时直接运行下方验收命令；复用当前 `PLAYWRIGHT_BROWSERS_PATH` 指向的预装浏览器，不要默认改写该变量或重新下载 Chromium。若缺少 Python Playwright，可先在仓库外的临时目录准备虚拟环境（需要 `venv` 和 `pip`）：
+- `direct` 中，主上游返回 HTTP 200，网关只尝试主上游，页面逐段显示回答。
+- `fallback` 中，主上游返回 HTTP 503，备用上游返回 HTTP 200，页面显示回答和两次路由尝试。
+- `all-fail` 中，主上游返回 HTTP 503，备用上游返回 HTTP 429，页面显示错误和未完成状态，并清空上一次回答。
+
+需要 Go 1.22 或更新版本、Python 3、Python Playwright 和版本匹配的 Chromium。保留现有的 `PLAYWRIGHT_BROWSERS_PATH` 设置并复用已安装的 Chromium。预装验收环境使用 `/root/.cache/ms-playwright`。若该缓存已存在且变量尚未设置，运行 `export PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright`。
+
+若其他环境缺少 Python Playwright，可用 `venv` 和 `pip` 在临时目录安装。
 
 ```sh
 pw_dir="$(mktemp -d "${TMPDIR:-/tmp}/router-playground-playwright.XXXXXX")"
@@ -144,16 +149,45 @@ python3 -m venv "$pw_dir/venv"
 python3 -m pip install playwright
 ```
 
-仅在当前 Playwright 环境缺少匹配的 Chromium 时，才运行 `python3 -m playwright install chromium`；安装 Python 包和浏览器需要联网。已有浏览器却无法启动时，先查看启动错误，核对 `PLAYWRIGHT_BROWSERS_PATH`、可执行权限和系统依赖，不要直接重新下载。然后在同一终端、仓库根目录运行：
+在同一终端、仓库根目录运行验收。
 
 ```sh
 check_dir="$(mktemp -d "${TMPDIR:-/tmp}/router-playground-check.XXXXXX")"
-python3 scripts/smoke_router_playground.py --output-dir "$check_dir/artifacts"
+python3 -B scripts/smoke_router_request_playground.py --output-dir "$check_dir/artifacts"
 ```
 
-`--output-dir` 指定本次验收产物目录；省略时脚本会新建临时产物目录并打印路径。`validation.json` 保存三条路径的检查结果，`upstream-requests.json` 记录本地上游实际收到的请求，`browser-events.json` 保存浏览器请求、响应和错误；`cleanup.json` 与 `exit-code.txt` 记录进程清理结果和退出码。截图使用 `direct`、`fallback`、`all-fail` 前缀，分别保留等待态 `*-waiting.png` 和最终态 `*-final.png`，成功路径另有 `*-streaming.png`。
+该入口调用 `scripts/smoke_router_playground.py`，与 CI 的“核验控制台试聊三条路径”运行同一套检查。`--output-dir` 指定产物目录，省略时脚本会新建临时目录并打印路径。通过时 `validation.json` 的 `status` 为 `passed`，`exit-code.txt` 为 `0`。三条路径均保存等待态和最终态截图（`*-waiting.png` 与 `*-final.png`），两条成功路径另有 `*-streaming.png`。CI 上传的 `router-playground-browser-smoke` 还包含终端输出 `smoke.log`。
 
-失败时先查看终端报告和 `failure.log`（失败时生成），再按阶段检查 `build.log`、`gateway.log`、`upstream.log` 及浏览器 JSON、截图；浏览器已启动时还会尝试保存 `failure.png`。先确认构建、网关启动或协议请求具体在哪一步失败，不要以延长等待时间代替排查。
+失败时先查看终端输出、`failure.log` 中的异常类型，以及 `validation.json` 中的检查项和已完成路径。再按相应阶段核对产物。
+
+1. 构建失败或超时，查看 `build.log`，核对 Go 工具链与依赖安装情况。
+2. 构建通过后网关未就绪，查看 `gateway.log` 中的启动错误、监听地址和端口。
+3. 网关已就绪但浏览器无法启动，在同一终端检查当前 Python 和 Playwright。脚本启动 `chromium.executable_path` 指向的 Chromium。
+
+   ```sh
+   python3 -B - <<'PY'
+   import os
+   import sys
+   from importlib.metadata import version
+   from pathlib import Path
+
+   import playwright
+   from playwright.sync_api import sync_playwright
+
+   print("Python:", sys.executable)
+   print("Playwright:", version("playwright"), playwright.__file__)
+   print("PLAYWRIGHT_BROWSERS_PATH:", os.environ.get("PLAYWRIGHT_BROWSERS_PATH"))
+   with sync_playwright() as pw:
+       executable = Path(pw.chromium.executable_path)
+       print("Chromium:", executable)
+       print("Exists:", executable.is_file())
+       print("Executable:", os.access(executable, os.X_OK))
+   PY
+   ```
+
+   对照输出路径中的 `chromium-<revision>` 和缓存中的同名目录。若版本不匹配，切换到与预装 Chromium 匹配的 Playwright 环境。文件存在但不可执行时，核对权限。若路径和权限正常，在 Linux 上对该可执行文件运行 `ldd`，查看是否有标为 `not found` 的系统库。
+4. 页面打开后试聊失败，对照 `browser-events.json` 中的请求和 HTTP 状态与 `upstream-requests.json`、`upstream.log` 中的上游接收记录。结合阶段截图和可用的 `failure.png` 查看页面状态。
+5. 收尾时查看 `exit-code.txt` 和 `cleanup.json`，核对退出码、进程停止及临时运行目录清理情况。
 
 ### 真实提供方配置
 
